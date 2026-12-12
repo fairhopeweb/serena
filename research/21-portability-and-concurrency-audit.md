@@ -35,6 +35,12 @@ exited 0. This checks the wait cycle, not a window or a full `ToolingApp` launch
 SERENA_RUN_LAUNCH_E2E=1 swift test --filter ToolingProcessLaunchTests
 ```
 
+The opt-in process check passed on arm64 macOS 27.2.1 with Swift 6.4.3. The no-default-traits
+CLI test product launched its generated consumer, observed `main actor: 128`, and verified
+exit codes 0 (success), 64 (absent scene) and 1 (factory failure). The host test took 137.5 s
+including a fresh consumer build; the child-process watchdog applied only to execution. This
+is not a startup benchmark.
+
 Studio starts live Git and loopback probes from a view task. For headless capture, `--repo`
 loads the [worktree patch](22-controls.md) for the default and diff-review scenes. `--live-git`
 requests telemetry. Help and scene discovery don't probe. `StudioTests` exercises cancellation,

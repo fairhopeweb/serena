@@ -1,7 +1,8 @@
 # Native desktop verification for phases 50, 55, and 59
 
-This is a test plan, not a pass record. Keep the [release review](22-pre-release-engineering-roadmap.md#release-review)
-open until an independent reviewer can reproduce each required observation on the candidate.
+Keep the [release review](22-pre-release-engineering-roadmap.md#release-review) open until an
+independent reviewer can reproduce each required observation. The lab protocol below separates
+physical interaction from [supporting checks](#supporting-checks-and-evidence).
 
 Use dedicated, authorized test desktops with synthetic files, an isolated clipboard, and the
 required readers and input methods already provisioned. The live steps open windows. Launcher
@@ -120,6 +121,33 @@ Leave **To** empty. Use the native input method, not pasted text or injected pre
       run. Keep offscreen and live measurements separate.
 
 ## Supporting checks and evidence
+
+The `3b5012d` integration on arm64 macOS 27.2.1, Apple M5 Pro, Swift 6.4.3 produced an ad hoc
+signed `MailLab.app` (`audit=pure, sign=signed, verify=verified`). `codesign --verify --deep
+--strict` passed. The executable SHA-256 was
+`eb3ecdb8dfdd6e3ad75f8f3039593b9bf44abcdc9e5b2df4f55fc487a9771061`.
+`--desktop-lab --snap lab.png --tree lab.json` selected only the 600 × 460 lab. The screenshot
+showed the menu, focus field, file chooser, and drop counters without clipping. The seven
+`DesktopLabTests` exercise synthetic events and lifecycle changes. Neither check invokes a
+system dialog or delivers a native file drop. The [display-link test](macos-window-display-link.md)
+ran without skipping and printed `tracking=3, resizing=3`.
+
+In a private Linux arm64 `swift:6.4` container, the packaged Mail app ran under Xvfb X11
+with bundled SDL3 3.4.22, and under both X11 and Weston with Ubuntu SDL3 3.4.2. This is a
+virtual desktop, not physical display or reader evidence. `ar t` and `nm` showed X11 support
+and no Wayland driver in both bundled GNU/Linux archives. Forcing Wayland on the bundled
+arm64 build returned `wayland not available` (exit 1). The same binary used the system driver
+with `SERENA_SDL3_LIB=/usr/lib/aarch64-linux-gnu/libSDL3.so.0 SDL_VIDEO_DRIVER=wayland`.
+The renderer reported Vulkan llvmpipe, LLVM 22.1.2. Two revision-checked presses of
+`mail-quoted-disclosure` expanded and collapsed the quoted message. The tree and 4,532 pixels
+changed. On X11 an independent window capture showed a populated inbox even when the first
+inspector readback was transparent. `InspectorSurfaceCaptureTests` covers the first frame,
+resource invalidation, layered drawing, hidden capture, and suboptimal presentation.
+
+`JOBS=4 bash scripts/check-starters.sh` passed on macOS with the same public API. All six
+generated consumers built and passed their generated tests. Counter, Workspace, Settings,
+Three Pane, and Spotlight HUD produced PNGs and semantic trees. The slim counter is a
+build-and-test check without a live launch.
 
 Run these focused checks from the checkout root. Check discovery and skips as well as exit codes.
 The mock driver suite targets macOS and Linux. The input tests exercise editing and geometry,

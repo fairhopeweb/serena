@@ -95,3 +95,32 @@ not a cross-platform limit. Review the records themselves, not just totals.
   [Driver selection](../Sources/SerenaWebView/WebViewDriverFactory.swift) is platform-specific;
   the Linux and Windows drivers probe for runtime libraries. Keep OS-level driver tests separate
   from API comparisons. A public `WebView` declaration can't prove a live engine is installed.
+
+## Integrated surface review
+
+Apple Swift 6.4.3, arm64 macOS 27.2.1, default traits, both packages: the snapshot for source
+tree `a20c08888aed2b26399f1c3bafa19d34f9a80c13` returned 7,288 records. Compared with
+`0d295ad`, the diff exited 1 with 566 additions and 69 removals. The three UI source edits
+between this inventory and `3b5012d` affect internal lifecycle and focus handling and extension
+organization, not exposed declarations. No library product was added or removed.
+
+- `SerenaHostSPI` accounts for 307 added declaration records and 193 relationships. Of 61
+  export edges, `SerenaUI` selectively exports 43 host contracts and `SerenaWebView` exports
+  three. The UI surface names the input, shortcut, menu, dialog and notification values needed
+  in callbacks. A typed callback doesn't imply that every service center or `ClipboardStore`
+  is re-exported. `HostSurfaceTests` uses only `import Serena` for framework
+  APIs. The UI and Testing signatures now refer to the interface module, not the SDL driver.
+- `DesktopAppController` and `DesktopWindowStats` are package-only. The public launch operation
+  remains synchronous, takes an `@AppActor` factory and returns `Void`. In fresh default and
+  no-default-trait `SerenaUI` builds, each compiled 12 Serena modules, including `SerenaHostSPI`
+  and excluding `SerenaHost`, `SerenaGPU`, `SerenaRef`, `SerenaMetal` and `SerenaMacWindow`.
+  Neither had an SDL precompiled module. Artifact downloads are not compiled modules.
+- `CodeView` and `SplitDiffView` accept an optional scroll offset. Omitting it gives the list
+  control of its wheel position. `CanvasPrimitive.triangle` carries edge coverage and optional
+  fourth-vertex geometry. `View.onFileDrop` registers a window-level receiver on `@AppActor`.
+  Inspector errors distinguish a stale revision from an action whose delivery is unknown.
+- `TextEdit` equality compares UTF-8 bytes and editing state, excluding the derived navigation
+  cache. The symbol graph prints `{ get set }` for three properties with observers. These are
+  `public internal(set)`, not client-writable. An external `swiftc -typecheck -swift-version 6`
+  probe with `import Serena` read `edit.text` successfully. Assignments to `text`, `marks` and
+  `selectionSet` each produced `setter is inaccessible` (expected exit 1).

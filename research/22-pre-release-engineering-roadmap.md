@@ -6,8 +6,9 @@ public release. Priority sets the order of work, not whether a phase is optional
 [release review](#release-review). [Swift hot reload](24-live-swift-hot-reloading-plan.md)
 is post-launch work.
 
-**Status:** Scope approved. No phase has passed yet. Mark a phase complete only when an
-independent reviewer can reproduce the result from the linked evidence.
+**Status: private verification.** A check mark requires reproducible evidence and independent
+review. An automated platform probe does not substitute for a reader, input method, or physical
+display session. See [desktop verification](22-desktop-verification.md) for the remaining lab work.
 
 ## Scope and baseline
 
@@ -30,29 +31,32 @@ backend for this release. Use real desktop applications to decide which controls
 
 | Done | Phase | Priority | Required result | Evidence |
 | --- | --- | --- | --- | --- |
-| [ ] | [50](#50-native-accessibility) | P0 | Screen readers receive window trees and can invoke actions. | Pending |
-| [ ] | [51](#51-cached-subtree-correctness) | P0 | A cache hit preserves the behavior of a fresh evaluation. | Pending |
-| [ ] | [52](#52-gpu-resource-ownership) | P0 | Both GPU backends enforce byte budgets on backing resources. | Pending |
-| [ ] | [53](#53-source-and-test-organization) | P0 | CI enforces structural limits and prevents exceptions from growing. | Pending |
-| [ ] | [54](#54-host-boundaries-and-public-api) | P1 | Portable UI builds without the concrete host. Export changes are reviewable. | Pending |
-| [ ] | [55](#55-text-shaping-and-input) | P1 | Layout, editing, and native input methods agree on text positions. | Pending |
-| [ ] | [56](#56-incremental-layout-and-gpu-uploads) | P1 | Local edits avoid unnecessary layout and uploads without changing output. | Pending |
-| [ ] | [57](#57-production-integration) | P1 | Each advertised capability has a production caller and a behavior test. | Pending |
-| [ ] | [58](#58-inspection-and-replay) | P1 | Agents can reject stale actions, diagnose a setup, and replay failures. | Pending |
-| [ ] | [59](#59-desktop-integration-and-endurance) | P1 | Packaged apps pass native interaction and resource recovery checks. | Pending |
-| [ ] | [60](#60-comparative-benchmarks) | P1 | Paired measurements cover the release candidate and current Rune. | Pending |
-| [ ] | [61](#61-application-driven-controls) | P2 | An external application validates the controls needed for its workflow. | Pending |
+| [ ] | [50](#50-native-accessibility) | P0 | Reader actions reach the right window. | `3b5012d` [native callbacks](22-native-accessibility.md) verified on Cocoa; VoiceOver, NVDA and Orca still required. |
+| [ ] | [51](#51-cached-subtree-correctness) | P0 | Cache hits behave like fresh evaluations. | `3b5012d` [gesture regression](../Tests/SerenaTestingTests/CachedSubtreeGestureTests.swift) and registration parity. |
+| [ ] | [52](#52-gpu-resource-ownership) | P0 | Both backends enforce byte budgets. | `bd5e95c` [inventories and retirement](22-gpu-residency.md) on Metal and WebGPU. |
+| [ ] | [53](#53-source-and-test-organization) | P0 | CI prevents structural exceptions from growing. | `1f2c97d` layout split and `7c37f92` [structure checks](../Tools/Structure). |
+| [ ] | [54](#54-host-boundaries-and-public-api) | P1 | UI builds without concrete drivers. | `3b5012d` [API inventory](22-public-api.md), fresh builds, and external consumer tests. |
+| [ ] | [55](#55-text-shaping-and-input) | P1 | Layout and native input agree. | `ffe223e` [Unicode](22-bidi.md) and [static shaping](22-harfbuzz.md); [live IME](22-desktop-verification.md#55-verify-candidate-placement-commit-and-cancellation) still required. |
+| [ ] | [56](#56-incremental-layout-and-gpu-uploads) | P1 | Eligible edits avoid root solves and full uploads. | `1f2c97d`, `bd5e95c` [work counters and output comparisons](22-uploads.md). |
+| [ ] | [57](#57-production-integration) | P1 | Each finding has a real caller or an explicit limit. | `b30d684` highlighting, `d515e56` smoothing, [picking contract](../Sources/Serena/Serena.docc/AgentInspectionAndMCP.md). |
+| [ ] | [58](#58-inspection-and-replay) | P1 | Diagnose setups, reject stale actions, and replay failures. | `3b5012d`, `adeafd1` [inspector and capture guide](../Sources/Serena/Serena.docc/AgentInspectionAndMCP.md). |
+| [ ] | [59](#59-desktop-integration-and-endurance) | P1 | Packaged apps pass native and recovery checks. | [Endurance](22-endurance.md) and [desktop matrix](22-desktop-verification.md). |
+| [ ] | [60](#60-comparative-benchmarks) | P1 | Paired measurements cover the candidate and current Rune. | Private runs; visible measurements need an unlocked, active display. |
+| [ ] | [61](#61-application-driven-controls) | P2 | A separate app verifies the controls. | `3b5012d` [Studio worktree review](22-controls.md), packaged and headless. |
 
-Keep phases 50–53 free of new product features. Capture the performance baseline before changing
-rendering. Start the external application fixture early enough to inform phases 54–59. Repeat
-any affected measurements after phase 61 so the release review covers the candidate that will ship.
+Use `0d295ad` for the private performance and API baselines. `3b5012d` ties the host split,
+registration replay, hidden-window retirement, text input, inspection, and app fixtures together.
+The independent reviews caught work that isolated tests missed: a hidden panel needed to commit
+without drawing, an editor could change controller without changing focus ID, and an inspector
+window could outlive the primary window's Git task. Regression checks cover those cases. Repeat
+affected measurements on the candidate named in the release review.
 
 ## 50. Native accessibility
 
-The [desktop bridge](../Sources/SerenaDesktop/DesktopWindowLoop+A11y.swift) submits semantic trees,
-but only tests call `attachNativeAdapter` at the audit revision. The
-[adapter](../Sources/SerenaA11y/AccessKitBridge.swift) can return an encoded update even when
-[the native driver](../Sources/SerenaA11y/AccessKitNativeOpCoordinator.swift) reports no delivery.
+The [desktop bridge](../Sources/SerenaDesktop/DesktopWindowLoop+A11y.swift) connects native
+windows to the [adapter](../Sources/SerenaA11y/AccessKitBridge.swift). An encoded update doesn't
+establish delivery. The [native checks](22-native-accessibility.md) distinguish provider activation,
+consumed updates and dispatched actions from a screen reader announcing and operating a control.
 
 Attach one adapter per live window using the platform's handle and thread requirements. Send a
 full initial tree on activation, then incremental updates. Route actions to the owning window,
@@ -66,20 +70,24 @@ audit or a mock driver alone can't close this gate.
 
 ## 51. Cached subtree correctness
 
-The [reuse path](../Sources/SerenaUI/AppHost+Lowering.swift) replays preferences and handlers but
-omits named coordinate spaces. [The host](../Sources/SerenaUI/AppHost.swift) installs a new map
-each commit. [Pointer routing](../Sources/SerenaUI/PointerArena+Routing.swift) uses a zero origin
-when a registration is missing.
+The [host](../Sources/SerenaUI/AppHost.swift) installs a new map each commit. A missing named
+space makes [pointer routing](../Sources/SerenaUI/PointerArena+Routing.swift) use a zero origin.
+The [lowering path](../Sources/SerenaUI/AppHost+Lowering.swift) publishes the registrations for
+both fresh and reused nodes. A cached subtree contributes once, in its current tree position.
 
-Turn the audit probe into a regression test. In a 200 × 150 `HeadlessSession`, place a 50-point
-sibling above an `ObservedSubtree` containing a named space and a draggable view. Change only the
-sibling's text, settle, and drag from `(30, 70)` to `(40, 80)` in window coordinates.
+[CachedSubtreeGestureTests](../Tests/SerenaTestingTests/CachedSubtreeGestureTests.swift) mounts
+a 200 × 150 `HeadlessSession` with a 50-point sibling above an `ObservedSubtree`. It changes only
+the sibling's text, settles, then drags from `(30, 70)` to `(40, 80)` in window coordinates.
 
-| Evaluation | Named start | Named location | Translation |
-| --- | --- | --- | --- | --- |
-| Fresh | `(30, 20)` | `(40, 30)` | `(10, 10)` |
-| Cache hit observed in the audit | `(30, 70)` | `(40, 80)` | `(10, 10)` |
-| Forced invalidation | `(30, 20)` | `(40, 30)` | `(10, 10)` |
+| Evaluation | Builder calls so far | Named start | Named location | Translation |
+| --- | ---: | --- | --- | --- |
+| Fresh | 1 | `(30, 20)` | `(40, 30)` | `(10, 10)` |
+| Cache hit | 1 | `(30, 20)` | `(40, 30)` | `(10, 10)` |
+| Forced invalidation | 2 | `(30, 20)` | `(40, 30)` | `(10, 10)` |
+
+The sibling edit changed pixels. The forced and reused frames were identical. The
+[registration tests](../Tests/SerenaUITests/CachedSubtreeRegistrationTests.swift) cover ordered
+publication, transferred matched sources, keyframe ownership, and sheet dismissal.
 
 **Exit:** All three paths produce the fresh result, and the cache hit doesn't rerun the builder.
 Publish registrations through one path for fresh and reused subtrees. Compare geometry, gestures,
@@ -89,10 +97,10 @@ reordering, nesting, and removal. Check for missing, duplicated, and stale regis
 ## 52. GPU resource ownership
 
 [LayerPlanner](../Sources/SerenaRender/LayerPlanner.swift) budgets 64 MiB for retained layers and
-32 MiB for spares. [Metal](../Sources/SerenaMetal/MetalResources+Atlases.swift) and
-[WebGPU](../Sources/SerenaGPU/WebGPURendererAtlases.swift) skip pruning at 32 or fewer cached
-targets. One 4096 × 4096 RGBA16Float texture represents 128 MiB of logical storage. Counting
-entries cannot enforce a byte budget.
+32 MiB for spares. Both [Metal](../Sources/SerenaMetal/MetalResources+Atlases.swift) and
+[WebGPU](../Sources/SerenaGPU/WebGPURendererAtlases.swift) reconcile backing IDs on each encoded
+frame. The [inventory checks](22-gpu-residency.md) include a single 4096 × 4096 RGBA16Float
+texture: 128 MiB of logical storage. Counting entries cannot enforce this budget.
 
 Make the planner and backend agree on active, retained, spare, in-flight, and evicted IDs. Track
 actual allocation dimensions and pixel formats. Release evicted resources after GPU completion.
@@ -124,11 +132,11 @@ check rejects growth and accepts reductions. Verify test discovery and public im
 
 ## 54. Host boundaries and public API
 
-`SerenaUI` imports both `SerenaHostSPI` and the concrete `SerenaHost` in the
-[package graph](../Package.swift). Move portable event values and service contracts into the
-interface layer. Keep SDL and OS drivers behind it. `SerenaDesktop` selects and connects live
-implementations. Keep the [umbrella](../Sources/Serena/Serena.swift) limited to `SerenaCore`,
-`SerenaUI`, and `SerenaDesktop`.
+In the [package graph](../Package.swift), `SerenaUI` uses portable event values and service
+contracts from `SerenaHostSPI`. `SerenaHost` owns SDL. `SerenaDesktop` selects and connects
+live implementations. The [umbrella](../Sources/Serena/Serena.swift) exports only `SerenaCore`,
+`SerenaUI`, and `SerenaDesktop`. Compare [export inventories](22-public-api.md) separately from
+module compilation and dependency downloads.
 
 **Exit:** Build `SerenaUI` in a fresh scratch directory and fail CI if it compiles concrete host,
 SDL, or GPU implementations. Check compiled modules separately from downloaded artifacts.
@@ -149,8 +157,19 @@ checksums, licenses, and behavior with default traits disabled. Use locally stag
 while private. If a target fails, keep the gate open rather than relying on a locally installed
 library. Doc 23 handles public hosting of the verified artifacts.
 
-Send the scrolled caret or active composition clause to the native window, including when the
-[field bounds](../Sources/SerenaUI/AppHost+Window.swift) don't change.
+The [static adapter](22-static-shaping.md) passed the seven-test hosted matrix at `b8b6c42`.
+The [Unicode resolver](22-bidi.md) passed 91,707 code-point vectors and 770,241 direction
+cases. A text layout uses byte-accurate cache keys; byte offset plus affinity identifies the
+caret at directional boundaries and soft wraps. `VisualNavigationTests` checks pending edits,
+clipboard order and canonically equivalent UTF-8 input. `TextSelectionHitTests` covers inverse
+transforms and soft wraps. `EditingSelectionPaintTests` compares the painted selection, active
+clause and secure-field geometry. `IMEFocusReconciliationTests` checks focus loss and replacement
+of a controller at the same node.
+
+These are independent checks. The [editor](../Sources/SerenaUI/TextSelectionCoordinator+InputArea.swift) sends the
+scrolled caret or active composition clause to the window even when the field bounds don't
+change. `IMEGeometryTests` and `IMEPresentationTests` cover the geometry and presentation
+handoff. They do not show where a native input method places its candidate list.
 
 **Exit:** Pass pinned Unicode bidirectional vectors and fixtures for mixed digits, isolates,
 Arabic joining, Indic clusters, and combining marks. Check selection, hit testing, caret stops,
@@ -171,16 +190,25 @@ the eligible case. Verify fallback correctness and retain the allocation gate.
 
 ## 57. Production integration
 
-For each capability, trace a public entry point through a real consumer to the observed result.
-Track test helpers separately. Prioritize these audit findings:
+The three findings have distinct production and test boundaries:
 
-- Feed [CodeView](../Sources/SerenaCode/CodeAndDiffViews.swift) from the
-  [incremental document](../Sources/SerenaCode/CodeTokenizer+Incremental.swift). Edit a multiline
-  comment and verify highlighting below the viewport after scrolling.
-- Verify the glyph atlas uses the selected smoothing mode. Either exercise LCD filtering in the
-  actual raster path on supported displays or remove the unused path and narrow the claim.
-- Distinguish paint-order picking from [pixel contribution analysis](../Tests/SerenaRefTests/PixelBlame.swift).
-  Keep the latter explicitly test-only unless a supported inspector path can demonstrate it.
+- **Code highlighting (`b30d684`).** Studio's `StudioPanes` and `StudioChromeComponents` use
+  [CodeView](../Sources/SerenaCode/CodeAndDiffViews.swift). `SerenaCode` retains a
+  [document](../Sources/SerenaCode/CodeHighlighting.swift) independent of materialized rows.
+  [IncrementalCodeViewTests](../Tests/SerenaCodeTests/IncrementalCodeViewTests.swift) changes
+  an offscreen comment opener, re-lexes 42 lines, scrolls without lexing, and checks syntax
+  colors and rendered pixels. This is portable Swift, not a platform editor service.
+- **Glyph masks (`d515e56`).** `SerenaRuntime.AppTextEmitter` calls `TextSystem.emitInstances`.
+  The [atlas](../Sources/SerenaText/GlyphAtlas.swift) caches grayscale R8 masks by resolved
+  mode and foreground polarity. The platform default is light stem darkening on macOS and raw
+  coverage elsewhere. [GlyphAtlasSmoothingTests](../Tests/SerenaTextTests/GlyphAtlasSmoothingTests.swift)
+  renders through SerenaRef and checks seven distinct masks plus reuse. No LCD subpixel claim.
+- **Picking.** The [MCP tool](../Sources/Serena/Serena.docc/AgentInspectionAndMCP.md)
+  `serena_pick_pixel` maps to `pick.pixel`. `AppHostInspectorAdapter` queries the host and
+  `RetainedSceneTree` walks hit entries in reverse paint order. `SerenaRuntimeInteractionTests`
+  checks the hit stack, instance ranges, and provenance on the portable pipeline. An overlap
+  doesn't prove a node changed the final color. [Pixel contribution analysis](../Tests/SerenaRefTests/PixelBlame.swift)
+  is internal to `SerenaRefTests`, not an inspector feature.
 
 **Exit:** For every finding, record the owning module, production caller, regression test, and
 platform scope, or the decision to remove an unused implementation or unsupported claim. Check
@@ -189,15 +217,40 @@ to count them as features.
 
 ## 58. Inspection and replay
 
-Return a window identity and semantic revision with inspected trees. Let a client supply the
-expected revision with an action. Validate it on `@AppActor` immediately before dispatch, reject
-stale or pending state without side effects, and tell the client how to refresh. Cover reconnects
-and window recreation so a reused node ID cannot target a different window.
+`tree.dump` returns `windowID`, `semanticRevision`, and `needsCommit`. Supply the opaque
+revision as `expectedRevision` when invoking an action. The [validator](../Sources/SerenaInspector/InspectorTreeRevision.swift)
+checks it on `@AppActor` in the same turn as dispatch. On `-32001`, refresh and verify the
+intended target. Don't replay an action after losing its reply. Omitting the token intentionally
+allows an unguarded action; closing windows reject actions either way. `MCPRevisionTests`
+covers reconnects, window recreation and ambiguous delivery.
 
-Add `serena doctor` for toolchain, platform, dependency, backend, and packaging diagnostics.
-Make failure captures opt-in. Include a versioned manifest, viewport, theme, deterministic input
-sequence, and the minimum tree, image, and trace data needed for replay. Exclude sensitive input
-and private content by default, including rendered pixels.
+[Doctor](../Sources/Serena/Serena.docc/GettingStarted.md) checks toolchain, manifest, runtime
+preferences and packaging prerequisites without asserting a GPU or display is live. A missing
+manifest produces a diagnostic and exit 1. `--capture-fixture` writes only launch settings,
+the public scene and approved synthetic events. [Replay](../Sources/Serena/Serena.docc/TestingAndVerification.md)
+requires a trusted fixture. Text, key and identifier-bearing events aren't accepted. Tree,
+pixel and trace exports each need explicit flags and can reveal private content.
+`FailureFixtureTests` compares fresh-process output, including fractional display scale and
+ordered sibling exits from a delta commit.
+
+On arm64 macOS 27.2.1, Swift 6.4.3, the `3b5012d` integration checks used separate CLI and
+Showcase processes with SDL's dummy driver at 980 × 720. Pressing `pulse-meter-button` with a
+fresh revision incremented the counter once. Repeating it returned `-32001` and kept the count
+at one. Recreating the window on the same socket rejected the same token and left the new
+counter at zero. The semantic audit reported 178 nodes, zero errors and zero warnings. This
+checks the window loop and transport, not a native display. `doctor --package-path Examples --json`
+returned 13 checks and exit 0. A directory without `Package.swift` returned exit 1 with a remedy.
+
+For the separate-process replay, put `[{"at":0,"action":"click","x":70,"y":80},{"at":0.02,"action":"settle"}]`
+in `actions.json` in a fresh directory. Set `app` to the absolute path of the built
+`serena-settings`. Both `cmp` checks returned 0 (51,261 tree bytes and 34,318 PNG bytes).
+
+```sh
+"$app" --scene appearance-light --size 640x480 --scale 0.5 --theme light \
+  --script actions.json --capture-fixture recorded.json --tree first.json --snap first.png
+"$app" --replay-fixture recorded.json --tree second.json --snap second.png
+cmp first.json second.json && cmp first.png second.png
+```
 
 **Exit:** Drive the CLI and MCP against a real app. Prove a stale action causes no mutation,
 a fresh action runs once, and a missing prerequisite yields an actionable diagnostic. Replay a
@@ -243,9 +296,13 @@ approved in Doc 23. Neither the framework build nor its CI may require Rune.
 
 ## 61. Application-driven controls
 
-Use a separate SwiftPM consumer that imports only public products. A Git review workflow is a
-good test: open a repository, navigate a large diff, search, select text, change preferences,
-open another window, and recover from an I/O error. Record where the app needs a workaround.
+[Studio](22-controls.md) is a separate SwiftPM consumer using public products. The packaged app
+opened a synthetic worktree, navigated a 4,110-line patch with two hunks, searched, selected text,
+changed preferences, opened an inspector window, and recovered from an invalid path. The twelve
+Studio tests include a gated read that outlives the primary window. Collection selection follows
+a programmatic jump beyond row 100,000. The review view uses a checkbox so the preference
+remains visible during inspector-driven resize. This validates composition, not every toggle
+style or native screen-reader path.
 
 **Exit:** For each demonstrated control gap, implement the smallest reusable behavior or show
 how public composition solves it. Separate interaction state from styling. Verify keyboard,
