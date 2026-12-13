@@ -2,8 +2,8 @@
 
 **Release gate: open.** [Phase 50](22-pre-release-engineering-roadmap.md#50-native-accessibility)
 requires observed screen reader behavior on all three desktop platforms. The automated checks below
-exercise the bridge without starting a screen reader, changing user settings, or requesting access
-to another process.
+exercise the bridge without starting a screen reader or changing user settings. The macOS checks
+run in-process. The Linux and Windows clients target only the Mail process they launch.
 
 ## Window and callback ownership
 
@@ -105,7 +105,7 @@ gh workflow run accessibility.yml --ref main -f platform=both
 
 On Linux x86-64, Swift 6.4.3, AT-SPI 2.60.4, Python bindings 2.58.1,
 [both trials](https://github.com/vercel-labs/serena)
-passed at `ca41468`. The [launcher](../scripts/desktop-lab/linux/atspi.sh) checks the bundled
+passed at `39840f9`. The [launcher](../scripts/desktop-lab/linux/atspi.sh) checks the bundled
 Unix adapter symbol and creates a fresh Xvfb display, session bus and in-memory settings store
 for each trial. The [client](../scripts/desktop-lab/linux/atspi.py) enabled AT-SPI before launch
 or after observing inbox pixels while the private bus still reported `IsEnabled=false`.
@@ -119,7 +119,7 @@ activation, routing and window retirement on X11. It doesn't test an inactive la
 Wayland, reader focus tracking or Orca speech.
 
 On Windows Server 2025 x86-64, Swift 6.4.3, the [UI Automation job](https://github.com/vercel-labs/serena)
-passed at `ca41468`. The [PowerShell probe](../scripts/desktop-lab/windows/verify-mail.ps1)
+passed at `39840f9`. The [PowerShell probe](../scripts/desktop-lab/windows/verify-mail.ps1)
 used the child process's threads to locate its two visible windows. UI Automation invoked
 **Compose message**, set **Subject** to `Draft 1`, and toggled the sidebar in the inbox without
 changing the draft. A targeted `WM_CLOSE` destroyed the composer. After reopening, **Subject**

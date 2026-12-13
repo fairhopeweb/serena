@@ -88,7 +88,8 @@ HOME="$base" CFFIXED_USER_HOME="$base" "$base/out/StudioReview.app/Contents/MacO
 
 Source: live integration worktree based on `7c37f92cf7a523c28471293227d74855b564e359`,
 including uncommitted framework and Examples changes. Swift 6.4.3, Apple Git 2.54.0, arm64
-macOS 27.2.1. The executable digest below identifies the build. Repeat on the release candidate.
+macOS 27.2.1. The executable digest below identifies the measured build. `3b5012d` identifies
+the integrated implementation, not the measured binary. Repeat on the release candidate.
 
 - Strict scoped lint and the debug Studio build exited 0. All 12 Studio tests and five focused
   list tests passed, including the million-row multi-selection limit. The headless run verifies

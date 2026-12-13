@@ -77,26 +77,26 @@ allocations and zero net heap growth for the upload
 helper with unchanged input, one edit per iteration, and forced full writes to a CPU buffer.
 This probe excludes driver allocations and does not replace the steady-frame allocation gate.
 
-## Release checks at `7054f39`
+## Release checks at `39840f9`
 
-Swift 6.4.3, arm64 macOS 27.2.1, Apple M5 Pro, no active compilers. The benchmark at `0d295ad`
-and the candidate each ran once with `--samples 7 --check-alloc`. These are seven-sample
-sanity checks, not significance tests. The variable-list result under concurrent compilation
+Swift 6.4.3, arm64 macOS 27.2.1, Apple M5 Pro, no active compilers. Each revision ran once
+with `swift run -c release serena-bench --samples 7 --check-alloc`. These are seven-sample
+sanity checks, not significance tests. A separate variable-list result during compilation
 was 1.085 ms at baseline, outside its 1 ms budget. Keep timed runs separate from builds.
 
-| Workload | Baseline p50 (ms) | Candidate p50 / p95 (ms) | p50 limit (ms) |
-| --- | ---: | ---: | ---: |
-| 1,000 spring quads | 0.175 | 0.175 / 0.177 | 4.0 |
-| One million fixed rows, jump and commit (480 × 480) | 0.322 | 0.280 / 0.382 | 1.5 |
-| One million variable rows, jump, commit and reference render (16 × 600) | 0.772 | 0.797 / 0.871 | 1.0 |
-| Cold first frame | 7.744 | 9.514 / 12.247 | 150 |
-| 1,000-node layout | 0.261 | 0.244 / 0.356 | No threshold |
+| Workload | `0d295ad` p50 (ms) | `7841980` p50 (ms) | `39840f9` p50 / p95 (ms) | p50 limit (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 1,000 spring quads | 0.175 | 0.146 | 0.144 / 0.146 | 4.0 |
+| One million fixed rows, jump and commit (480 × 480) | 0.322 | 0.194 | 0.214 / 0.217 | 1.5 |
+| One million variable rows, jump, commit and reference render (16 × 600) | 0.772 | 0.583 | 0.588 / 0.619 | 1.0 |
+| Cold first frame | 7.744 | 6.676 | 6.741 / 7.012 | 150 |
+| 1,000-node layout | 0.261 | 0.227 | 0.204 / 0.205 | No threshold |
 
 Check the latency rows against the limits directly. `--check-alloc` checks allocation counts,
-not timing thresholds. Both 250-node, 120-tick runs reported zero net blocks, net bytes, cumulative
-allocations and cumulative allocated bytes. `--gpu-profile --samples 30` reported
-`metal-native`, hardware and timestamps available. Cold GPU initialization plus the first
-frame took 49.714 ms. The multilayer UI, animated quads and list-scroll workloads measured
-2.841 / 3.174, 2.868 / 3.172 and 1.542 / 2.911 ms p50 / p95 respectively. These are GPU
+not timing thresholds. All three 250-node, 120-tick runs reported zero net blocks, net bytes,
+cumulative allocations and cumulative allocated bytes. On `39840f9`, `--gpu-profile --samples 30`
+reported `metal-native`, hardware and timestamps available. Cold GPU initialization plus the
+first frame took 29.966 ms. The multilayer UI, animated quads and list-scroll workloads measured
+2.055 / 2.198, 2.436 / 2.564 and 0.835 / 1.737 ms p50 / p95 respectively. These are GPU
 benchmark frames, not compositor timings. The cold first-frame row above is a distinct
-workload. Its increase warrants repeated paired measurements, not a claim of faster startup.
+workload. Neither measures time to the first displayed window.

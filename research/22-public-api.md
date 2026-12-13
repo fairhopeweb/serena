@@ -98,10 +98,10 @@ not a cross-platform limit. Review the records themselves, not just totals.
 
 ## Integrated surface review
 
-The `7054f39` runtime and macro sources produced 7,288 records on arm64 macOS 27.2.1 with
+The `39840f9` runtime and macro sources produced 7,288 records on arm64 macOS 27.2.1 with
 Apple Swift 6.4.3, default traits and both packages. Compared with `0d295ad`, the diff exited 1
-with 566 additions and 69 removals. A separate clean snapshot after the file moves matched the
-reviewed inventory exactly (diff exit 0). No library product was added or removed. The SHA-256
+with 566 additions and 69 removals. Fresh snapshots at `7054f39`, `7841980` and `39840f9` matched
+exactly (diff exit 0). No library product was added or removed. The SHA-256
 of `api.txt` including the host-specific header was
 `369132b95c3c66ced8a875a710d1578ab2f46858138dbf5c874ad2706b88c5d3`.
 

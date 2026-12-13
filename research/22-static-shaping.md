@@ -81,8 +81,10 @@ face ID, not object identity. Glyph decoding borrows bytes from a local array bi
 entire call. The [tests](../Tests/SerenaTextTests/FontFormats/SFNTFontFaceTests.swift) measure
 `Browse` on a fresh text system, assert exact Inter glyphs, cross to a bundled fallback and back,
 and resolve synthetic format 4 and 12 faces after their input spans expire. The optimized arm64
-macOS text run passed (152 discovered tests in 26 suites). Require the [Linux release soak](22-endurance.md)
-separately; a debug pass can't establish release behavior.
+macOS text run passed (152 discovered tests in 26 suites). At `39840f9`, the optimized
+Linux x86-64 `SerenaSpikeTests` product passed the [full release soak](22-endurance.md#hosted-release-runs)
+on Lavapipe. The run included first measurement and 705 measured cycles; it didn't need a
+change to the cmap parser, an optimization exclusion or a debug fallback.
 
 ## Glyph fixtures
 

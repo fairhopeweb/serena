@@ -129,9 +129,10 @@ Leave **To** empty. Use the native input method, not pasted text or injected pre
   - [ ] Drop one synthetic file anywhere in **Desktop lab**. Require `Drops: 1 · Files: 1`
         in that window, not just an SDL event. The lab counts receipts without reading files
         or displaying their paths.
-- [x] Attach the [endurance measurements](22-endurance.md) and the non-skipped macOS display-link
-      result. Record `bash scripts/check-starters.sh` on macOS and Linux, and a Windows consumer
-      run. Keep offscreen and live measurements separate.
+- [x] Record the non-skipped macOS display-link probe, `bash scripts/check-starters.sh` on
+      macOS and Linux, and a Windows consumer run. See [supporting evidence](#supporting-checks-and-evidence).
+- [ ] Complete the [endurance measurements](22-endurance.md) on all three platforms. Windows
+      still needs a full 300-second run. Keep offscreen and native results separate.
 
 ## Supporting checks and evidence
 
@@ -143,7 +144,9 @@ signed `MailLab.app` (`audit=pure, sign=signed, verify=verified`). `codesign --v
 showed the menu, focus field, file chooser, and drop counters without clipping. The seven
 `DesktopLabTests` exercise synthetic events and lifecycle changes. Neither check invokes a
 system dialog or delivers a native file drop. The [display-link test](macos-window-display-link.md)
-ran without skipping and printed `tracking=3, resizing=3`.
+ran without skipping and printed `tracking=3, resizing=3`. The macOS default suite at `691e9c4`
+repeated that observation with a live screen clock. The earlier hardware-required test process
+at `39840f9` had no live display clock and skipped that check.
 
 The `7054f39` Linux lab used Ubuntu 26.04.1 arm64, Swift 6.4.3, Mesa 26.2.4 and `wgpu-native`
 with Vulkan llvmpipe (LLVM 22.1.2). Both CLI and Mail tarballs passed packaging verification.
@@ -170,12 +173,12 @@ covers first presentation, resource invalidation, layers, hidden capture and sub
 
 `JOBS=4 bash scripts/check-starters.sh` passed on macOS with the same public API.
 The [Linux starter job](https://github.com/vercel-labs/serena)
-also passed on `7054f39`. All six consumers built and passed their generated tests. Counter,
+also passed on `39840f9`. All six consumers built and passed their generated tests. Counter,
 Workspace, Settings, Three Pane, and Spotlight HUD produced PNGs and semantic trees. The slim
 counter is a build-and-test check without a live launch.
 
 On Windows Server 2025 x86-64, Swift 6.4.3, the [manual job](https://github.com/vercel-labs/serena)
-built Studio as an external consumer at `7054f39`. It scaffolded WinDemo, rendered the review
+built Studio as an external consumer at `39840f9`. It scaffolded WinDemo, rendered the review
 scene to PNG and a semantic tree, verified the portable package and rendered another PNG from
 that package with only Windows system directories on `PATH`. WinDemo itself wasn't built. The
 [strict compile job](https://github.com/vercel-labs/serena)

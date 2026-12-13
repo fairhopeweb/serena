@@ -7,9 +7,11 @@
   operation counts and assertions are independent of CPU speed. Whole-process statistics in a
   parallel test run are diagnostic only. The default uses the reference renderer unless
   `SERENA_REQUIRE_GPU=1` requests the GPU path.
-- `bash scripts/check-endurance.sh --timed 300` opts into an isolated release run. Use 300 measured
-  seconds for evidence, after **three complete warm-up cycles**. Accept 5–600 integer seconds for
-  shorter diagnostics or extended checks. Start the monotonic deadline after warm-up; complete
+- `bash scripts/check-endurance.sh --timed 300` builds the isolated `serena-endurance` executable
+  in release mode. It calls the [same probe](../Tests/SerenaEndurance/EnduranceProbe.swift)
+  as the smoke test. Use 300 measured seconds for evidence after **three complete warm-up cycles**.
+  Use 5–600 integer seconds for shorter diagnostics or extended checks. Start the monotonic
+  deadline after warm-up; complete
   the last cycle and require at least two measured cycles. Each cycle includes 250 ms of real idle
   after closing the secondary window. Workload frame steps still use the virtual clock. Do not run
   on a busy build machine. A short timed check is not a 300-second soak.
@@ -20,7 +22,8 @@
   even on software. Require at least one host wake request during activity per cycle and zero
   spontaneous host wake requests or additional frames while idle. Apply these checks in both
   modes. Never reset shared counters. The script requires the post-teardown `endurance closed`
-  marker and a successful Swift Testing exit, so an empty filter match is not a pass.
+  marker and a successful process exit. Timed mode also verifies that the workload clock
+  reached the requested duration. An empty filter match or a short run can't pass.
 
 Timed limits are regression tripwires, not interactive frame budgets. Compare every post-idle
 sample to the final warm-up idle sample. Require a nonzero RSS, footprint and worker count. Limit
@@ -55,28 +58,85 @@ private committed bytes rather than resident memory and can fall back to working
 
 [memory]: ../Sources/CSerenaAlloc/serena_alloc.c#L175-L304
 
+## Runner and evidence requirements
+
+The `39840f9` timed records below used the `SerenaSpikeTests` release product. The
+[Windows run](https://github.com/vercel-labs/serena)
+built that product, listed zero tests and exited 1 before collecting any samples. The
+standalone executable at `691e9c4` calls the workload directly. The
+[hosted run](https://github.com/vercel-labs/serena) at that revision
+was blocked before either job started. It has no timing result.
+
+**Windows is open.** Run `gh workflow run endurance.yml --ref main` when runners are available.
+Require both jobs to show three warm-up records, at least 300 measured seconds, four frame
+samples per cycle, the teardown marker and a successful exit. Preserve the revision, platform,
+renderer, adapter and job links. A debug render or a successful Windows build doesn't count.
+
 ## Measured macOS release run
 
 On 2026-12-12, `SERENA_REQUIRE_GPU=1 bash scripts/check-endurance.sh --timed 300` with an
-isolated `SERENA_ENDURANCE_SCRATCH` passed (exit 0) at `7841980`. Swift 6.4.3, arm64 macOS
+isolated `SERENA_ENDURANCE_SCRATCH` passed (exit 0) at `39840f9`. Swift 6.4.3, arm64 macOS
 27.2.1 (26B131), Apple M5 Pro, native Metal. No parallel builds or other benchmark jobs ran
 during measurement.
 
 | Check | Observed after three warm-up cycles |
 | --- | --- |
-| Duration and coverage | 300.038 s, 1,004 cycles, 4,016 frame samples |
-| Frame p95 | 1.521 ms offscreen |
-| Idle CPU and interrupts | 0.0354% of one core; 4.44 interrupt wakeups/s |
+| Duration and coverage | 300.083 s, 1,041 cycles, 4,164 frame samples |
+| Frame p95 | 1.080 ms offscreen |
+| Idle CPU and interrupts | 0.0318% of one core; 4.49 interrupt wakeups/s |
 | Host wake callbacks | 74 per active cycle; zero during every idle sample |
-| Process threads | 31 after warm-up, 24–31 measured, 25 at last idle |
-| RSS | 89,817,088 bytes after warm-up; maximum growth 1,507,328 bytes |
-| Physical footprint | 160,547,704 bytes after warm-up; maximum growth 999,424 bytes |
+| Process threads | 32 after warm-up, 25–32 measured, 25 at last idle |
+| RSS | 87,277,568 bytes after warm-up; maximum growth 4,194,304 bytes |
+| Physical footprint | 157,909,856 bytes after warm-up; maximum growth 4,243,456 bytes |
 | Logical GPU allocation | 1,478,933 bytes at each measured idle; zero before launch and after close |
 
-The high-water process footprint reached 198,312,848 bytes. Memory increased modestly within
+The high-water process footprint reached 198,919,032 bytes. Memory increased modestly within
 the preset bounds; this isn't a zero-growth claim. The two-second owner and deallocation
-checks passed. The measurements cover this Mac only. Repeat on Linux and Windows; don't apply
-these numbers to a native compositor or a hardware session on another platform.
+checks passed. These numbers apply only to the offscreen workload on this Mac.
+
+## Hosted release runs
+
+The [Linux x86-64 job](https://github.com/vercel-labs/serena)
+passed at `39840f9` on kernel 7.0.0-1020-azure, AMD EPYC 9V74, Swift 6.4.3. The runner
+required Vulkan via bundled WebGPU. Its adapter reported `llvmpipe (LLVM 22.1.2, 256 bits)`.
+Lavapipe executes Vulkan on the CPU; this wasn't a physical GPU. The [initial text measurement](22-static-shaping.md#face-lifetime-during-layout)
+completed before the measured workload.
+
+| Linux after three warm-up cycles | Observation |
+| --- | --- |
+| Duration and coverage | 300.065 s, 705 cycles, 2,820 frame samples |
+| Frame p95 and idle CPU | 1.835 ms; 0.0883% of one core |
+| Wakeups | 74 active host callbacks per cycle, zero idle; OS counter unavailable |
+| Threads | 14 throughout the measured idle samples |
+| RSS and footprint | 298,024,960 bytes after warm-up; maximum growth 27,672,576 bytes |
+| Logical GPU allocation | 2,281,749 bytes at each measured idle; zero before launch and after close |
+
+### Linux arm64: idle memory investigation
+
+At `691e9c4`, the standalone tool built with Swift 6.4.3 in `swift:6.4` on OrbStack arm64
+(kernel 7.2.12, Ubuntu 26.04, Mesa 26.2.4). `SERENA_REQUIRE_GPU=1` selected WebGPU with
+Vulkan llvmpipe (LLVM 22.1.2, 128 bits). Docker `--cpus=6` set a quota, not affinity:
+`Cpus_allowed_list` still contained 0–17. All trials used three warm-ups, the same optimized
+binary and the same 96 MiB growth ceiling. A constrained pass does **not** clear the default
+configuration.
+
+| Trial | Maximum idle RSS growth from warm-up 3 | Outcome |
+| --- | ---: | --- |
+| Default affinity, 20 s | 94.02 MiB | Pass, 54 cycles |
+| `LP_NUM_THREADS=2`, 20 s | 92.21 MiB | Pass, 55 cycles |
+| `MALLOC_ARENA_MAX=2`, 20 s | 20.08 MiB | Pass, 55 cycles |
+| `taskset -c 0,1`, 20 s | 34.99 MiB | Pass, 55 cycles |
+| Default affinity, 20 s repeat | 101.37 MiB | Failed at cycle 8 |
+| Default affinity, 300 s repeat | 101.10 MiB | Failed at cycle 8 |
+| `taskset -c 0,1`, 300 s | 53.14 MiB | Pass, 812 cycles |
+
+The first 300-second request exited 133 with `EnduranceLimit.rss`. Buffered output didn't
+contain the failing sample. Repeating with line-buffered stdout showed RSS growing from
+423,239,680 to 529,248,256 bytes at cycle 8. The two-core run completed 300.012 s with 3,248
+frame samples, 2.027 ms p95, 0.0798% idle CPU and no idle host callbacks. Logical GPU bytes
+stayed at 2,281,749 at idle and returned to zero on close. The default failure and short trials
+show sensitivity to allocation and worker configuration. They don't establish that an app
+window leaked or that changing a process-wide allocator setting is a fix.
 
 ## Scope and release evidence
 
@@ -94,28 +154,27 @@ pipeline witnesses and per-renderer GPU gauges check teardown without retaining 
 
 No system settings, clipboard contents, user documents, display power or sleep state are changed.
 A GPU run is not proof of a presented native window. `SERENA_ENDURANCE_SCRATCH` selects an isolated
-SwiftPM scratch directory. Build the probe in isolation: the script selects the `SerenaSpikeTests`
-product and explicitly builds its runner on Linux and Windows. On Windows without Bash, run the
-following from a Visual Studio developer PowerShell and record OS and CPU separately:
+SwiftPM scratch directory. Smoke mode selects the Swift Testing product `SerenaSpikeTests`.
+Timed mode enables only the [probe executable](../Tools/Endurance/EnduranceCommand.swift)
+in addition to the normal package targets. It doesn't depend on release test discovery. On
+Windows without Bash, use a fresh Visual Studio developer PowerShell, record the OS and CPU,
+and run:
 
 ```powershell
+$env:SERENA_ENDURANCE_PROBE = '1'
 $env:SERENA_ENDURANCE_SECONDS = '300'
-swift build -j 2 -c release -Xswiftc -enable-testing --disable-dead-strip `
-  -Xlinker /OPT:NOREF --target SerenaSpikeTests-test-runner
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
-$probe = @('-j','2','-c','release','--skip-build','--test-product','SerenaSpikeTests',
-           '--disable-xctest','--enable-swift-testing')
-swift test list @probe | Tee-Object -Variable listed
-if ($LASTEXITCODE -or @($listed -cmatch 'desktopEndurance').Count -ne 1) { exit 1 }
-swift test @probe --no-parallel --filter desktopEndurance | Tee-Object -Variable output
+swift run -j 2 -c release serena-endurance | Tee-Object -Variable output
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $summary = $output -join "`n"
 if ($summary -notmatch '(?m)^endurance measuredSeconds=(\d+(?:\.\d+)?) ') { exit 1 }
 if ([double]$Matches[1] -lt 300) { exit 1 }
-if ($summary -notmatch '(?m)^endurance closed initialLogicalGPU=\d+ finalLogicalGPU=\d+$') { exit 1 }
+if ($summary -notmatch '(?m)^endurance closed initialLogicalGPU=(\d+) finalLogicalGPU=\1\r?$') {
+  exit 1
+}
 ```
 
-Require the `endurance closed` line and a passing test, not just exit 0. The
+Use a fresh shell so the opt-in manifest setting doesn't persist into other builds. Require
+the measured duration and matching initial and final GPU balances, not just exit 0. The
 [manual workflow](../.github/workflows/endurance.yml) runs the same 300-second protocol on
 Linux and Windows. Linux requires the Vulkan path on Lavapipe. Windows records the actual
 selected backend, including software fallback. Read `endurance scope=` before treating any

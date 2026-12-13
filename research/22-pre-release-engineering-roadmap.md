@@ -7,7 +7,9 @@ public release. Priority sets the order of work, not whether a phase is optional
 is post-launch work.
 
 **Private verification: 8 of 12 phases complete.** Keep launch on hold. The four open phases
-need [reader, IME and desktop sessions](22-desktop-verification.md) and [presentation measurements](#60-comparative-benchmarks).
+need [reader, IME and desktop sessions](22-desktop-verification.md), [endurance verification](22-endurance.md#runner-and-evidence-requirements)
+and [benchmark coverage](#60-comparative-benchmarks). The Linux arm64 idle memory gate failed
+under default CPU affinity. The Windows timed workload hasn't run.
 A check mark requires reproducible evidence and independent review. An automated provider
 probe isn't a screen reader test. Offscreen GPU completions aren't displayed frames.
 
@@ -43,7 +45,7 @@ backend for this release. Use real desktop applications to decide which controls
 | [x] | [58](#58-inspection-and-replay) | P1 | Diagnose setups, reject stale actions, and replay failures. | `3b5012d`, `adeafd1` [inspector and capture guide](../Sources/Serena/Serena.docc/AgentInspectionAndMCP.md). |
 | [ ] | [59](#59-desktop-integration-and-endurance) | P1 | Packaged apps pass native and recovery checks. | [Endurance](22-endurance.md) and [desktop matrix](22-desktop-verification.md). |
 | [ ] | [60](#60-comparative-benchmarks) | P1 | Paired measurements cover the candidate and current Rune. | Private runs; visible measurements need an unlocked, active display. |
-| [x] | [61](#61-application-driven-controls) | P2 | A separate app verifies the controls. | `3b5012d` [Studio worktree review](22-controls.md), packaged and headless. |
+| [x] | [61](#61-application-driven-controls) | P2 | A separate app verifies the controls. | Implementation `3b5012d`; [Studio workflow and packaged build digest](22-controls.md#local-evidence-2026-12-12). |
 
 Use `0d295ad` for the private performance and API baselines. `3b5012d` ties the host split,
 registration replay, hidden-window retirement, text input, inspection, and app fixtures together.
@@ -303,8 +305,8 @@ threaded presentation separately from its default path.
 
 ### Private measurement record
 
-The 2026-12-12 series used `serena-bench` at `f989b45a618cb3a0955692f69f70e90d140f3f94`
-with a private harness patch, Serena `7054f39` and Rune `3b47d2867` on the same Apple M5 Pro.
+The private series used `serena-bench` at `f989b45a618cb3a0955692f69f70e90d140f3f94` with a
+harness patch, Serena `7054f39`, `7841980` and `39840f9`, and Rune `3b47d2867` on one Apple M5 Pro.
 Five alternating rounds completed all 80 paired-process cases. Ten empty-target native release
 builds and ten label edits used ten build jobs each, one build at a time, with system and
 package caches retained. Source and executable digests changed on every edit. Two thousand
@@ -312,14 +314,67 @@ verified batches of 4,096 operations covered caret and selection work. A separat
 Serena comparison against `0d295ad` used matching release builds with no concurrent compiler.
 Keep the distributions, outliers and comparative results in the private review package.
 
-Private record: `phase60-private-7054f39.zip`, SHA-256
-`3e0f0f86e725e147fabac52581dd4b219aa022c0e539c15f04bbf0b10ce79ca3`.
-It includes raw samples, per-round and pooled summaries, build commands, harness patches and
-reproduction instructions. It isn't a dependency or a public benchmark.
+Each private archive contains raw samples, per-round and pooled summaries, build commands,
+harness patches and reproduction instructions. None is a dependency or a public benchmark.
 
-The retained-card commit doesn't submit a frame. Realized nodes and builder evaluations aren't
-layout measurements. The [joint counters](22-uploads.md#one-edit-through-both-stages) use a
-different scene. The text commit includes shaping and layout; it isn't an isolated shaper timer.
+| Private record | SHA-256 |
+| --- | --- |
+| `phase60-private-7054f39.zip` | `3e0f0f86e725e147fabac52581dd4b219aa022c0e539c15f04bbf0b10ce79ca3` |
+| `phase60-private-7841980bd55a.zip` | `fb315cc6c90ea9dc8b52cf4df77158568204f0a10123029f512e13e4985af5bb` |
+| `phase60-private-39840f9ace24.zip` | `21cd5271f8a64bcbcb760ce0fb66eeca175abbcc5075d71c3c962e33c9c8cb89` |
+| `solver-private.tar.gz` | `3d35a352edcd4e62e422adb20aa23c899a9acce3b7d40753640fc05a9e0e336a` |
+| `upload-evidence.tar.gz` | `a96888d78bf6dcdcbb89d25a9d99ac7949824d5c0262b68bb4e4f5f130687171` |
+| `phase60-shaping-39840f9-3b47d28.tar.gz` | `d433a07f84e763d2a1f8608a91f66448992a8e4514167be8835188bd6dce19a0` |
+
+Start with `ADDENDUM.md` in the `39840f9` archive. The candidate run and two fresh Serena
+comparisons completed 240 child processes. The independent archive check verified all 41,985
+observations, 2,000 batch checksums and 20 build invocations. Host load rose late in the build
+series. Keep the outliers, but don't attribute their duration to a framework change.
+
+The separate `7841980` lifecycle fixtures completed 400 resizes and 50 child-window lifetimes
+under occlusion. They don't measure displayed frames. The `39840f9` lifecycle trial didn't
+launch: its safety check found the desktop in use. Repeat on a reserved display.
+
+#### Investigating the retained-card regression
+
+The 5,000-card case was slower at `7054f39` than at `0d295ad` in four of five paired runs.
+Sampling the candidate pointed to reconciliation and visible-node collection. Inspecting the
+optimized arm64 code for `key` and `scrollEnabled` showed each getter copying the entire
+704-byte cold payload for one field. This explains work on the hot path, not the entire timing
+difference. The [descriptor getters](../Sources/SerenaRuntime/Scene/RetainedNode+DescriptorCold.swift)
+at `7841980` borrow the payload or a shared default. Reads don't allocate a box, invalidate a
+cache token or change registration replay. `MemoryAndColdTests` and `MemoryAndRemountTests`
+cover defaults, field lifetime, shared storage and mutation of a nested mask.
+
+At `7841980`, commit p50 fell in each of five alternating pairs against `7054f39` and in each
+of five against `0d295ad`. All builds retained 25,053 nodes and performed 30 group evaluations
+in 30 measured commits. Evaluating one group doesn't limit reconciliation to that group.
+
+At `39840f9`, mixed-text commit p50 fell in each matched pair against `7841980`.
+The non-text animation case had a higher median paired p95, with a smaller change in the
+pooled p95. Compare the per-round distributions, not only their aggregate: the slow samples
+clustered in individual rounds. The workload doesn't shape text, and the data don't isolate
+a font-related cause.
+
+#### Measurement boundaries and remaining work
+
+The retained-card commit doesn't submit a frame. A separate instrumented replay at `39840f9`
+counted solver executions after cache checks in five alternating pairs. It included intrinsic
+size probes and placement, not just unique nodes. The replay retained the original offscreen
+mutation sequence. Realized nodes and builder evaluations aren't layout measurements.
+
+For uploads, five pairs per case drew 1,024 visible rectangles at 512 × 512 on Metal. One edit,
+all edits and no change had exact masks of 144, 147,456 and zero changed pixels. Both fixtures
+used instantaneous updates. The checks covered 180 measured frames. The counters record bytes
+sent to instance writers, not physical bus traffic. This is a separate workload from both
+the retained-card commits and the [joint layout and upload regression](22-uploads.md#one-edit-through-both-stages).
+
+The isolated text study included analysis and shaping but excluded line layout, rasterization,
+font discovery and fallback. Both implementations used the same four pinned faces. Fourteen
+inputs across six scripts matched on logical cluster ranges, glyph IDs, advances and offsets.
+Five had unequal output and three lacked font coverage. Retain those eight exclusions; the
+4,340 measured batches apply only to the matching inputs. Agreement is not a correctness oracle.
+
 No positive presentation timestamp was available in the locked-display rehearsal. Repeat live
 launch, edit-to-visible, input, 120 Hz presentation and resize/hidden-window trials on an
 unlocked, reserved desktop. Keep the optional threaded presenter separate. Don't substitute
@@ -349,11 +404,51 @@ not an open-ended widget parity target.
 
 ## Release review
 
-The reference runtime revision is `7054f39aa1916738d969412ccd64fc94624e9dce`. Changes to
-verification scripts, tests and these records don't change its executable sources. A skipped
-required check stays open. Repeat affected checks if the implementation changes.
+The candidate runtime revision is `39840f9ace24425b718959e62fb7d217cf0324dc`.
+`691e9c4` contains the standalone endurance tool, test wiring and package checks. It has the
+same `Sources`, `Examples` and `Macros` trees. The two revisions have different verification
+coverage. A skipped required check stays open. Repeat affected checks if the implementation changes.
 
 ### Integration evidence
+
+At `39840f9`, strict formatting, the structure check, default build and tests (2,065 discovered),
+Examples (51 tests) and strict DocC passed on arm64 macOS 27.2.1 with Swift 6.4.3. The
+[exported inventory](22-public-api.md#integrated-surface-review) matched exactly. The hardware
+configuration discovered 2,066 tests in 390 suites with Metal, WebGPU, SDL3 and AccessKit.
+It passed the full Unicode corpus and Cocoa callback checks. Eight tests skipped: five
+inverse-trait cases, two opt-in consumer checks and the display-link probe (`No live NSScreen
+display clock`). The [live display result](22-desktop-verification.md#supporting-checks-and-evidence)
+and [process probe](21-portability-and-concurrency-audit.md#application-startup) are separate
+observations. See the [300-second Metal soak](22-endurance.md#measured-macos-release-run)
+and [release allocation gate](22-uploads.md#release-checks-at-39840f9).
+
+At `39840f9`, [CI](https://github.com/vercel-labs/serena) passed all
+five jobs, including Linux Swift 6.4 with Vulkan Lavapipe, Xcode 27, generated Linux starters,
+package isolation and structural checks. [Docs](https://github.com/vercel-labs/serena)
+verified the archive without deploying it. The [static shaping matrix](https://github.com/vercel-labs/serena)
+passed all four platforms. Both [provider jobs](https://github.com/vercel-labs/serena)
+passed on the first attempt at this revision. These are provider actions, not speech tests.
+[Windows CI](https://github.com/vercel-labs/serena) passed the external
+Studio build, portable package render, release benchmark and strict compilation of 21 test
+targets. The benchmark wasn't the [Windows soak](22-endurance.md#runner-and-evidence-requirements).
+Windows didn't run the full Swift Testing suite or an allocation audit.
+
+#### Verification tool at `691e9c4`
+
+The [standalone endurance command](22-endurance.md#runner-and-evidence-requirements) is opt-in.
+The default manifest exposes no additional product. The exported API snapshot still matched
+all 7,288 records. On arm64 macOS, strict formatting, the default build and `swift test -j 6`
+passed (2,067 discovered tests, 390 suites). This run had a live display clock and exercised
+the nonactivating panel: `tracking=3, resizing=3`. The six endurance checks include negative
+cases for an absent GPU owner and either missing balance. The structure scan covered 1,256
+Swift files with 153 exception paths. The manifest ceiling decreased to 789 lines.
+
+Hosted [CI](https://github.com/vercel-labs/serena) and the
+[manual soak](https://github.com/vercel-labs/serena) were blocked
+before their first steps. Neither run verified the tool. Require a fresh hosted pass and a
+complete Windows endurance record before signing off.
+
+#### Cross-platform reference run at `7054f39`
 
 On arm64 macOS 27.2.1, Apple M5 Pro, Swift 6.4.3, the [integration commands](../PLAN.md#integration-checks)
 included strict Swift formatting, a default build, a hardware-required pass with Metal and
@@ -392,7 +487,7 @@ real binaries, not a full `swift test` or a heap-allocation audit.
 ### Approval
 
 - [ ] All twelve phases have evidence and no unresolved review blockers.
-- [x] `7054f39` passes the [integration checks](../PLAN.md#integration-checks), including
+- [x] `39840f9` passes the [integration checks](../PLAN.md#integration-checks), including
       strict formatting, framework and external consumer tests, macros, DocC, GPU checks, and
       allocation budgets. Record Linux and macOS CI and the manual Windows run for that revision.
 - [ ] The native accessibility, IME, display, and soak records identify real hardware or sessions.
