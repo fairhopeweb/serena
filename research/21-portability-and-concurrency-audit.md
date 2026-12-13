@@ -7,6 +7,9 @@ provide stable thread identity. The startup and toolchain probes below use Swift
 and a clean `git archive 0d295ad`. The linked native library, geometry, and Markdown
 trials report their own `91ce0bf` measurements.
 
+See [Swift and native boundaries](21-swift-boundaries.md) for the ownership inventory, runtime
+library choices, and the roles of the platform verification scripts.
+
 ## Runtime decisions and regression coverage
 
 ### Application startup

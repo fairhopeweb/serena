@@ -5,7 +5,7 @@
 ## Start from a checkout
 
 - From the checkout root, run `swift run serena-cli init HelloSerena --template counter --serena-path "$PWD" --output ../HelloSerena` with an unused output directory. Run `swift test` and `swift run HelloSerena --headless --settle --snap counter.png --tree counter.json` in `../HelloSerena`.
-- Automatic CI runs tests on macOS 27+ (Metal and WebGPU) and Linux x86_64 (Vulkan via Lavapipe). Linux arm64 lacks bundled AccessKit. Manual Windows x86_64 CI runs CLI, rendering, packaging, and benchmark checks but only compiles selected Swift test targets. Windows arm64 packaging names don't imply desktop support.
+- Automatic CI runs tests on macOS 27+ (Metal and WebGPU) and Linux x86_64 (Vulkan via Lavapipe). Linux arm64 lacks bundled AccessKit. Manual Windows x86_64 CI covers the CLI, rendering, packaging, benchmarks, and named-pipe handoff tests. It compiles selected Swift test targets, not the full suite. Windows arm64 packaging names don't imply desktop support.
 - Serena resolves bidirectional paragraphs and reorders wrapped lines using Unicode 17.0. Swift shapes text by default. `SERENA_SHAPER=harfbuzz` requests run shaping via a host library on macOS or Linux, or the linked library in a staged `SERENA_BUNDLED_HARFBUZZ=1` build. Test your fonts and input methods.
 
 ## Choose products by target

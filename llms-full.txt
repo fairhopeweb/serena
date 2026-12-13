@@ -26,8 +26,8 @@ and a semantic tree for a fresh counter. Run `swift run HelloSerena --window` to
   Automatic CI uses Mesa Lavapipe. Linux arm64 has SDL3 and WebGPU binaries but no bundled
   AccessKit, so the default desktop dependency set is incomplete.
 - Windows x86_64 uses the Windows SDK, Visual Studio C++ tools, and WebGPU via D3D12 or Vulkan.
-  Manual CI runs CLI, headless rendering, `portable-win`, and benchmark checks. It compiles
-  selected Swift test targets without running them. Windows arm64 packaging names don't imply
+  Manual CI covers the CLI, headless rendering, `portable-win`, benchmarks, and named-pipe
+  handoff tests. It compiles selected test targets, not the full suite. Windows arm64 names don't imply
   bundled SDL3 or WebGPU support.
 
 ---

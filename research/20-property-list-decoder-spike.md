@@ -1,6 +1,6 @@
 # Doc 20 D3 — XML property lists on Linux
 
-`Tests/SerenaSpikeTests/PropertyListDecoderSpikeTests.swift` passed all three tests in
+`Tests/SerenaSpikeTests/Runtime/PropertyListDecoderSpikeTests.swift` passed all three tests in
 `swift:6.4` (Swift 6.4.3, `aarch64-unknown-linux-gnu`). Run the exact source without the
 application dependency graph:
 
@@ -11,7 +11,7 @@ docker run --rm -i swift:6.4 sh -ec '
   swift package init --type library
   dd of=Tests/ProbeTests/ProbeTests.swift status=none
   swift test -j 1 --filter PropertyListDecoderSpikeTests
-' < Tests/SerenaSpikeTests/PropertyListDecoderSpikeTests.swift
+' < Tests/SerenaSpikeTests/Runtime/PropertyListDecoderSpikeTests.swift
 ```
 
 `FoundationEssentials.PropertyListDecoder` handles typed dictionaries, arrays, escaped text,

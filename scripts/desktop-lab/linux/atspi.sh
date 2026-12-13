@@ -10,7 +10,11 @@ if [[ $(uname -sm) != 'Linux x86_64' || ! -x $1 || ${1##*/} != serena-mail ]]; t
   echo 'expected the Linux x86_64 serena-mail executable (default traits)' >&2
   exit 2
 fi
-if ! nm --defined-only "$1" | grep -E ' [Tt] accesskit_unix_adapter_new$'; then
+binary=$1
+if [[ $binary != /* ]]; then
+  binary=$PWD/$binary
+fi
+if ! nm --defined-only -- "$binary" | grep -E ' [Tt] accesskit_unix_adapter_new$'; then
   echo 'missing bundled AccessKit Unix adapter in the unstripped executable' >&2
   exit 1
 fi
@@ -22,4 +26,4 @@ trap 'rm -rf -- "$home"' EXIT
 env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$home" XDG_RUNTIME_DIR="$home" \
   GSETTINGS_BACKEND=memory SDL_VIDEO_DRIVER=x11 SERENA_ATSPI_LAB="$home" \
   timeout -k 5s 120s xvfb-run -a -e /dev/stderr -s '-screen 0 1600x1000x24 -nolisten tcp' \
-  dbus-run-session -- /usr/bin/python3 -I -u "$(dirname "$0")/atspi.py" "$1" "$2"
+  dbus-run-session -- /usr/bin/python3 -I -u "$(dirname "$0")/atspi.py" "$binary" "$2"

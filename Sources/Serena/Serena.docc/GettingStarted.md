@@ -13,7 +13,7 @@ Build the CLI and app from the same checkout to keep their APIs in sync.
 | macOS 27.0+ | macOS 27 SDK and Metal | Automatic builds and tests with Xcode 27, including WebGPU parity tests |
 | Linux x86_64 (glibc) | WebGPU via Vulkan (`libvulkan.so.1`), X11 or XWayland with bundled SDL3 | Automatic builds and tests with Mesa Lavapipe |
 | Linux arm64 (`aarch64`) | SDL3 and WebGPU binaries, but no bundled AccessKit | The default desktop dependency set is incomplete |
-| Windows x86_64 | Visual Studio C++ tools, Windows SDK, WebGPU via D3D12 or Vulkan | Manual CLI, headless rendering, portable bundle, and benchmark checks. CI compiles selected Swift test targets without running them |
+| Windows x86_64 | Visual Studio C++ tools, Windows SDK, WebGPU via D3D12 or Vulkan | Manual CLI, rendering, portable bundle, benchmark, and named-pipe handoff checks. CI compiles selected test targets, not the full suite |
 | Windows arm64 | No bundled SDL3 or WebGPU | Packaging recognizes arm64, but CI doesn't build or run desktop apps for it |
 
 Native Wayland requires a Wayland-enabled SDL3. Set `SERENA_SDL3_LIB` to the shared library's

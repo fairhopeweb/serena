@@ -19,14 +19,17 @@ SwiftPM can fetch the package dependencies and prebuilt native libraries on the 
 | macOS 27.0+ | Metal, macOS 27 SDK | Automatic builds and tests with Xcode 27, including Metal and WebGPU tests |
 | Linux x86_64 (glibc) | WebGPU via Vulkan, X11 or XWayland with bundled SDL3 | Automatic builds and tests using Mesa Lavapipe for Vulkan |
 | Linux arm64 (`aarch64`) | WebGPU and SDL3 binaries available | No bundled AccessKit for Linux arm64, so the default desktop dependency set is incomplete |
-| Windows x86_64 | WebGPU via D3D12 or Vulkan, Visual Studio C++ tools, and Windows SDK | Manual CI runs smoke checks and compiles selected Swift test targets without running them |
+| Windows x86_64 | WebGPU via D3D12 or Vulkan, Visual Studio C++ tools, and Windows SDK | Manual CI covers smoke checks, named-pipe handoff tests, and compilation of selected test targets |
 | Windows arm64 | No bundled SDL3 or WebGPU for this target | Packaging recognizes arm64, but CI doesn't build or run desktop apps for it |
 
 [Windows CI](.github/workflows/windows.yml) runs the CLI, captures a headless Studio scene,
-checks the `portable-win` bundle, and runs benchmark timings. It doesn't run `swift test`.
+checks the `portable-win` bundle, and runs benchmarks. It runs the Windows handoff tests,
+not the full Swift test suite.
 See [automatic CI](.github/workflows/ci.yml) for the macOS and Linux checks. For native
-Wayland, select a [Wayland-enabled SDL3](Sources/Serena/Serena.docc/TroubleshootingAndPerformance.md#linux-wayland-vs-x11-windowing-driver-selection)
-with `SERENA_SDL3_LIB`. Setting the video driver alone doesn't add Wayland support.
+Wayland, point `SERENA_SDL3_LIB` at a Wayland-enabled SDL3. See [Linux runtime dependencies][linux]
+for display drivers, accessibility, and optional desktop services.
+
+[linux]: Sources/Serena/Serena.docc/TroubleshootingAndPerformance.md#linux-runtime-dependencies
 
 Serena uses Unicode 17.0 bidirectional text rules to resolve paragraphs and reorder each
 wrapped line. Swift shapes text by default. Test complex scripts with your target fonts

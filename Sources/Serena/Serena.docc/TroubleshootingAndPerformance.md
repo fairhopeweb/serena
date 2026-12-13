@@ -43,33 +43,101 @@ output paths, and runtime selection.
 
 ## Common platform troubleshooting
 
+### Linux: runtime dependencies
+
+On Linux x86_64 (glibc), the default build links SDL3, `wgpu-native`, and AccessKit
+statically. The machine running the app supplies display and GPU drivers, desktop services,
+and any helper commands your features use. A passing `serena doctor` check doesn't exercise
+these services. Test the packaged app in the target desktop session.
+
+Serena tries `SERENA_SDL3_LIB`, `SERENA_WEBGPU_LIB`, and `SERENA_ACCESSKIT_LIB` overrides
+before the linked libraries. Unset them and relaunch to test the defaults. Without a usable
+linked library, Serena searches for compatible shared libraries such as `libSDL3.so.0`,
+`libwgpu_native.so`, and `libaccesskit.so`. Without SDL3, a live window can't open.
+
+On the build machine, stripping uses `strip` and tarball creation uses `tar -czf`. On the
+target machine, `AppRun` in tarballs and AppImages needs `/bin/sh` and `dirname`. See
+<doc:PackagingAndDistribution> for architecture limits, Swift runtime staging, and tools
+for other formats.
+
 ### Linux: missing Vulkan ICD or software rendering fallback
 
-**Symptom**: On headless Linux or containers, Serena falls back to `SerenaRef`, or `SERENA_REQUIRE_GPU=1 swift test` fails with no GPU adapter.
-
-**Diagnosis**:
+If Serena falls back to `SerenaRef` or `SERENA_REQUIRE_GPU=1 swift test` finds no adapter,
+check for both the Vulkan loader (`libvulkan.so.1`) and a driver manifest (ICD):
 
 ```bash
 ldconfig -p | grep libvulkan
 ls /usr/share/vulkan/icd.d/
 ```
 
-**Fix**: Install the Vulkan loader and Mesa Lavapipe software driver (`sudo apt-get install -y libvulkan1 mesa-vulkan-drivers` on Debian/Ubuntu, or `sudo dnf install -y vulkan-loader mesa-vulkan-drivers` on Fedora). In headless environments without Wayland or X11, also set `SDL_VIDEO_DRIVER=dummy`.
+These checks show the loader cache and a common manifest directory, not whether the adapter
+works. Install your GPU vendor's driver or use Mesa Lavapipe for software Vulkan. See
+<doc:MetalAndGPUBackends> for Debian and Ubuntu packages. On Fedora, install `vulkan-loader`
+and `mesa-vulkan-drivers` for Lavapipe. Rerun the GPU tests to verify adapter creation.
 
 ### Linux: Wayland vs. X11 windowing driver selection
 
-**Symptom**: A desktop window opens under XWayland instead of native Wayland, or fails to open inside a remote shell.
+If the window fails to open, check the display connection separately from the GPU. Switching
+renderers can't supply a display. The bundled SDL3 supports X11, including XWayland, but not
+native Wayland.
 
-**Fix**: The bundled Linux SDL3 archives include X11, not a native Wayland driver. Use
-`SDL_VIDEO_DRIVER=x11` with X11 or XWayland. For native Wayland, install a compatible SDL3
-built with Wayland support, set `SERENA_SDL3_LIB` to its absolute path, and launch with
-`SDL_VIDEO_DRIVER=wayland` in a Wayland session. Setting the driver name alone can't add a
-missing driver. Check the reported video driver before recording a native result.
+- **X11 or XWayland:** Check `DISPLAY` and the X11 client libraries, then try
+  `SDL_VIDEO_DRIVER=x11`. The Linux accessibility lab uses `libx11-6`, `libxext6`,
+  `libxcursor1`, `libxi6`, `libxrandr2`, `libxfixes3`, `libxss1`, `libxkbcommon0`, and
+  `libxrender1` on Debian-based systems.
+- **Native Wayland:** Check `WAYLAND_DISPLAY` in a Wayland session. Set `SERENA_SDL3_LIB`
+  to the absolute path of a compatible Wayland-enabled SDL3 shared library and launch with
+  `SDL_VIDEO_DRIVER=wayland`. The setting alone can't add a missing driver.
 
 For headless CI, `SDL_VIDEO_DRIVER=dummy` exercises the window loop without a compositor.
 To capture without opening a window, set `SERENA_HEADLESS=1` or pass `--headless` to a
 `ToolingApp`. In-process callers should use the async `run` methods on
 ``/SerenaAppTooling/SerenaAppRunner``. The synchronous `launch` methods require a live window.
+
+### Linux: a desktop feature fails in a running app
+
+Check the app's `PATH`, not just your terminal's. The live desktop drivers run these commands
+on demand. In a sandbox, verify that the app can launch the helper and reach its service.
+Portal access alone doesn't provide the commands.
+
+| Feature | Command | Can't launch | Nonzero exit |
+| --- | --- | --- | --- |
+| Open or save dialog | `zenity`, otherwise `kdialog` | `.unavailable` | `.cancelled` |
+| Open a URL or path, or reveal a file | `xdg-open` | `.unavailable` | `.failed` |
+| Notifications | `notify-send` | `.unsupported` | `.failed` |
+| Credential lookup | `secret-tool` | Throws `.unavailable` | Returns `nil` |
+| Store or delete a credential | `secret-tool` | Throws `.unavailable` | Throws `.platformFailure` |
+
+- Dialogs use `kdialog` only if `zenity` isn't on `PATH`. Empty output also means `.cancelled`.
+- Configure a default handler for the URL or file type. Reveal opens the parent directory.
+  The environment's `openURL` action returns `.systemAction` before `xdg-open` finishes.
+  Await `desktopServices.openURL(_:)` to check the result.
+- Notifications need a notification server on the D-Bus session bus. For action buttons,
+  check that `notify-send` supports `--action`.
+- Credentials need a Secret Service provider on D-Bus. A `nil` lookup doesn't distinguish
+  a missing item from a service failure.
+- Screen readers need the AccessKit adapter and an active AT-SPI accessibility bus. Check that
+  `org.a11y.Bus` is available on the session bus and accessibility is enabled. Capturing a
+  semantic tree doesn't verify native delivery.
+
+Installing helpers won't enable native menus, system tray items, or global shortcuts. The
+Linux drivers don't support them. `SerenaWebView` probes `libwebkitgtk-6.0.so.4` and
+`libwebkit2gtk-4.1.so.0` and their unversioned `.so` names, but creating an embedded surface
+fails with `.unavailable` even when the probe succeeds.
+
+### Linux: fonts, recordings, and example data
+
+- Without `libfontconfig.so.1` or `libfontconfig.so`, system font lookup can still scan font
+  directories. In a default build, optional HarfBuzz shaping looks for `libharfbuzz.so.0` or
+  `libharfbuzz.so` and falls back to Swift. See <doc:TypographyAndSymbols>.
+- If `--video` fails, check `ffmpeg -encoders` for `libvpx-vp9` (WebM) or `libx264` (MP4
+  and MOV). A missing `ffmpeg` executable or encoder fails the export. For PNG captures
+  without FFmpeg, see <doc:TestingAndVerification>.
+- Studio runs `git` from `PATH` to probe the current directory automatically in a live window.
+  Use `--live-git` to enable the same probe in headless mode. If Git can't read the branch,
+  Studio uses fixture data. With `--repo <path>`, the `default` and `diff-review` scenes
+  instead review unstaged changes and report an error if Git can't read the patch. Other
+  scenes use that path for the Git probe.
 
 ### macOS: switching between SerenaMetal and wgpu-native
 
