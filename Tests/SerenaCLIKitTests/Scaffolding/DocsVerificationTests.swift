@@ -146,10 +146,10 @@ struct DocsVerificationTests {
     let buildScript = try POSIXFileIO.readUTF8(
       at: PackageFileSystem.joinPath(root, "scripts/build-docs.sh")
     )
-    #expect(buildScript.contains("transform-for-static-hosting"))
-    #expect(buildScript.contains("--hosting-base-path"))
-    #expect(buildScript.contains("llms.txt"))
-    #expect(buildScript.contains("llms-full.txt"))
+    #expect(buildScript.contains("Tools/Docs"))
+    #expect(buildScript.contains("\"$@\""))
+    let docsPackage = PackageFileSystem.joinPath(root, "Tools/Docs/Package.swift")
+    #expect(PackageFileSystem.isRegularFile(at: docsPackage))
 
     let brokenYAML = """
       name: Broken

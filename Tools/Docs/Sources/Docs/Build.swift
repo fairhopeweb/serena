@@ -1,0 +1,122 @@
+#if canImport(FoundationEssentials)
+  import FoundationEssentials
+#else
+  import Foundation
+#endif
+
+extension Docs {
+  // .spi.yml uses one flow sequence of unquoted Swift target names in dependency order.
+  func targets() throws -> [String] {
+    let spi = try String(contentsOf: root.appending(path: ".spi.yml"), encoding: .utf8)
+    let lists = spi.split(whereSeparator: \.isNewline).compactMap {
+      $0.wholeMatch(of: #/ *- documentation_targets: *\[([^\]]*)\] */#)?.1
+    }
+    let modules = lists.first?.split { $0 == "," || $0 == " " }.map(String.init) ?? []
+    guard lists.count == 1, modules.first == "Serena", modules.count > 1,
+      Set(modules).count == modules.count,
+      modules.allSatisfy({ $0.wholeMatch(of: /[A-Za-z_][A-Za-z0-9_]*/) != nil })
+    else { throw Failure("Expected Serena and supporting documentation_targets in .spi.yml") }
+    return modules
+  }
+
+  func build() throws {
+    let site = Site(directory: output, base: base)
+    try site.check()
+    try checkPaths()
+    let modules = try targets()
+    let docc = try resolveDocC()
+    print("Using docc: \(docc)")
+    let work = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: work, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: work) }
+    try stageGraphs(modules, in: work)
+    func archive(_ name: String) -> String { work.appending(path: "\(name).doccarchive").path }
+    var dependencies: [String] = []
+    for module in modules.dropFirst() + ["Serena"] {
+      print("Building DocC archive for \(module)...")
+      var args = [docc, "convert"]
+      if module == "Serena" { args.append(root.appending(path: "Sources/Serena/Serena.docc").path) }
+      if strict { args.append("--warnings-as-errors") }
+      args += [
+        "--fallback-display-name", module, "--fallback-bundle-identifier", "dev.serena.\(module)",
+        "--additional-symbol-graph-dir", work.appending(path: "graphs/\(module)").path,
+        "--enable-experimental-external-link-support", "--no-transform-for-static-hosting",
+        "--output-path", archive(module),
+      ]
+      try run(args + dependencies)
+      dependencies += ["--dependency", archive(module)]
+    }
+    let combined = archive("Combined")
+    try run(
+      [docc, "merge"] + modules.map(archive) + [
+        "--synthesized-landing-page-name", "Serena", "--synthesized-landing-page-kind", "Package",
+        "--output-path", combined,
+      ])
+    try run([
+      docc, "process-archive", "transform-for-static-hosting", combined,
+      "--hosting-base-path", base, "--output-path", work.appending(path: "site").path,
+    ])
+    try site.publish(from: work, root: root, prebuilt: prebuilt)
+    print("Documentation site built successfully at \(output.path)")
+  }
+
+  func stageGraphs(_ modules: [String], in work: URL) throws {
+    let files = FileManager.default
+    let raw: URL
+    if skipBuild {
+      guard let graphs, kind(graphs) == .typeDirectory else {
+        throw Failure("--skip-build needs an existing --symbol-graph-dir")
+      }
+      raw = graphs
+    } else {
+      // A fresh compiler output path forces SwiftPM to emit even unchanged modules' graphs.
+      raw = work.appending(path: "raw")
+      try files.createDirectory(at: raw, withIntermediateDirectories: false)
+      for module in modules {
+        try run([
+          "swift", "build", "--package-path", root.path, "--scratch-path", scratch.path,
+          "--target", module, "-Xswiftc", "-emit-symbol-graph", "-Xswiftc",
+          "-emit-symbol-graph-dir",
+          "-Xswiftc", raw.path,
+        ])
+      }
+    }
+    func owner(_ name: String) -> String? {
+      guard name.hasSuffix(".symbols.json") else { return nil }
+      return modules.first { name == "\($0).symbols.json" || name.hasPrefix("\($0)@") }
+    }
+    let names = try files.contentsOfDirectory(atPath: raw.path).filter { owner($0) != nil }
+    let grouped = Dictionary(grouping: names, by: owner)
+    for module in modules {
+      guard let matches = grouped[module] else {
+        throw Failure("Missing symbol graph for module '\(module)' in '\(raw.path)'")
+      }
+      let stage = work.appending(path: "graphs/\(module)")
+      try files.createDirectory(at: stage, withIntermediateDirectories: true)
+      for name in matches {
+        let source = raw.appending(path: name)
+        guard kind(source) == .typeRegular else { throw Failure("Invalid graph: \(source.path)") }
+        try files.copyItem(at: source, to: stage.appending(path: name))
+      }
+    }
+    guard !skipBuild, let graphs else { return }
+    try files.createDirectory(at: graphs, withIntermediateDirectories: true)
+    guard kind(graphs) == .typeDirectory else { throw Failure("Invalid --symbol-graph-dir") }
+    let existing = try files.contentsOfDirectory(atPath: graphs.path).filter { owner($0) != nil }
+    try replaceGraphs(existing, in: graphs, with: names, from: raw)
+  }
+
+  func replaceGraphs(_ existing: [String], in graphs: URL, with names: [String], from raw: URL)
+    throws
+  {
+    let previous = existing.map { graphs.appending(path: $0) }
+    guard previous.allSatisfy({ kind($0) == .typeRegular }) else {
+      throw Failure("Invalid symbol graph in \(graphs.path)")
+    }
+    for graph in previous { try FileManager.default.removeItem(at: graph) }
+    for name in names {
+      try FileManager.default.copyItem(
+        at: raw.appending(path: name), to: graphs.appending(path: name))
+    }
+  }
+}

@@ -54,6 +54,7 @@ swift format lint --strict --recursive Tools scripts research/22-bidi.swift
 swift test --package-path Tools/Structure
 swift run --package-path Tools/Structure check-structure "$PWD" --strict
 swift test --package-path Tools/API
+swift test --package-path Tools/Docs
 bash scripts/check-api-fixture.sh
 ```
 

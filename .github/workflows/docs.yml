@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - "Package.swift"
       - "Sources/**"
       - "docs/**"
       - "llms.txt"
@@ -12,9 +13,11 @@ on:
       - "vercel.json"
       - ".spi.yml"
       - "scripts/build-docs.sh"
+      - "Tools/Docs/**"
       - ".github/workflows/docs.yml"
   pull_request:
     paths:
+      - "Package.swift"
       - "Sources/**"
       - "docs/**"
       - "llms.txt"
@@ -23,6 +26,7 @@ on:
       - "vercel.json"
       - ".spi.yml"
       - "scripts/build-docs.sh"
+      - "Tools/Docs/**"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
 
