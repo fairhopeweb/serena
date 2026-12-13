@@ -3,7 +3,6 @@ import SerenaRender
 import SerenaRuntime
 import SerenaTesting
 import SerenaUI
-import Testing
 
 #if canImport(Darwin)
   import Darwin
@@ -93,6 +92,15 @@ private enum ProcessCounters {
   }
 }
 
+extension MemorySnapshot {
+  func liveGPUBytes(for owner: UInt64) throws(EnduranceFailure) -> GPUMemoryBytes {
+    let bytes = try unwrap(gpuOwners[owner], "Unregistered GPU owner \(owner)")
+    try check(bytes.buffers > 0, "GPU owner \(owner) has no buffer bytes")
+    try check(bytes.textures > 0, "GPU owner \(owner) has no texture bytes")
+    return bytes
+  }
+}
+
 /// Weak witnesses distinguish actual teardown from a close request or a hidden view.
 @AppActor
 final class EnduranceWindow {
@@ -109,13 +117,12 @@ final class EnduranceWindow {
     self.backend = adapter.backendKind
     self.owner = await host.pipeline.gpuResourceOwnerID
     if adapter.backendKind != .softwareReference {
-      let id = try #require(owner)
-      let memory = MemoryRegistry.shared.snapshot()
-      let allocation = try #require(memory.gpuOwners[id])
-      try #require(allocation.buffers > 0 && allocation.textures > 0)
-      bytes = allocation
+      let id = try unwrap(owner, "Missing GPU owner ID")
+      bytes = try MemoryRegistry.shared.snapshot().liveGPUBytes(for: id)
     } else {
-      try #require(!SerenaConfiguration.bool(forKey: "SERENA_REQUIRE_GPU"))
+      try check(
+        !SerenaConfiguration.bool(forKey: "SERENA_REQUIRE_GPU"),
+        "Software renderer with SERENA_REQUIRE_GPU set")
       bytes = GPUMemoryBytes()
     }
   }
@@ -156,7 +163,7 @@ extension EnduranceIdle {
     let frames = await host.pipeline.renderedFrameCount
     let initial = fixture.wakeCount.value
     activeWakes = initial - initialWakes
-    try #require(activeWakes > 0)
+    try check(activeWakes > 0, "No host wakes during activity")
     let wakes = ProcessCounters.wakeups()
     let cpu = ProcessCounters.cpuSeconds()
     let start = ContinuousClock.now
@@ -169,10 +176,10 @@ extension EnduranceIdle {
     wakeups = wakes.flatMap { first in endWakes.flatMap { $0 >= first ? $0 - first : nil } }
     threads = ProcessCounters.threads()
     memory = MemoryRegistry.shared.snapshot()
-    try #require(elapsed > 0)
-    try #require(hostWakes == 0)
-    try #require(await host.pipeline.renderedFrameCount == frames)
-    try #require(!host.needsCommit)
+    try check(elapsed > 0, "Invalid idle duration")
+    try check(hostWakes == 0, "Host woke during idle")
+    try check(await host.pipeline.renderedFrameCount == frames, "Frame rendered during idle")
+    try check(!host.needsCommit, "Pending commit after idle")
   }
 
   func report(_ label: String) {
@@ -255,8 +262,10 @@ struct EnduranceTotals {
   }
 
   func finish(elapsed: Duration, timed: Bool) throws {
-    try #require(cycles >= 2 && frames.count == cycles * 4)
-    let p95 = try #require(frameP95)
+    try check(
+      cycles >= 2 && frames.count == cycles * 4,
+      "Expected at least two cycles with four frames each")
+    let p95 = try unwrap(frameP95, "Missing p95 frame time")
     let cpuText = cpuPercent.map { String($0) } ?? "unavailable"
     let rateText = wakeRate.map { String($0) } ?? "unavailable"
     print(

@@ -21,7 +21,7 @@
     "family EntryMacro" : 3
   },
   "Package.swift" : {
-    "lines" : 797
+    "lines" : 789
   },
   "Sources/SerenaA11y" : {
     "family AccessKitBridge" : 2,

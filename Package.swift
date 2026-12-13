@@ -93,10 +93,7 @@ let package = Package(
   targets: [
     // MARK: - Core foundation layers
 
-    .target(
-      name: "CSerenaAlloc",
-      publicHeadersPath: "include"
-    ),
+    .target(name: "CSerenaAlloc", publicHeadersPath: "include"),
     .target(
       name: "SerenaCore",
       dependencies: [
@@ -111,10 +108,7 @@ let package = Package(
       ],
       swiftSettings: coreSwiftSettings
     ),
-    .target(
-      name: "SerenaLayout",
-      swiftSettings: coreSwiftSettings
-    ),
+    .target(name: "SerenaLayout", swiftSettings: coreSwiftSettings),
     .target(
       name: "SerenaMotion",
       dependencies: ["SerenaCore", "SerenaLayout"],
@@ -148,10 +142,7 @@ let package = Package(
         ),
       ]
     ),
-    .target(
-      name: "CWebGPU",
-      publicHeadersPath: "include"
-    ),
+    .target(name: "CWebGPU", publicHeadersPath: "include"),
     .target(
       name: "CSerenaWGPUBridge",
       dependencies: [
@@ -198,11 +189,7 @@ let package = Package(
       ],
       swiftSettings: coreSwiftSettings
     ),
-    .target(
-      name: "CSerenaFonts",
-      exclude: ["fonts"],
-      publicHeadersPath: "include"
-    ),
+    .target(name: "CSerenaFonts", exclude: ["fonts"], publicHeadersPath: "include"),
     .target(
       name: "SerenaText",
       dependencies: ["CSerenaFonts", "SerenaCore", "SerenaRender"]
@@ -230,10 +217,7 @@ let package = Package(
 
     // MARK: - Phase 3: Accessibility, editing, host shell, & Swifty reactive UI
 
-    .target(
-      name: "CAccessKit",
-      publicHeadersPath: "include"
-    ),
+    .target(name: "CAccessKit", publicHeadersPath: "include"),
     .target(
       name: "CSerenaAccessKitBridge",
       dependencies: [
@@ -280,10 +264,7 @@ let package = Package(
       dependencies: ["SerenaCore", "SerenaText"],
       swiftSettings: coreSwiftSettings
     ),
-    .target(
-      name: "CSDL3",
-      publicHeadersPath: "include"
-    ),
+    .target(name: "CSDL3", publicHeadersPath: "include"),
     .target(
       name: "CSerenaSDL3Bridge",
       dependencies: [
@@ -385,11 +366,7 @@ let package = Package(
       ],
       swiftSettings: coreSwiftSettings
     ),
-    .target(
-      name: "CSerenaSymbols",
-      exclude: ["data"],
-      publicHeadersPath: "include"
-    ),
+    .target(name: "CSerenaSymbols", exclude: ["data"], publicHeadersPath: "include"),
     .target(
       name: "SerenaSymbols",
       dependencies: ["CSerenaSymbols"],
@@ -661,9 +638,7 @@ let package = Package(
       ]
     ),
     serenaTestTarget("SerenaTextTests", ["SerenaText", "SerenaRef", "SerenaRender", "SerenaCore"]),
-    serenaTestTarget(
-      "SerenaImageTests", ["SerenaImage", "SerenaRender"]
-    ),
+    serenaTestTarget("SerenaImageTests", ["SerenaImage", "SerenaRender"]),
     serenaTestTarget(
       "SerenaPerfTests",
       [
@@ -777,13 +752,21 @@ let package = Package(
     serenaTestTarget(
       "SerenaMetalTests", ["SerenaMetal", "SerenaGPU", "SerenaRef", "SerenaRender", "SerenaCore"]
     ),
+    .target(
+      name: "SerenaEndurance",
+      dependencies: [
+        "SerenaCore", "SerenaHostSPI", "SerenaInspector", "SerenaRender", "SerenaRuntime",
+        "SerenaTesting", "SerenaUI", .product(name: "NIOCore", package: "swift-nio"),
+      ],
+      path: "Tests/SerenaEndurance",
+      swiftSettings: coreSwiftSettings
+    ),
     serenaTestTarget(
       "SerenaSpikeTests",
       [
         "SerenaCore", "SerenaUI", "SerenaDesktop", "SerenaWebView", "SerenaLayout", "SerenaA11y",
-        "SerenaMotion", "SerenaRender", "SerenaGPU", "SerenaRuntime", "SerenaInspector",
+        "SerenaMotion", "SerenaRender", "SerenaGPU", "SerenaRuntime", "SerenaEndurance",
         "SerenaText", "SerenaImage", "SerenaHost", "SerenaHostSPI", "SerenaTesting",
-        .product(name: "NIOCore", package: "swift-nio"),
         .target(name: "SerenaMacWebView", condition: .when(platforms: [.macOS])),
         .target(name: "SerenaMacWindow", condition: .when(platforms: [.macOS])),
         .target(name: "SerenaMacShell", condition: .when(platforms: [.macOS])),
@@ -795,3 +778,12 @@ let package = Package(
       : []),
   swiftLanguageModes: [.v6]
 )
+
+if Context.environment["SERENA_ENDURANCE_PROBE"] == "1" {
+  package.targets.append(
+    .executableTarget(
+      name: "serena-endurance", dependencies: ["SerenaEndurance"],
+      path: "Tools/Endurance", swiftSettings: coreSwiftSettings
+    )
+  )
+}

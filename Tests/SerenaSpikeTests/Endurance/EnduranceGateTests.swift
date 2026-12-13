@@ -1,8 +1,44 @@
 import SerenaCore
 import Testing
 
+@testable import SerenaEndurance
+
 @Suite("deterministic endurance gates")
 struct EnduranceGateTests {
+  @Test("The command requires a duration; smoke ignores inherited settings")
+  func duration() throws {
+    func configured(_ probe: EnduranceProbe, _ raw: String?) -> Result<Duration?, any Error> {
+      let values = raw.map { ["SERENA_ENDURANCE_SECONDS": $0] } ?? [:]
+      return SerenaConfiguration.withValues(values) { Result { try probe.duration() } }
+    }
+
+    for seconds in [5, 600] {
+      let raw = String(seconds)
+      let smoke = try configured(.smoke, raw).get()
+      let timed = try configured(.timed, raw).get()
+      #expect(smoke == nil)
+      #expect(timed == .seconds(seconds))
+    }
+    let invalid: [String?] = [nil, "", "4", "601", "5.5", "never", "999999999999999999999"]
+    for raw in invalid {
+      let smoke = try configured(.smoke, raw).get()
+      #expect(smoke == nil)
+      #expect(throws: EnduranceFailure.self) { try configured(.timed, raw).get() }
+    }
+  }
+
+  @Test("Each live GPU owner needs its own positive buffer and texture balances")
+  func liveGPUOwner() throws {
+    let complete = GPUMemoryBytes(buffers: 1, textures: 1)
+    let snapshot = MemorySnapshot(gpuOwners: [
+      1: complete, 2: GPUMemoryBytes(textures: 1), 3: GPUMemoryBytes(buffers: 1),
+    ])
+    #expect(try snapshot.liveGPUBytes(for: 1) == complete)
+    #expect(throws: EnduranceFailure.self) { try snapshot.liveGPUBytes(for: 2) }
+    #expect(throws: EnduranceFailure.self) { try snapshot.liveGPUBytes(for: 3) }
+    #expect(throws: EnduranceFailure.self) { try snapshot.liveGPUBytes(for: 4) }
+  }
+
   @Test("The close deadline starts at request, not first poll, and rejects a late release")
   func releaseDeadline() {
     let start = ContinuousClock.now
