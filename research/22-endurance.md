@@ -60,7 +60,7 @@ private committed bytes rather than resident memory and can fall back to working
 
 ## Runner and evidence requirements
 
-The `39840f9` timed records below used the `SerenaSpikeTests` release product. The
+The `39840f9` Linux x86-64 run used the `SerenaSpikeTests` release product. The
 [Windows run](https://github.com/vercel-labs/serena)
 built that product, listed zero tests and exited 1 before collecting any samples. The
 standalone executable at `691e9c4` calls the workload directly. The
@@ -75,22 +75,22 @@ renderer, adapter and job links. A debug render or a successful Windows build do
 ## Measured macOS release run
 
 On 2026-12-12, `SERENA_REQUIRE_GPU=1 bash scripts/check-endurance.sh --timed 300` with an
-isolated `SERENA_ENDURANCE_SCRATCH` passed (exit 0) at `39840f9`. Swift 6.4.3, arm64 macOS
+isolated `SERENA_ENDURANCE_SCRATCH` passed (exit 0) at `718e691`. Swift 6.4.3, arm64 macOS
 27.2.1 (26B131), Apple M5 Pro, native Metal. No parallel builds or other benchmark jobs ran
 during measurement.
 
 | Check | Observed after three warm-up cycles |
 | --- | --- |
-| Duration and coverage | 300.083 s, 1,041 cycles, 4,164 frame samples |
-| Frame p95 | 1.080 ms offscreen |
-| Idle CPU and interrupts | 0.0318% of one core; 4.49 interrupt wakeups/s |
+| Duration and coverage | 300.181 s, 991 cycles, 3,964 frame samples |
+| Frame p95 | 1.605 ms offscreen |
+| Idle CPU and interrupts | 0.0461% of one core; 4.51 interrupt wakeups/s |
 | Host wake callbacks | 74 per active cycle; zero during every idle sample |
-| Process threads | 32 after warm-up, 25–32 measured, 25 at last idle |
-| RSS | 87,277,568 bytes after warm-up; maximum growth 4,194,304 bytes |
-| Physical footprint | 157,909,856 bytes after warm-up; maximum growth 4,243,456 bytes |
+| Process threads | 24 after warm-up, 24–25 measured, 25 at last idle |
+| RSS | 45,842,432 bytes after warm-up; maximum growth 3,309,568 bytes |
+| Physical footprint | 126,108,320 bytes after warm-up; maximum growth 3,014,656 bytes |
 | Logical GPU allocation | 1,478,933 bytes at each measured idle; zero before launch and after close |
 
-The high-water process footprint reached 198,919,032 bytes. Memory increased modestly within
+The high-water process footprint reached 133,137,056 bytes. Memory increased modestly within
 the preset bounds; this isn't a zero-growth claim. The two-second owner and deallocation
 checks passed. These numbers apply only to the offscreen workload on this Mac.
 
@@ -118,7 +118,8 @@ At `691e9c4`, the standalone tool built with Swift 6.4.3 in `swift:6.4` on OrbSt
 Vulkan llvmpipe (LLVM 22.1.2, 128 bits). Docker `--cpus=6` set a quota, not affinity:
 `Cpus_allowed_list` still contained 0–17. All trials used three warm-ups, the same optimized
 binary and the same 96 MiB growth ceiling. A constrained pass does **not** clear the default
-configuration.
+configuration. The [candidate run](#default-affinity-verification-at-718e691) tests the same
+workload with default affinity and the same ceiling.
 
 | Trial | Maximum idle RSS growth from warm-up 3 | Outcome |
 | --- | ---: | --- |
@@ -137,6 +138,40 @@ frame samples, 2.027 ms p95, 0.0798% idle CPU and no idle host callbacks. Logica
 stayed at 2,281,749 at idle and returned to zero on close. The default failure and short trials
 show sensitivity to allocation and worker configuration. They don't establish that an app
 window leaked or that changing a process-wide allocator setting is a fix.
+
+### Default-affinity verification at `718e691`
+
+A 48 × 32 RGBA8 image contains 6 KiB. The [atlas](../Sources/SerenaImage/ImageAtlas.swift)
+reserves a logical 2,048 × 2,048 page but allocates 64 rows initially, or 512 KiB rather than
+16 MiB. It doubles the physical height as needed without moving texels, changing the stride
+or reducing logical capacity. A larger backing triggers a full upload. Page reuse clears the
+existing extent; `clear()` releases it. Explicit page dimensions or limits select fixed sizing.
+
+The [backing tests](../Tests/SerenaImageTests/ImageAtlasBackingTests.swift) exercise gutters,
+immutable snapshots, byte counts, generation stability, near-capacity eviction and reuse. The
+[render test](../Tests/SerenaRuntimeTests/Content/ImageAtlasGrowthTests.swift) compares the
+64-to-128-row change against a fixed-size reference with a retained image, color glyph and
+isolated layer. It also checks that a third, unchanged commit doesn't upload the page again.
+The test passed on macOS with Metal and WebGPU requested separately, and on arm64 Linux with
+Lavapipe. Reusing a page during a long animated exit remains a separate stress case: preserving
+page dimensions does not guarantee that an evicted image's content survives the animation.
+
+On the same arm64 Linux setup, with CPU mask 0–17, `--cpus=6`, no allocator or thread
+overrides, and the original 96 MiB limit, three 20-second checks passed. Peak idle RSS growth
+was 10,018,816, 13,443,072 and 9,228,288 bytes. The unchanged 300-second command then passed:
+
+| Linux arm64, WebGPU on Lavapipe | Observation |
+| --- | --- |
+| Time, cycles and samples | 300.032 s, 813 cycles, 3,252 frames |
+| Frame p95 and idle CPU | 2.821 ms; 0.1128% of one core |
+| RSS and footprint | 388,898,816 bytes after warm-up; maximum growth 9,306,112 bytes |
+| Preview logical texture bytes | 578,069 per cycle, compared with 16,830,997 at `691e9c4` |
+| Threads and wakeups | 54–57 threads; zero idle host wake requests; OS wakeups unavailable |
+| Logical GPU allocation | 2,281,749 bytes at each measured idle; zero before launch and after close |
+
+These runs used an isolated copy. The four changed source files and three test files matched
+`718e691` byte for byte. Reducing the live page size reduced copy and upload volume. The RSS
+test doesn't identify all memory retained by the allocator or Vulkan implementation.
 
 ## Scope and release evidence
 

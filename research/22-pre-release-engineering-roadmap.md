@@ -8,8 +8,8 @@ is post-launch work.
 
 **Private verification: 8 of 12 phases complete.** Keep launch on hold. The four open phases
 need [reader, IME and desktop sessions](22-desktop-verification.md), [endurance verification](22-endurance.md#runner-and-evidence-requirements)
-and [benchmark coverage](#60-comparative-benchmarks). The Linux arm64 idle memory gate failed
-under default CPU affinity. The Windows timed workload hasn't run.
+and [benchmark coverage](#60-comparative-benchmarks). Linux arm64 passed the idle memory gate
+with default CPU affinity after the image atlas fix. The Windows timed workload hasn't run.
 A check mark requires reproducible evidence and independent review. An automated provider
 probe isn't a screen reader test. Offscreen GPU completions aren't displayed frames.
 
@@ -305,20 +305,25 @@ threaded presentation separately from its default path.
 
 ### Private measurement record
 
-The private series used `serena-bench` at `f989b45a618cb3a0955692f69f70e90d140f3f94` with a
-harness patch, Serena `7054f39`, `7841980` and `39840f9`, and Rune `3b47d2867` on one Apple M5 Pro.
-Five alternating rounds completed all 80 paired-process cases. Ten empty-target native release
-builds and ten label edits used ten build jobs each, one build at a time, with system and
-package caches retained. Source and executable digests changed on every edit. Two thousand
-verified batches of 4,096 operations covered caret and selection work. A separate five-round
-Serena comparison against `0d295ad` used matching release builds with no concurrent compiler.
-Keep the distributions, outliers and comparative results in the private review package.
+On an Apple M5 Pro, the candidate series used Serena `718e691` and [Rune `f2e1580e`](https://github.com/anomalyco/rune/tree/f2e1580ed65a896b214b4c039e051a341de573f1),
+the upstream head at the 2026-12-13 01:11 UTC freeze. The harness was `serena-bench` at
+`f989b45a618cb3a0955692f69f70e90d140f3f94` with private measurement patches. Each runtime
+built from its pinned sources. Don't pool results with the `3b47d2867` control used for
+Serena `7054f39`, `7841980` and `39840f9`.
+
+For the candidate, five alternating rounds completed all 80 offscreen processes, recording
+13,785 samples. Two thousand independently checked batches of 4,096 operations covered caret
+and selection work. Ten clean builds used empty target directories with system and package
+caches retained, ten jobs per build and one build at a time. Ten label edits changed the source
+and executable digests. They measured rebuilding, not launching. Start with `FINDINGS.md`
+and `REPRODUCE.md` in the private `718e691` record.
 
 Each private archive contains raw samples, per-round and pooled summaries, build commands,
 harness patches and reproduction instructions. None is a dependency or a public benchmark.
 
 | Private record | SHA-256 |
 | --- | --- |
+| `phase60-private-718e691c74e9.zip` | `01867f7c2ef0f035531163d001e91dd07d351db3f3b27fe4a2076f3da5ad7c28` |
 | `phase60-private-7054f39.zip` | `3e0f0f86e725e147fabac52581dd4b219aa022c0e539c15f04bbf0b10ce79ca3` |
 | `phase60-private-7841980bd55a.zip` | `fb315cc6c90ea9dc8b52cf4df77158568204f0a10123029f512e13e4985af5bb` |
 | `phase60-private-39840f9ace24.zip` | `21cd5271f8a64bcbcb760ce0fb66eeca175abbcc5075d71c3c962e33c9c8cb89` |
@@ -326,7 +331,7 @@ harness patches and reproduction instructions. None is a dependency or a public 
 | `upload-evidence.tar.gz` | `a96888d78bf6dcdcbb89d25a9d99ac7949824d5c0262b68bb4e4f5f130687171` |
 | `phase60-shaping-39840f9-3b47d28.tar.gz` | `d433a07f84e763d2a1f8608a91f66448992a8e4514167be8835188bd6dce19a0` |
 
-Start with `ADDENDUM.md` in the `39840f9` archive. The candidate run and two fresh Serena
+For the `39840f9` reference, see `ADDENDUM.md` in that archive. Its run and two fresh Serena
 comparisons completed 240 child processes. The independent archive check verified all 41,985
 observations, 2,000 batch checksums and 20 build invocations. Host load rose late in the build
 series. Keep the outliers, but don't attribute their duration to a framework change.
@@ -404,12 +409,30 @@ not an open-ended widget parity target.
 
 ## Release review
 
-The candidate runtime revision is `39840f9ace24425b718959e62fb7d217cf0324dc`.
-`691e9c4` contains the standalone endurance tool, test wiring and package checks. It has the
-same `Sources`, `Examples` and `Macros` trees. The two revisions have different verification
-coverage. A skipped required check stays open. Repeat affected checks if the implementation changes.
+The candidate runtime revision is `718e691c74e9e7b50e20d4314a218192b3f1111f`.
+`39840f9` is the reference for the hosted desktop builds and provider checks, not a hosted
+pass for `718e691`. `691e9c4` contains the standalone endurance tool and test wiring. A skipped
+required check stays open. Repeat affected checks if the implementation changes.
 
 ### Integration evidence
+
+At `718e691`, the [image atlas checks](22-endurance.md#default-affinity-verification-at-718e691)
+passed on Metal and WebGPU. An arm64 `swift:6.4` container with Mesa Lavapipe passed 15 focused
+tests, then `swift build -j 5` and `SERENA_REQUIRE_GPU=1 swift test -j 5` (2,030 discovered
+in 389 suites, 67 skips). The macOS hardware run discovered 2,072 tests in 392 suites with
+eight conditional skips. All 51 external example tests and 28 macro tests passed. Strict
+formatting, the 1,258-file structure scan, strict DocC, [API comparison](22-public-api.md#integrated-surface-review)
+and the 120-tick [allocation gate](22-uploads.md#release-checks-at-718e691) passed. The exported
+API had zero additions and zero removals relative to `39840f9`. Both [300-second runs](22-endurance.md)
+used the standalone probe.
+
+On macOS the first default run hit the 60-second `VideoRecorder` integration timeout while
+other builds ran. All eight `VideoRecorderTests` passed in isolation and with ten repetitions.
+A complete `swift test -j 6` rerun without competing builds passed (2,071 discovered in 392
+suites, 25 skips). The timeout wasn't increased. The initial failure wasn't reproduced; don't
+attribute it to host load alone. The display clock was inactive in both candidate configurations.
+
+#### Hosted reference at `39840f9`
 
 At `39840f9`, strict formatting, the structure check, default build and tests (2,065 discovered),
 Examples (51 tests) and strict DocC passed on arm64 macOS 27.2.1 with Swift 6.4.3. The
@@ -419,8 +442,8 @@ It passed the full Unicode corpus and Cocoa callback checks. Eight tests skipped
 inverse-trait cases, two opt-in consumer checks and the display-link probe (`No live NSScreen
 display clock`). The [live display result](22-desktop-verification.md#supporting-checks-and-evidence)
 and [process probe](21-portability-and-concurrency-audit.md#application-startup) are separate
-observations. See the [300-second Metal soak](22-endurance.md#measured-macos-release-run)
-and [release allocation gate](22-uploads.md#release-checks-at-39840f9).
+observations. The [300-second Metal soak](22-endurance.md#measured-macos-release-run)
+and [release allocation gate](22-uploads.md#release-checks-at-718e691) cover `718e691`.
 
 At `39840f9`, [CI](https://github.com/vercel-labs/serena) passed all
 five jobs, including Linux Swift 6.4 with Vulkan Lavapipe, Xcode 27, generated Linux starters,
@@ -448,46 +471,31 @@ Hosted [CI](https://github.com/vercel-labs/serena) and the
 before their first steps. Neither run verified the tool. Require a fresh hosted pass and a
 complete Windows endurance record before signing off.
 
-#### Cross-platform reference run at `7054f39`
+#### Reproducibility checks
 
-On arm64 macOS 27.2.1, Apple M5 Pro, Swift 6.4.3, the [integration commands](../PLAN.md#integration-checks)
-included strict Swift formatting, a default build, a hardware-required pass with Metal and
-bundled WebGPU, a separate Examples build and tests (51), Macros (28), and strict static DocC.
-The hardware configuration discovered 2,059 tests in 388 suites. Swift Testing reported success;
-its skips were five inverse-trait checks and two opt-in process checks. The Unicode corpus,
-Cocoa accessibility and display-link probes all ran. The [launch](21-portability-and-concurrency-audit.md#application-startup)
-and [starter](22-desktop-verification.md#supporting-checks-and-evidence) checks ran separately.
-The [hosted docs job](https://github.com/vercel-labs/serena) built and
-verified the archive; deployment was skipped.
+The [reference CI](https://github.com/vercel-labs/serena) at `7054f39`
+packaged and verified the Linux static Swift benchmark and the signed macOS Studio bundle.
+Linux reported zero net bytes; block and cumulative counters were unavailable. macOS reported
+zeros for all four counters. `61221dc` keeps all 48 reference pixel samples in a loop that
+Swift 6.4.3 can optimize. The ten release `PixelBlameTests` passed. `9c11960` isolates watcher
+descriptor accounting from parallel inspector listeners, requiring an exact return to baseline.
 
-Both [macOS](https://github.com/vercel-labs/serena)
-and [Linux](https://github.com/vercel-labs/serena)
-passed the required GPU suite, allocation gate and package verification at `7054f39`. Linux
-used the Lavapipe Vulkan software driver. The static Linux benchmark reported zero net bytes;
-block and cumulative counters were unavailable. The Mac reported zeros for all four counters.
-The macOS job also verified the signed Studio bundle. Linux built a static Swift benchmark,
-verified the tarball and launched its extracted `AppRun --help`.
+Once hosted runners are available, check the current source revision against the [integration
+commands](../PLAN.md#integration-checks). Require automatic CI and the docs archive, then run
+the manual workflows on that same revision. Verify each run's `headSha`, step outcomes, test
+counts and measured output. A queued job, a skipped check or a workflow dispatch isn't a pass.
 
-`61221dc` isolates the endurance product and keeps all 48 reference pixel samples in a loop
-that Swift 6.4.3 can optimize. The ten release `PixelBlameTests` passed. `9c11960` isolates
-watcher descriptor accounting from parallel inspector listeners. A process-wide count in the
-shared test runner grew from 60 to 69 even though the watcher reported no owned descriptors.
-The child probe requires a positive armed count and an exact return to baseline on each stop.
-At `ca41468`, default `swift test` including the isolated probe and the retained-glyph regression
-passed on macOS (2,060 discovered tests in 389 suites). The structure check counted 1,252 Swift
-files and the same 153 exception paths. Both [provider jobs](https://github.com/vercel-labs/serena)
-passed. They exercised real AT-SPI and UI Automation clients without screen readers.
-
-The [full CI run](https://github.com/vercel-labs/serena) passed all five
-jobs at `7054f39`, including the isolated Linux audits and generated starters. [Windows CI](https://github.com/vercel-labs/serena)
-passed both jobs with Swift 6.4.3, including Studio packaging, a second render from the staged
-program, and release timings. Windows coverage is selected test compilation and execution of
-real binaries, not a full `swift test` or a heap-allocation audit.
+```sh
+gh workflow run windows.yml --ref main
+gh workflow run shaping.yml --ref main
+gh workflow run accessibility.yml --ref main -f platform=both
+gh workflow run endurance.yml --ref main
+```
 
 ### Approval
 
 - [ ] All twelve phases have evidence and no unresolved review blockers.
-- [x] `39840f9` passes the [integration checks](../PLAN.md#integration-checks), including
+- [ ] `718e691` passes the [integration checks](../PLAN.md#integration-checks), including
       strict formatting, framework and external consumer tests, macros, DocC, GPU checks, and
       allocation budgets. Record Linux and macOS CI and the manual Windows run for that revision.
 - [ ] The native accessibility, IME, display, and soak records identify real hardware or sessions.

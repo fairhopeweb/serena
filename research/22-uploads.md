@@ -77,7 +77,17 @@ allocations and zero net heap growth for the upload
 helper with unchanged input, one edit per iteration, and forced full writes to a CPU buffer.
 This probe excludes driver allocations and does not replace the steady-frame allocation gate.
 
-## Release checks at `39840f9`
+## Release checks at `718e691`
+
+The [atlas verification](22-endurance.md#default-affinity-verification-at-718e691) at `718e691`
+repeated the seven-sample allocation gate. All four allocation counters were zero. On the same
+Mac, p50 / p95 in milliseconds were 0.134 / 0.135 for spring quads, 0.195 / 0.212 for fixed
+rows, 0.547 / 0.561 for variable rows, 5.368 / 5.722 for cold first frame and 0.189 / 0.190
+for the layout solve. The 30-frame Metal profile measured 1.084 / 1.912 for the multilayer UI,
+1.178 / 1.596 for animated quads and 0.584 / 1.058 for list scroll. GPU initialization and
+the first frame took 25.230 ms. These independent samples don't isolate the cost of atlas growth.
+
+### Reference series through `39840f9`
 
 Swift 6.4.3, arm64 macOS 27.2.1, Apple M5 Pro, no active compilers. Each revision ran once
 with `swift run -c release serena-bench --samples 7 --check-alloc`. These are seven-sample
