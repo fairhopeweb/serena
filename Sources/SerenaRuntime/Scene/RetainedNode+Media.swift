@@ -37,8 +37,6 @@ public struct NodeImage: Sendable, Equatable {
 @frozen
 package struct ResolvedNodeImage: BitwiseCopyable, Sendable, Equatable {
   package let pageIndex: Int
-  /// Normalized atlas UV coordinates `[u0, v0, u1, v1]` in `[0, 1]`.
-  package let uvRect: SIMD4<Float>
   /// Exact atlas texel origin `[x, y]` within `pageIndex`.
   package let atlasOriginX: Int
   package let atlasOriginY: Int
@@ -50,44 +48,21 @@ package struct ResolvedNodeImage: BitwiseCopyable, Sendable, Equatable {
 
   package init(
     pageIndex: Int,
-    uvRect: SIMD4<Float>,
-    atlasOriginX: Int? = nil,
-    atlasOriginY: Int? = nil,
+    atlasOriginX: Int,
+    atlasOriginY: Int,
     imageWidth: Int,
     imageHeight: Int,
     contentMode: ImageContentMode = .fit,
     tint: Color? = nil,
     nearest: Bool = false
   ) {
-    let safeW = max(imageWidth, 0)
-    let safeH = max(imageHeight, 0)
     self.pageIndex = pageIndex
-    self.uvRect = uvRect
-    self.imageWidth = safeW
-    self.imageHeight = safeH
-    self.atlasOriginX =
-      atlasOriginX
-      ?? Self.derivedTexelOrigin(uv0: uvRect.x, uv1: uvRect.z, dimension: safeW)
-    self.atlasOriginY =
-      atlasOriginY
-      ?? Self.derivedTexelOrigin(uv0: uvRect.y, uv1: uvRect.w, dimension: safeH)
+    self.imageWidth = max(imageWidth, 0)
+    self.imageHeight = max(imageHeight, 0)
+    self.atlasOriginX = atlasOriginX
+    self.atlasOriginY = atlasOriginY
     self.contentMode = contentMode
     self.tint = tint
     self.nearest = nearest
-  }
-
-  private static func derivedTexelOrigin(uv0: Float, uv1: Float, dimension: Int) -> Int {
-    guard dimension > 0 && uv0.isFinite && uv1.isFinite else {
-      return 0
-    }
-    let span = uv1 - uv0
-    guard span > 1e-6 else {
-      return 0
-    }
-    let origin = (uv0 / span) * Float(dimension)
-    guard origin.isFinite && origin >= 0.0 else {
-      return 0
-    }
-    return Int(min(origin.rounded(), Float(1_073_741_824)))
   }
 }

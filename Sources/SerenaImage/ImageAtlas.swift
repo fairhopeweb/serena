@@ -9,8 +9,6 @@ package struct ImageAtlasAllocation: BitwiseCopyable, Sendable, Equatable, Hasha
   package let y: Int
   package let width: Int
   package let height: Int
-  /// Normalized UV coordinates `[u0, v0, u1, v1]` in `[0, 1]`.
-  package let uvRect: SIMD4<Float>
   package let generation: UInt64
 
   @inlinable
@@ -21,7 +19,6 @@ package struct ImageAtlasAllocation: BitwiseCopyable, Sendable, Equatable, Hasha
     y: Int,
     width: Int,
     height: Int,
-    uvRect: SIMD4<Float>,
     generation: UInt64
   ) {
     self.key = key
@@ -30,7 +27,6 @@ package struct ImageAtlasAllocation: BitwiseCopyable, Sendable, Equatable, Hasha
     self.y = y
     self.width = width
     self.height = height
-    self.uvRect = uvRect
     self.generation = generation
   }
 }
@@ -42,6 +38,7 @@ private struct ImageAtlasShelf: Sendable {
 }
 
 private struct ImageAtlasPageSlot: Sendable {
+  let heightLimit: Int
   var framebuffer: RGBA8Framebuffer
   var generation: UInt64
   var lastUsedTick: UInt64
@@ -50,7 +47,8 @@ private struct ImageAtlasPageSlot: Sendable {
   var nextShelfY: Int
   var liveEntryCount: Int
 
-  init(width: Int, height: Int, generation: UInt64, tick: UInt64) {
+  init(width: Int, height: Int, heightLimit: Int, generation: UInt64, tick: UInt64) {
+    self.heightLimit = heightLimit
     self.framebuffer = RGBA8Framebuffer(width: width, height: height, clear: .clear)
     self.generation = generation
     self.lastUsedTick = tick
@@ -61,6 +59,7 @@ private struct ImageAtlasPageSlot: Sendable {
   }
 
   mutating func reset(generation: UInt64, tick: UInt64) {
+    // A retained scene may still address high texel rows until it finishes exiting.
     framebuffer.clear(to: .clear)
     self.generation = generation
     self.lastUsedTick = tick
@@ -77,7 +76,7 @@ private struct ImageAtlasPageSlot: Sendable {
 
   /// Best-height shelf allocator leaving a 1px transparent gutter around every packed image.
   mutating func allocate(width w: Int, height h: Int) -> (Int, Int)? {
-    guard w > 0 && h > 0 && w + 2 <= framebuffer.width && h + 2 <= framebuffer.height else {
+    guard w > 0 && h > 0 && w + 2 <= framebuffer.width && h + 2 <= heightLimit else {
       return nil
     }
     var bestIdx: Int?
@@ -97,7 +96,7 @@ private struct ImageAtlasPageSlot: Sendable {
       shelves[idx].cursorX += w + 1
       return pos
     }
-    guard nextShelfY + h + 1 <= framebuffer.height else { return nil }
+    guard nextShelfY + h + 1 <= heightLimit else { return nil }
     let y = nextShelfY
     shelves.append(ImageAtlasShelf(y: y, height: h, cursorX: 1 + w + 1))
     nextShelfY = y + h + 1
@@ -105,6 +104,18 @@ private struct ImageAtlasPageSlot: Sendable {
   }
 
   mutating func blit(_ source: RGBA8Framebuffer, atX dstX: Int, atY dstY: Int) {
+    // Shelves use the logical height. Grow complete rows, including the bottom gutter, so
+    // texel origins and the stride stay stable even while prior snapshots are in flight.
+    let requiredHeight = dstY + source.height + 1
+    if requiredHeight > framebuffer.height {
+      precondition(requiredHeight <= heightLimit)
+      var height = framebuffer.height
+      while height < requiredHeight { height = min(height * 2, heightLimit) }
+      var expanded = RGBA8Framebuffer(width: framebuffer.width, height: height)
+      expanded.bytes.replaceSubrange(0..<framebuffer.bytes.count, with: framebuffer.bytes)
+      framebuffer = expanded
+      dirtyRect = AtlasDirtyRect(x: 0, y: 0, width: framebuffer.width, height: height)
+    }
     let rowBytes = source.width * 4
     let pageStride = framebuffer.width * 4
     for row in 0..<source.height {
@@ -142,15 +153,21 @@ package struct ImageAtlas: ~Copyable, Sendable {
   package private(set) var evictionCount = 0
   package private(set) var decodedBytesUsed = 0
 
+  private let initialHeight: Int
   private var pageSlots: [ImageAtlasPageSlot]
   private var records: [ImageKey: ImageAtlasRecord] = [:]
 
   package init(
-    pageWidth: Int = Self.defaultPageSize,
-    pageHeight: Int = Self.defaultPageSize,
-    maxBytes: Int = Self.defaultMaxBytes,
-    maxEntries: Int = 4_096
+    pageWidth: Int? = nil,
+    pageHeight: Int? = nil,
+    maxBytes: Int? = nil,
+    maxEntries: Int? = nil
   ) {
+    let automatic = pageWidth == nil && pageHeight == nil && maxBytes == nil && maxEntries == nil
+    let pageWidth = pageWidth ?? Self.defaultPageSize
+    let pageHeight = pageHeight ?? Self.defaultPageSize
+    let maxBytes = maxBytes ?? Self.defaultMaxBytes
+    let maxEntries = maxEntries ?? 4_096
     precondition(pageWidth >= 4 && pageHeight >= 4, "Atlas page dimensions must be >= 4")
     precondition(maxBytes > 0, "Atlas maxBytes must be positive")
     precondition(maxEntries > 0, "Atlas maxEntries must be positive")
@@ -158,14 +175,19 @@ package struct ImageAtlas: ~Copyable, Sendable {
     self.pageHeight = pageHeight
     self.maxBytes = maxBytes
     self.maxEntries = maxEntries
+    // An explicit configuration always materializes exactly the requested page dimensions.
+    let initialHeight = automatic ? min(64, pageHeight) : pageHeight
+    self.initialHeight = initialHeight
     self.pageSlots = [
-      ImageAtlasPageSlot(width: pageWidth, height: pageHeight, generation: 1, tick: 1)
+      ImageAtlasPageSlot(
+        width: pageWidth, height: initialHeight, heightLimit: pageHeight, generation: 1, tick: 1
+      )
     ]
   }
 
   package var pageCount: Int { pageSlots.count }
   package var entryCount: Int { records.count }
-  package var pageBytesUsed: Int { pageSlots.count * pageWidth * pageHeight * 4 }
+  package var pageBytesUsed: Int { pageSlots.reduce(0) { $0 + $1.framebuffer.bytes.count } }
   package var maxPageCount: Int { max(maxBytes / (pageWidth * pageHeight * 4), 1) }
 
   /// Snapshot of all resident RGBA8 atlas pages ready for GPU or `AtlasResources`.
@@ -227,14 +249,6 @@ package struct ImageAtlas: ~Copyable, Sendable {
     pageSlots[pageIdx].lastUsedTick = currentTick
     pageSlots[pageIdx].liveEntryCount += 1
 
-    let invW = 1.0 / Float(pageWidth)
-    let invH = 1.0 / Float(pageHeight)
-    let uv = SIMD4<Float>(
-      Float(slotX) * invW,
-      Float(slotY) * invH,
-      Float(slotX + w) * invW,
-      Float(slotY + h) * invH
-    )
     let alloc = ImageAtlasAllocation(
       key: key,
       pageIndex: pageIdx,
@@ -242,7 +256,6 @@ package struct ImageAtlas: ~Copyable, Sendable {
       y: slotY,
       width: w,
       height: h,
-      uvRect: uv,
       generation: pageSlots[pageIdx].generation
     )
     records[key] = ImageAtlasRecord(
@@ -268,7 +281,8 @@ package struct ImageAtlas: ~Copyable, Sendable {
     pageSlots = [
       ImageAtlasPageSlot(
         width: pageWidth,
-        height: pageHeight,
+        height: initialHeight,
+        heightLimit: pageHeight,
         generation: generation,
         tick: currentTick
       )
@@ -316,7 +330,8 @@ package struct ImageAtlas: ~Copyable, Sendable {
       generation &+= 1
       var fresh = ImageAtlasPageSlot(
         width: pageWidth,
-        height: pageHeight,
+        height: initialHeight,
+        heightLimit: pageHeight,
         generation: generation,
         tick: currentTick
       )

@@ -198,8 +198,8 @@ package final class AppSession {
     clearColor: Color = .black,
     glyphRenderMode: GlyphRenderMode = .atlasR8,
     textCacheBudget: TextCacheBudget = TextCacheBudget(),
-    imageAtlasPageSize: Int = ImageAtlas.defaultPageSize,
-    imageAtlasMaxBytes: Int = ImageAtlas.defaultMaxBytes,
+    imageAtlasPageSize: Int? = nil,
+    imageAtlasMaxBytes: Int? = nil,
     fontResolutionPolicy: FontResolutionPolicy = .bundledOnly,
     systemFontCatalog: SystemFontCatalog = .shared
   ) {
@@ -228,8 +228,8 @@ package final class AppSession {
     glyphRenderMode: GlyphRenderMode = .atlasR8,
     traceLaunch: String = "serena",
     traceHz: Double = 120.0,
-    imageAtlasPageSize: Int = ImageAtlas.defaultPageSize,
-    imageAtlasMaxBytes: Int = ImageAtlas.defaultMaxBytes,
+    imageAtlasPageSize: Int? = nil,
+    imageAtlasMaxBytes: Int? = nil,
     fontResolutionPolicy: FontResolutionPolicy = .bundledOnly,
     systemFontCatalog: SystemFontCatalog = .shared
   ) async -> AppSession {

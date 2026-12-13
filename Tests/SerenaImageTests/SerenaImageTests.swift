@@ -226,9 +226,9 @@ struct SerenaImageAtlasCacheTests {
       // 1px gutter isolation horizontally & along borders.
       #expect(r.x == 1 && r.y == 1)
       #expect(b.x >= r.x + r.width + 1)
-      #expect(r.uvRect.x >= 0 && r.uvRect.z <= 1 && r.uvRect.x < r.uvRect.z)
-      #expect(r.uvRect.y >= 0 && r.uvRect.w <= 1 && r.uvRect.y < r.uvRect.w)
       let page0 = atlas.pages[0]
+      #expect(r.x + r.width < page0.width && r.y + r.height < page0.height)
+      #expect(b.x + b.width < page0.width && b.y + b.height < page0.height)
       #expect(page0.pixel(x: r.x, y: r.y) == RGBA8Pixel(r: 255, g: 0, b: 0, a: 255))
       #expect(page0.pixel(x: r.x + r.width, y: r.y) == .clear)
       #expect(page0.pixel(x: 0, y: 0) == .clear)

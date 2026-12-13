@@ -12,17 +12,17 @@ internal final class AppImageManager {
   private static let colorGlyphImageDomainHi: UInt64 = 0x434F_4C52_474C_5950
 
   private var imageAtlas: ImageAtlas?
-  private let pageSize: Int
-  private let maxBytes: Int
+  private let pageSize: Int?
+  private let maxBytes: Int?
   private var lastAtlasGeneration: UInt64 = 0
   private var lastAtlasPageCount = 0
   private var hasUploadedAtlas = false
   private var lastStandaloneKeys: [ImageKey] = []
 
-  internal init(pageSize: Int, maxBytes: Int) {
+  internal init(pageSize: Int?, maxBytes: Int?) {
     self.imageAtlas = nil
-    self.pageSize = min(max(pageSize, 4), Self.maxImageDimension)
-    self.maxBytes = max(maxBytes, 64)
+    self.pageSize = pageSize.map { min(max($0, 4), Self.maxImageDimension) }
+    self.maxBytes = maxBytes.map { max($0, 64) }
   }
 
   internal func currentAtlasBytes() -> UInt64 {
@@ -108,7 +108,6 @@ internal final class AppImageManager {
     guard let allocation else { return nil }
     return ResolvedNodeImage(
       pageIndex: allocation.pageIndex,
-      uvRect: allocation.uvRect,
       atlasOriginX: allocation.x,
       atlasOriginY: allocation.y,
       imageWidth: allocation.width,
@@ -124,9 +123,10 @@ internal final class AppImageManager {
     let h = image.framebuffer.height
     let (pixels, pOverflow) = w.multipliedReportingOverflow(by: h)
     let (imageBytes, bOverflow) = pixels.multipliedReportingOverflow(by: 4)
+    let size = pageSize ?? ImageAtlas.defaultPageSize
     let fitsAtlas =
-      !pOverflow && !bOverflow && imageBytes <= maxBytes
-      && w + 2 <= pageSize && h + 2 <= pageSize
+      !pOverflow && !bOverflow && imageBytes <= (maxBytes ?? ImageAtlas.defaultMaxBytes)
+      && w + 2 <= size && h + 2 <= size
     guard fitsAtlas else { return nil }
     var atlas =
       imageAtlas.take()
@@ -290,7 +290,7 @@ internal final class AppImageManager {
     let fb = record.image.framebuffer
     let fullTexelUV = SIMD4<Float>(0.0, 0.0, Float(fb.width), Float(fb.height))
     let resolved = ResolvedNodeImage(
-      pageIndex: standalonePageIndex, uvRect: SIMD4(0.0, 0.0, 1.0, 1.0),
+      pageIndex: standalonePageIndex,
       atlasOriginX: 0, atlasOriginY: 0, imageWidth: fb.width, imageHeight: fb.height,
       contentMode: record.image.contentMode, tint: record.image.tint, nearest: record.image.nearest
     )
