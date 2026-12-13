@@ -110,6 +110,24 @@
       pipeName: String,
       timeoutMs: Int32
     ) -> Bool {
+      withWindowsReply(payload: payload, pipeName: pipeName, timeoutMs: timeoutMs) { read in
+        var ack: [UInt8] = []
+        while ack.count < 3 {
+          let chunk = read(16 - ack.count)
+          guard !chunk.isEmpty else { return false }
+          ack.append(contentsOf: chunk)
+        }
+        return ack == [0x4F, 0x4B, 0x0A]
+      }
+    }
+
+    // Scope the reply reader to the live pipe and share one deadline across the exchange.
+    internal static func withWindowsReply(
+      payload: [UInt8],
+      pipeName: String,
+      timeoutMs: Int32,
+      _ body: (_ read: (Int) -> ArraySlice<UInt8>) -> Bool
+    ) -> Bool {
       let deadline = ContinuousClock.now + .milliseconds(Int(timeoutMs))
       let pipeBits = openWindowsPipeClient(pipeName: pipeName, deadline: deadline)
       guard pipeBits != 0, let pipe = unsafe HANDLE(bitPattern: pipeBits) else { return false }
@@ -127,17 +145,15 @@
           stopEventBits: 0, deadline: deadline
         )
       else { return false }
-      var ack: [UInt8] = []
       var scratch = [UInt8](repeating: 0, count: 16)
-      while ack.count < 3 {
+      return body { count in
+        guard count > 0, count <= scratch.count else { return [] }
         let step = unsafe readOverlappedChunk(
-          pipe: pipe, buffer: &scratch, maxCount: 16 - ack.count,
+          pipe: pipe, buffer: &scratch, maxCount: count,
           ioEventBits: ioEventBits, stopEventBits: 0, deadline: deadline
         )
-        if step.count > 0 { ack.append(contentsOf: scratch[0..<step.count]) }
-        if !step.ok || step.eof { break }
+        return scratch.prefix(step.count)
       }
-      return ack == [0x4F, 0x4B, 0x0A]
     }
 
     private static func openWindowsPipeClient(
@@ -173,7 +189,6 @@
     private struct Control: Sendable {
       var stopped: Bool = false
       var running: Bool = true
-      var workerFinished: Bool = false
       var joinClaimed: Bool = false
       var selfStopped: Bool = false
       var workerThreadID: UInt64 = 0
@@ -440,11 +455,17 @@
       let urls = SingleInstanceHandoff.parseForwardedPayload(
         collected, allowedSchemes: allowedSchemes, allowHTTP: allowHTTP
       )
-      _ = unsafe SingleInstanceHandoff.writeOverlapped(
+      if unsafe SingleInstanceHandoff.writeOverlapped(
         pipe: pipe, bytes: [0x4F, 0x4B, 0x0A],
         ioEventBits: ioEventBits, stopEventBits: stopEventBits, deadline: deadline
-      )
-      _ = unsafe FlushFileBuffers(pipe)
+      ) {
+        // Disconnect discards unread bytes. The client closes after reading the ACK, so wait
+        // for EOF within this request's deadline. Any extra input also ends the exchange.
+        _ = unsafe SingleInstanceHandoff.readOverlappedChunk(
+          pipe: pipe, buffer: &scratch, maxCount: 1,
+          ioEventBits: ioEventBits, stopEventBits: stopEventBits, deadline: deadline
+        )
+      }
       if !urls.isEmpty {
         onURLs(urls)
         wake()
@@ -454,7 +475,8 @@
     private func finishWorker() {
       let shouldSignal = control.withLock { state -> Bool in
         state.running = false
-        state.workerFinished = true
+        // A thread ID can be reused after exit. Only this live worker can self-stop.
+        state.workerThreadID = 0
         return state.selfStopped
       }
       if shouldSignal {
