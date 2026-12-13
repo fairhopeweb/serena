@@ -67,7 +67,8 @@ extension ShadersWGSL {
       let den = select(qq, A2, use_r1);
       let valid = den != vec4<f32>(0.0);
       let safe_den = select(vec4<f32>(1.0), den, valid);
-      let t_raw = clamp(select(vec4<f32>(0.0), num / safe_den, valid), vec4<f32>(0.0), vec4<f32>(1.0));
+      let t_raw = clamp(select(vec4<f32>(0.0), num / safe_den, valid), \#
+    vec4<f32>(0.0), vec4<f32>(1.0));
       let T = select(select(t_raw, vec4<f32>(1.0), sat1), vec4<f32>(0.0), sat0);
       if (T.y <= T.x) { return 0.0; }
       let tc = clamp(T.zw, T.xx, T.yy);

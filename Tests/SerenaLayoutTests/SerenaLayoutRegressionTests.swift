@@ -105,7 +105,7 @@ struct SerenaLayoutRegressionTests {
   func aspectRatioPreservedUnderStretchAndClampedCross() {
     var store = LayoutStore()
 
-    // 3a. Flex row (`alignItems: .stretch`, height 120): child width 80 + aspectRatio 2.0 => height 40 (not 120!).
+    // 3a. Flex row: width 80 and aspect ratio 2 give height 40 despite stretch to 120.
     let flexRow = store.addNode(
       style: CompactStyle(
         direction: .row,
@@ -117,7 +117,7 @@ struct SerenaLayoutRegressionTests {
     let flexAspect = store.addNode(
       style: CompactStyle(width: .points(80), aspectRatio: 2.0)
     )
-    // 3b. Flex row child with height 100, maxHeight 50, aspectRatio 2.0 => clamped cross 50 => width 100!
+    // 3b. Flex row: maxHeight clamps height 100 to 50, so aspect ratio 2 gives width 100.
     let clampedCrossAspect = store.addNode(
       style: CompactStyle(height: .points(100), maxHeight: .points(50), aspectRatio: 2.0)
     )
@@ -127,7 +127,7 @@ struct SerenaLayoutRegressionTests {
     expectRect(store.layout(of: flexAspect), x: 0, y: 0, w: 80, h: 40)
     expectRect(store.layout(of: clampedCrossAspect), x: 80, y: 0, w: 100, h: 50)
 
-    // 3c. Grid cell (`alignItems: .stretch`, 200x100): child height 40 + aspectRatio 2.0 => width 80 (not 200!).
+    // 3c. Grid cell: height 40 and aspect ratio 2 give width 80 despite stretch to 200.
     let grid = store.addNode(
       style: CompactStyle(
         display: .grid, alignItems: .stretch, width: .points(200), height: .points(100))
@@ -151,7 +151,7 @@ struct SerenaLayoutRegressionTests {
     // Leaf A has intrinsic width 300, maxWidth 180, flexShrink 1.
     // Leaf B has explicit width 100, flexShrink 1.
     // Unclamped flexBase: A=300 (hypo=180), B=100 (hypo=100). Sum hypo = 280 > 160 (shrinking).
-    // Scaled shrink weights: A = 300, B = 100 (total 400); initial free space from bases = 160 - 400 = -240.
+    // Scaled shrink weights: A = 300, B = 100. Initial free space = 160 - 400 = -240.
     // Raw targets: A = 300 - 240*(300/400) = 120, B = 100 - 240*(100/400) = 40!
     // (If flexBase had been pre-clamped to 180, A would get ~103 and B ~57 instead!)
     let a = store.addNode(
@@ -173,7 +173,7 @@ struct SerenaLayoutRegressionTests {
   func singleLineMaxCrossClampAndWrapContinuity() {
     var store = LayoutStore()
 
-    // 5a. Single-line `noWrap` container with auto height + maxHeight 60 clamps stretched item down to 60.
+    // 5a. An auto-height `noWrap` row with maxHeight 60 clamps the stretched item to 60.
     let noWrapRow = store.addNode(
       style: CompactStyle(
         direction: .row,
@@ -191,7 +191,7 @@ struct SerenaLayoutRegressionTests {
     expectRect(store.layout(of: noWrapRow), x: 0, y: 0, w: 200, h: 60)
     expectRect(store.layout(of: stretched), x: 80, y: 0, w: 80, h: 60)
 
-    // 5b. `wrap: .wrap` container with definite height 200 and 1 line does NOT inflate line height to 200.
+    // 5b. A `.wrap` row with height 200 does not inflate its only line to 200.
     let wrapRow = store.addNode(
       style: CompactStyle(
         direction: .row,
@@ -224,7 +224,7 @@ struct SerenaLayoutRegressionTests {
     store.setChildren([tall, pctMin], for: row)
     store.computeLayout(root: row, availableWidth: 200, availableHeight: 400)
 
-    // Because `row` has `height: .auto` (indefinite), `minHeight: .percent(0.8)` stays inactive (height 20).
+    // With `height: .auto` on `row`, `minHeight: .percent(0.8)` stays inactive (height 20).
     expectRect(store.layout(of: pctMin), x: 60, y: 0, w: 60, h: 20)
   }
 
@@ -232,8 +232,8 @@ struct SerenaLayoutRegressionTests {
   func gridUnconstrainedFrSpansAndNonStretchMeasureHeight() {
     var store = LayoutStore()
 
-    // 7a. Unconstrained auto-width grid inside a flex row with a 2-column spanning item over [.fr(1), .fr(2)].
-    // Span width = 160, colGap = 10 => frNeeded = 150, sumFr = 3 => frUnit = 50 => cols [50, 100], total = 160!
+    // 7a. In a flex row, one item spans [.fr(1), .fr(2)] in an unconstrained auto-width grid.
+    // Span 160 minus gap 10 leaves 150 for 3 fr units of 50 each, giving columns [50, 100].
     let wrapper = store.addNode(
       style: CompactStyle(
         direction: .row, alignItems: .start, width: .points(400), height: .points(200))

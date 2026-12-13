@@ -333,7 +333,7 @@ public struct SemanticTree: Sendable, Equatable {
     return matches
   }
 
-  /// Iterative cycle-safe pre-order depth-first traversal starting from `startID` (default `rootID`).
+  /// Iterative, cycle-safe pre-order depth-first traversal from `startID` (default `rootID`).
   package func traversePreOrder(
     from startID: SemanticNodeID? = nil,
     skipHiddenSubtrees: Bool = false,

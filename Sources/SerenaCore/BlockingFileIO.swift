@@ -1,3 +1,4 @@
+private import DequeModule
 private import Synchronization
 
 #if canImport(Dispatch)
@@ -12,13 +13,12 @@ package final class BlockingFileIO: Sendable {
   private typealias Permit = CheckedContinuation<Void, any Error>
   private struct State: Sendable {
     var available: Int
-    var pending: [(id: UInt64, permit: Permit)] = []
+    var pending: Deque<(id: ObjectIdentifier, permit: Permit)> = []
   }
 
   #if canImport(Dispatch)
     private let queue = DispatchQueue(label: "serena.file-io", attributes: .concurrent)
   #endif
-  private let nextID = Atomic<UInt64>(1)
   private let state: Mutex<State>
 
   package init(limit: Int) {
@@ -34,8 +34,9 @@ package final class BlockingFileIO: Sendable {
     _ work: @escaping @Sendable () throws -> Value
   ) async throws -> Value {
     #if canImport(Dispatch)
-      let id = nextID.wrappingAdd(1, ordering: .relaxed).oldValue
       let reply = Reply<Value>()
+      // Both handlers retain the reply throughout admission, so its identity cannot be reused.
+      let id = ObjectIdentifier(reply)
       return try await withTaskCancellationHandler {
         try await acquire(id)
         return try await withCheckedThrowingContinuation { continuation in
@@ -64,7 +65,7 @@ package final class BlockingFileIO: Sendable {
     #endif
   }
 
-  private func acquire(_ id: UInt64) async throws {
+  private func acquire(_ id: ObjectIdentifier) async throws {
     try await withCheckedThrowingContinuation { (permit: Permit) in
       let result: Result<Void, any Error>? = state.withLock { s in
         guard !Task.isCancelled else { return .failure(CancellationError()) }
@@ -81,7 +82,7 @@ package final class BlockingFileIO: Sendable {
 
   private func release() {
     let next = state.withLock { s -> Permit? in
-      if !s.pending.isEmpty { return s.pending.removeFirst().permit }
+      if let next = s.pending.popFirst() { return next.permit }
       s.available += 1
       return nil
     }

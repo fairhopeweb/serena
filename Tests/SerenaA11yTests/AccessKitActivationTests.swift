@@ -188,5 +188,27 @@
       #expect(log.contains("ACTION_FREE target=42"))
       #expect(log.contains("ACTION_LEAK_CHECK allocated=1 freed=1"))
     }
+
+    @Test("Late requests use the allocator from their own pinned image")
+    func distinctImageAllocators() throws {
+      let config = MockDylibConfig(fireActionOnFree: true)
+      let first = try MockDylibHarness.buildMockDylib(tag: "first", config: config)
+      defer { MockDylibHarness.cleanup(paths: [first.dylibPath, first.logPath, first.sourcePath]) }
+      let second = try MockDylibHarness.buildMockDylib(tag: "second", config: config)
+      defer {
+        MockDylibHarness.cleanup(paths: [second.dylibPath, second.logPath, second.sourcePath])
+      }
+      let a = AccessKitLiveDriver(candidatePaths: [first.dylibPath])
+      let b = AccessKitLiveDriver(candidatePaths: [second.dylibPath])
+      #expect(a.attachNativeAdapter(windowHandle: 0x1000))
+      #expect(b.attachNativeAdapter(windowHandle: 0x2000))
+      a.close()
+      b.close()
+      for path in [first.logPath, second.logPath] {
+        let log = MockDylibHarness.readTextFile(path: path)
+        #expect(log.contains("ACTION_LEAK_CHECK allocated=1 freed=1"))
+        #expect(!log.contains("DYLIB_UNLOAD"))
+      }
+    }
   }
 #endif

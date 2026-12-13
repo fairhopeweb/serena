@@ -157,7 +157,7 @@ struct DedicatedThreadExecutorTests {
     _ = try await pipeline.renderFrame(at: 0.1)
     let fbCircular = await pipeline.framebuffer()
 
-    // Continuous squircle corners remain rounded (corner (10,10) is black) and distinct from circle.
+    // Squircle corners stay rounded (black at (10, 10)) and differ from circular corners.
     #expect(fbSquircle.pixel(x: 10, y: 10).r == 0)
     #expect(fbSquircle.pixel(x: 40, y: 40).r == 255)
     #expect(fbSquircle != fbCircular)

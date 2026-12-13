@@ -145,7 +145,7 @@ public struct Color: BitwiseCopyable, Sendable, Equatable, Hashable {
     if c <= 0.04045 {
       return c / 12.92
     }
-    // Fast cubic approximation accurate within ~1e-3 for Phase 0; exact pow lands with CMath/Numerics.
+    // Cubic approximation avoids a platform math library call to pow.
     let t = (c + 0.055) / 1.055
     let t2 = t * t
     return t2 * (0.28 * t + 0.72 * t2.squareRoot())

@@ -118,14 +118,4 @@ void serena_accesskit_translate_action_request(
   serena_accesskit_action_request *out_translated
 );
 
-typedef struct serena_ak_condvar serena_ak_condvar;
-
-serena_ak_condvar *serena_ak_condvar_create(void);
-void serena_ak_condvar_destroy(serena_ak_condvar *cv);
-void serena_ak_condvar_lock(serena_ak_condvar *cv);
-void serena_ak_condvar_unlock(serena_ak_condvar *cv);
-void serena_ak_condvar_wait(serena_ak_condvar *cv);
-void serena_ak_condvar_broadcast(serena_ak_condvar *cv);
-uint64_t serena_ak_current_thread_id(void);
-
 #endif /* SERENA_CACCESSKIT_H_ */

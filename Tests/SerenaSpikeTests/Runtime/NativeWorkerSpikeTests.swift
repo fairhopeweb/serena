@@ -30,6 +30,39 @@ struct NativeWorkerSpikeTests {
     #expect(observed[0] == observed[1])
   }
 
+  @Test("A timed condition wait rechecks readiness after an intermediate signal")
+  func timedWait() throws {
+    let gate = OSConditionLock()
+    let phase = Atomic<Int>(0)
+    // Start under the lock so the worker can only signal once the caller is waiting.
+    let worker = try gate.withLock {
+      let worker = try #require(
+        NativeWorker(name: "serena.wait") {
+          gate.withLock {
+            phase.store(1, ordering: .relaxed)
+            gate.signal()
+            let acknowledged = gate.wait(timeoutMilliseconds: 5_000) {
+              phase.load(ordering: .relaxed) == 1
+            }
+            guard acknowledged else { return }
+            phase.store(3, ordering: .relaxed)
+            gate.signal()
+          }
+        })
+      let ready = gate.wait(timeoutMilliseconds: 5_000) {
+        if phase.load(ordering: .relaxed) == 1 {
+          phase.store(2, ordering: .relaxed)
+          gate.signal()
+        }
+        return phase.load(ordering: .relaxed) != 3
+      }
+      #expect(ready)
+      #expect(phase.load(ordering: .relaxed) == 3)
+      return worker
+    }
+    worker.join()
+  }
+
   @Test("Dropping a claimed or unclaimed handle leaves the body running", arguments: [true, false])
   func detach(explicitly: Bool) throws {
     let gate = OSConditionLock()

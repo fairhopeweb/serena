@@ -154,7 +154,7 @@ struct SerenaTextRegressionTests {
         packed.coverage(recordOffset: 999_999, local: SIMD2(0, 0), scale: 1, hw: 0.5, hx: 0.5) == 0)
     }
 
-    // R8GlyphAtlas rejects non-finite and oversized glyphs safely; TextSystem falls back to Windfoil!
+    // R8GlyphAtlas rejects non-finite and oversized glyphs; TextSystem falls back to Windfoil.
     var system = TextSystem(atlasPageSize: 64, atlasByteBudget: 2 * 64 * 64)
     let nanInstances = system.emitInstances(
       text: "A", style: TextStyle(fontSize: 20), origin: SIMD2(.nan, 0)
@@ -212,7 +212,7 @@ struct SerenaTextRegressionTests {
     #expect(wrappedRTL.lines[1].glyphs.map(\.cluster) == [7, 5])
 
     // Mixed RTL paragraph: logical [RTL("\u{05D0}\u{05D1}"), LTR("AB"), RTL("\u{05D2}\u{05D3}")]
-    // visually puts logically-last RTL on left, "AB" L-to-R in center, logically-first RTL on right.
+    // displays the last RTL run on the left, "AB" left-to-right, then the first RTL run.
     let mixed = "\u{05D0}\u{05D1}AB\u{05D2}\u{05D3}"
     let mixedLayout = system.layout(text: mixed, style: monoStyle)
     #expect(mixedLayout.lines.count == 1)
@@ -249,7 +249,7 @@ struct SerenaTextRegressionTests {
     #expect(zeroLines.lines.isEmpty && zeroLines.wasTruncated && zeroLines.height == 0)
     #expect(zeroEmpty.lines.isEmpty && !zeroEmpty.wasTruncated)
 
-    // Multi-byte UTF-8 byteRange covers full codepoint width (Hebrew 4×2=8 bytes; emoji 4+1=5 bytes).
+    // UTF-8 byteRange covers whole code points (Hebrew 4×2=8 bytes; emoji and A 4+1=5 bytes).
     let hebrew = "\u{05E9}\u{05DC}\u{05D5}\u{05DD}"
     let hebrewLayout = system.layout(text: hebrew, style: TextStyle(fontSize: 16))
     #expect(hebrewLayout.lines[0].byteRange == 0..<hebrew.utf8.count)

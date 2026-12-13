@@ -147,7 +147,7 @@ package final class SDL3DynamicLoader: Sendable {
     }
 
     if let match = discovery.match {
-      let versionFn = Self.resolveGetVersion(from: match.box)
+      let versionFn: SDLGetVersionFn? = unsafe match.box.loadSymbol("SDL_GetVersion")
       let version = withExtendedLifetime(match.box) {
         versionFn.map { SDL3Version(packed: $0()) }
       }
@@ -197,11 +197,6 @@ package final class SDL3DynamicLoader: Sendable {
     withExtendedLifetime(self) {
       libraryBox?.hasSymbol(name) ?? false
     }
-  }
-
-  private static func resolveGetVersion(from box: SDL3LibraryBox) -> SDLGetVersionFn? {
-    guard let raw = unsafe box.loadSymbol("SDL_GetVersion") else { return nil }
-    return unsafe unsafeBitCast(raw, to: SDLGetVersionFn.self)
   }
 
   private static func inspectSymbols(box: SDL3LibraryBox) -> SDL3ProcTable {
@@ -318,9 +313,8 @@ package struct WaylandProbeResult: Sendable, Equatable {
   }
 }
 
-/// `@safe` dynamic prober on Linux for `libwayland-client.so.0`, `libxkbcommon.so.0`,
-/// `WAYLAND_DISPLAY`, and `wlr-layer-shell` marshalling readiness.
-@safe
+/// Probes Linux for `libwayland-client.so.0`, `libxkbcommon.so.0`, `WAYLAND_DISPLAY`,
+/// and `wlr-layer-shell` marshalling readiness.
 package enum WaylandDynamicProbe {
   package static let defaultWaylandCandidates: [String] = [
     "libwayland-client.so.0", "libwayland-client.so",

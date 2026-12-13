@@ -1,7 +1,7 @@
 internal import CSerenaFonts
 import Synchronization
 
-/// Isolated `@safe` reader exposing embedded C23 `#embed` font `rodata` directly as `Span<UInt8>`.
+/// The C23 `#embed` arrays are immutable and remain valid for the lifetime of the process.
 @safe
 private enum EmbeddedFontBlobReader {
   enum FontKind: Sendable {
@@ -9,18 +9,6 @@ private enum EmbeddedFontBlobReader {
     case interBold
     case jetBrainsMonoRegular
     case jetBrainsMonoBold
-  }
-
-  static func withFontSpan<R, E: Error>(
-    for kind: FontKind,
-    _ body: (Span<UInt8>) throws(E) -> R
-  ) throws(E) -> R {
-    guard let rodata = staticRodata(for: kind) else {
-      let emptyBuffer = unsafe UnsafeBufferPointer<UInt8>(start: nil, count: 0)
-      let empty = unsafe Span<UInt8>(_unsafeElements: emptyBuffer)
-      return try body(empty)
-    }
-    return try rodata.withSpan(body)
   }
 
   static func staticRodata(for kind: FontKind) -> StaticFontBlob? {
@@ -47,9 +35,9 @@ private struct BundledFontCacheState: Sendable {
 /// Process-cached production TrueType fonts bundled with Serena (`Inter` v4.1 and
 /// `JetBrains Mono` v2.304, Regular & Bold).
 ///
-/// Each `.ttf` binary is parsed directly from static C23 `#embed` `rodata` via `Span<UInt8>` once
-/// on first access and cached behind a `Synchronization.Mutex` with zero startup heap copies of
-/// the raw `.ttf` blobs and zero disk I/O.
+/// Each `.ttf` is parsed directly from static C23 `#embed` bytes via `Span<UInt8>` without
+/// copying the raw blob or reading from disk. Concurrent first accesses may parse the same
+/// font outside the mutex, but only one face is cached and returned to all callers.
 package enum BundledFonts {
   private static let cache = Mutex(BundledFontCacheState())
 
@@ -102,12 +90,13 @@ package enum BundledFonts {
     if let existing = cache.withLock({ get($0) }) {
       return existing
     }
-    let rodata = EmbeddedFontBlobReader.staticRodata(for: kind)
-    let backing: RawFontBacking = rodata.map { .staticRodata($0) } ?? .none
+    guard let blob = EmbeddedFontBlobReader.staticRodata(for: kind) else {
+      preconditionFailure("Bundled font '\(kind)' is missing or empty")
+    }
     let parsed: SFNTFontFace
     do {
-      parsed = try EmbeddedFontBlobReader.withFontSpan(for: kind) { span throws(SFNTError) in
-        try SFNTParser.parseFace(span, index: 0, rawFontBacking: backing)
+      parsed = try blob.withSpan { span throws(SFNTError) in
+        try SFNTParser.parseFace(span, index: 0, rawFontBacking: .staticRodata(blob))
       }
     } catch {
       preconditionFailure("Bundled font '\(kind)' failed SFNT parsing: \(error)")

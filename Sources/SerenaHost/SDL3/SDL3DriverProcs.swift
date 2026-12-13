@@ -91,7 +91,6 @@ internal final class SDL3LibraryBox: Sendable {
   static let bundledLibrarySentinel = "<bundled:SDL3>"
 
   let path: String
-  private let isBundledStatic: Bool
   private let dynamicLibrary: DynamicLibrary?
 
   static var isBundledStaticAvailable: Bool {
@@ -106,13 +105,11 @@ internal final class SDL3LibraryBox: Sendable {
 
   init(bundledPath: String) {
     self.path = bundledPath
-    self.isBundledStatic = true
     self.dynamicLibrary = nil
   }
 
   private init(library: DynamicLibrary) {
     self.path = library.path
-    self.isBundledStatic = false
     self.dynamicLibrary = library
   }
 
@@ -122,26 +119,25 @@ internal final class SDL3LibraryBox: Sendable {
   }
 
   func hasSymbol(_ name: String) -> Bool {
-    if isBundledStatic {
-      return unsafe loadSymbol(name) != nil
-    }
-    return dynamicLibrary?.hasSymbol(named: name) ?? false
+    if let dynamicLibrary { return dynamicLibrary.hasSymbol(named: name) }
+    return unsafe loadSymbol(name, as: UnsafeRawPointer.self) != nil
   }
 
+  /// `T` must match the symbol's C ABI, and this box must outlive all uses of the result.
   @unsafe
-  func loadSymbol(_ name: String) -> UnsafeMutableRawPointer? {
-    guard !name.isEmpty && !name.utf8.contains(0) else { return nil }
-    if isBundledStatic {
-      #if canImport(CSerenaSDL3Bridge)
-        return name.withCString { cName -> UnsafeMutableRawPointer? in
-          guard let ptr = unsafe serena_sdl3_bundled_symbol(cName) else { return nil }
-          return unsafe UnsafeMutableRawPointer(mutating: ptr)
-        }
-      #else
-        return nil
-      #endif
+  func loadSymbol<T>(_ name: String, as type: T.Type = T.self) -> T? {
+    if let dynamicLibrary {
+      return unsafe dynamicLibrary.unsafeSymbol(named: name, as: type)
     }
-    return unsafe dynamicLibrary?.symbolPointer(named: name)
+    #if canImport(CSerenaSDL3Bridge)
+      guard !name.isEmpty, !name.utf8.contains(0) else { return nil }
+      return name.withCString { cName in
+        guard let ptr = unsafe serena_sdl3_bundled_symbol(cName) else { return nil }
+        return unsafe unsafeBitCast(ptr, to: type)
+      }
+    #else
+      return nil
+    #endif
   }
 }
 
@@ -235,42 +231,33 @@ internal struct SDL3NativeProcs: Sendable {
       createSystemCursor: io.createSystemCursor,
       setCursor: io.setCursor,
       destroyCursor: io.destroyCursor,
-      metalCreateView: optionalSym(box, "SDL_Metal_CreateView"),
-      metalGetLayer: optionalSym(box, "SDL_Metal_GetLayer"),
-      metalDestroyView: optionalSym(box, "SDL_Metal_DestroyView"),
-      setWindowMinimumSize: optionalSym(box, "SDL_SetWindowMinimumSize"),
-      setWindowMaximumSize: optionalSym(box, "SDL_SetWindowMaximumSize"),
-      setWindowResizable: optionalSym(box, "SDL_SetWindowResizable"),
-      getWindowSafeArea: optionalSym(box, "SDL_GetWindowSafeArea"),
-      setWindowHitTest: optionalSym(box, "SDL_SetWindowHitTest"),
-      addEventWatch: optionalSym(box, "SDL_AddEventWatch"),
-      removeEventWatch: optionalSym(box, "SDL_RemoveEventWatch"),
-      raiseWindow: optionalSym(box, "SDL_RaiseWindow"),
-      setWindowSize: optionalSym(box, "SDL_SetWindowSize"),
-      setWindowPosition: optionalSym(box, "SDL_SetWindowPosition"),
-      getWindowPosition: optionalSym(box, "SDL_GetWindowPosition"),
-      setWindowFullscreen: optionalSym(box, "SDL_SetWindowFullscreen")
+      metalCreateView: box.loadSymbol("SDL_Metal_CreateView"),
+      metalGetLayer: box.loadSymbol("SDL_Metal_GetLayer"),
+      metalDestroyView: box.loadSymbol("SDL_Metal_DestroyView"),
+      setWindowMinimumSize: box.loadSymbol("SDL_SetWindowMinimumSize"),
+      setWindowMaximumSize: box.loadSymbol("SDL_SetWindowMaximumSize"),
+      setWindowResizable: box.loadSymbol("SDL_SetWindowResizable"),
+      getWindowSafeArea: box.loadSymbol("SDL_GetWindowSafeArea"),
+      setWindowHitTest: box.loadSymbol("SDL_SetWindowHitTest"),
+      addEventWatch: box.loadSymbol("SDL_AddEventWatch"),
+      removeEventWatch: box.loadSymbol("SDL_RemoveEventWatch"),
+      raiseWindow: box.loadSymbol("SDL_RaiseWindow"),
+      setWindowSize: box.loadSymbol("SDL_SetWindowSize"),
+      setWindowPosition: box.loadSymbol("SDL_SetWindowPosition"),
+      getWindowPosition: box.loadSymbol("SDL_GetWindowPosition"),
+      setWindowFullscreen: box.loadSymbol("SDL_SetWindowFullscreen")
     )
   }
 
+  @unsafe
   private static func requireSym<T>(
     _ box: SDL3LibraryBox,
-    _ name: String,
-    as _: T.Type = T.self
+    _ name: String
   ) throws(SDL3HostError) -> T {
-    guard let sym: T = optionalSym(box, name) else {
+    guard let sym: T = unsafe box.loadSymbol(name) else {
       throw .missingSymbol(name)
     }
     return sym
-  }
-
-  private static func optionalSym<T>(
-    _ box: SDL3LibraryBox,
-    _ name: String,
-    as _: T.Type = T.self
-  ) -> T? {
-    guard let raw = unsafe box.loadSymbol(name) else { return nil }
-    return unsafe unsafeBitCast(raw, to: T.self)
   }
 }
 

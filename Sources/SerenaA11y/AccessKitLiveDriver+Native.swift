@@ -104,6 +104,8 @@ internal struct AccessKitNativeProcs: Sendable {
   let treeUpdateSetTree: TreeUpdateSetTreeFn
   let treeUpdateFree: TreeUpdateFreeFn
   let actionRequestFree: ActionRequestFreeFn
+  /// Identity only: callbacks pin the defining image and call the typed deallocator.
+  let actionRequestFreeAddress: UInt
   let platformAdapterNew: AdapterNewFn
   let platformAdapterUpdateIfActive: UpdateIfActiveFn
   let platformAdapterFree: AdapterFreeFn
@@ -441,52 +443,34 @@ extension AccessKitLibraryLoader {
     else {
       return nil
     }
-    let raiseFn: AccessKitNativeProcs.QueuedEventsRaiseFn? =
-      if let rawRaise = unsafe raw.queuedRaise {
-        unsafe unsafeBitCast(rawRaise, to: AccessKitNativeProcs.QueuedEventsRaiseFn.self)
-      } else {
-        nil
-      }
-    if Self.requiresQueuedEventsRaise && (unsafe raiseFn == nil) {
-      return nil
+    // Each field supplies its exact @convention(c) ABI. Bind only the checked inventory
+    // from this image; its library box must outlive every call through the table.
+    @unsafe
+    func bind<Function: BitwiseCopyable>(_ symbol: UnsafeMutableRawPointer) -> Function {
+      unsafe unsafeBitCast(symbol, to: Function.self)
     }
+
     return unsafe AccessKitNativeProcs(
-      nodeNew: unsafeBitCast(nodeNew, to: AccessKitNativeProcs.NodeNewFn.self),
-      nodeSetLabel: unsafeBitCast(nodeSetLabel, to: AccessKitNativeProcs.NodeSetStringFn.self),
-      nodePushChild: unsafeBitCast(nodePushChild, to: AccessKitNativeProcs.NodePushChildFn.self),
-      nodeSetBounds: unsafeBitCast(nodeSetBounds, to: AccessKitNativeProcs.NodeSetBoundsFn.self),
-      nodeAddAction: unsafeBitCast(nodeAddAction, to: AccessKitNativeProcs.NodeAddActionFn.self),
-      nodeSetValue: unsafeBitCast(nodeSetValue, to: AccessKitNativeProcs.NodeSetStringFn.self),
-      nodeSetDisabled: unsafeBitCast(nodeSetDisabled, to: AccessKitNativeProcs.NodeSetFlagFn.self),
-      treeNew: unsafeBitCast(treeNew, to: AccessKitNativeProcs.TreeNewFn.self),
-      treeUpdateWithCapacityAndFocus: unsafeBitCast(
-        updateCap,
-        to: AccessKitNativeProcs.TreeUpdateWithCapacityFn.self
-      ),
-      treeUpdatePushNode: unsafeBitCast(
-        updatePush,
-        to: AccessKitNativeProcs.TreeUpdatePushNodeFn.self
-      ),
-      treeUpdateSetTree: unsafeBitCast(
-        updateSetTree,
-        to: AccessKitNativeProcs.TreeUpdateSetTreeFn.self
-      ),
-      treeUpdateFree: unsafeBitCast(updateFree, to: AccessKitNativeProcs.TreeUpdateFreeFn.self),
-      actionRequestFree: unsafeBitCast(
-        actionRequestFree,
-        to: AccessKitNativeProcs.ActionRequestFreeFn.self
-      ),
-      platformAdapterNew: unsafeBitCast(adapterNew, to: AccessKitNativeProcs.AdapterNewFn.self),
-      platformAdapterUpdateIfActive: unsafeBitCast(
-        adapterUpdate,
-        to: AccessKitNativeProcs.UpdateIfActiveFn.self
-      ),
-      platformAdapterFree: unsafeBitCast(adapterFree, to: AccessKitNativeProcs.AdapterFreeFn.self),
-      focus: raw.focus.map { unsafe unsafeBitCast($0, to: AccessKitNativeProcs.FocusFn.self) },
-      setBounds: raw.setBounds.map {
-        unsafe unsafeBitCast($0, to: AccessKitNativeProcs.SetBoundsFn.self)
-      },
-      platformQueuedEventsRaise: raiseFn
+      nodeNew: bind(nodeNew),
+      nodeSetLabel: bind(nodeSetLabel),
+      nodePushChild: bind(nodePushChild),
+      nodeSetBounds: bind(nodeSetBounds),
+      nodeAddAction: bind(nodeAddAction),
+      nodeSetValue: bind(nodeSetValue),
+      nodeSetDisabled: bind(nodeSetDisabled),
+      treeNew: bind(treeNew),
+      treeUpdateWithCapacityAndFocus: bind(updateCap),
+      treeUpdatePushNode: bind(updatePush),
+      treeUpdateSetTree: bind(updateSetTree),
+      treeUpdateFree: bind(updateFree),
+      actionRequestFree: bind(actionRequestFree),
+      actionRequestFreeAddress: UInt(bitPattern: actionRequestFree),
+      platformAdapterNew: bind(adapterNew),
+      platformAdapterUpdateIfActive: bind(adapterUpdate),
+      platformAdapterFree: bind(adapterFree),
+      focus: raw.focus.map { unsafe bind($0) },
+      setBounds: raw.setBounds.map { unsafe bind($0) },
+      platformQueuedEventsRaise: raw.queuedRaise.map { unsafe bind($0) }
     )
   }
 }

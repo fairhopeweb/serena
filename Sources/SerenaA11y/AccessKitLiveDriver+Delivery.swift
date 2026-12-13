@@ -1,9 +1,10 @@
 internal import CAccessKit
 private import SerenaLayout
 
-/// Opaque handle used exclusively by the coordinator's current operation owner.
+/// Only the coordinator's current operation owner may use or free the native pointer.
+/// Callbacks use the generation token and synchronized trampoline, not the handle.
 @safe
-internal final class AccessKitNativeAdapterBox: @unchecked Sendable {
+internal final class AccessKitNativeAdapterBox {
   @unsafe let pointer: UnsafeMutableRawPointer
   let token: UInt
   let callbacks: AccessKitActionTrampolineBox

@@ -272,7 +272,7 @@ struct SerenaImagePipelineRegressionTests {
       _ = try SVGRasterizer.rasterize(Array("<svg viewBox=\"0 0 10 -5\"/>".utf8))
     }
 
-    // Straight-sRGB output from SVGRasterizer preserves full RGB channels at semi-transparent alpha.
+    // SVGRasterizer preserves full straight-sRGB channels at partial opacity.
     let semiWhite = Array(
       """
       <svg viewBox="0 0 4 4">

@@ -161,6 +161,8 @@ internal struct WebGPUNativeProcs: Sendable {
   let surfacePresent: WGPUProcSurfacePresent
   let surfaceRelease: WGPUProcSurfaceRelease
 
+  /// `T` must match the symbol's C ABI, and `box` must outlive all uses of the result.
+  @unsafe
   internal static func loadSym<T>(_ box: WebGPULibraryBox, _ name: String, as _: T.Type = T.self)
     -> T?
   {

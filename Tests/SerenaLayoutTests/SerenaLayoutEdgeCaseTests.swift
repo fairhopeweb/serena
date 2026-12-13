@@ -34,7 +34,7 @@ struct SerenaLayoutEdgeCaseTests {
     let row = store.addNode(
       style: CompactStyle(direction: .row, width: .points(200), height: .points(50))
     )
-    // Overflow = -100. Scaled shrink weights: A = 200 * 1 = 200, B = 100 * 2 = 200 => each shrinks by 50.
+    // Equal shrink weights (200 * 1 = 100 * 2) split the 100pt overflow evenly: 50pt each.
     let a = store.addNode(
       style: CompactStyle(width: .points(200), height: .points(50), flexShrink: 1)
     )
@@ -113,7 +113,7 @@ struct SerenaLayoutEdgeCaseTests {
     store.computeLayout(root: root, availableWidth: 100, availableHeight: 400, measureLeaf: measure)
     expectRect(store.layout(of: dynamicText), x: 0, y: 0, w: 100, h: 40)
 
-    // External text content grows to 400pt => `markDirty` invalidates leaf + root => 4 lines (80pt).
+    // Text grows to 400pt => `markDirty` invalidates leaf + root => 4 lines (80pt).
     textLength = 400
     store.markDirty(dynamicText)
     store.computeLayout(root: root, availableWidth: 100, availableHeight: 400, measureLeaf: measure)

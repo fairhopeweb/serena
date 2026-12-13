@@ -9,50 +9,33 @@ package import Logging
   private import Musl
 #elseif canImport(WinSDK)
   private import WinSDK
+#elseif canImport(FoundationEssentials)
+  internal import FoundationEssentials
 #else
-  #if canImport(FoundationEssentials)
-    internal import FoundationEssentials
-  #else
-    internal import Foundation
-  #endif
+  internal import Foundation
 #endif
 
-/// Process-wide and task-scoped configuration access backed by `swift-configuration`.
-///
-/// Reads from the live process environment by default (preserving exact-case lookups while
-/// supporting case-insensitive fallbacks without copying or sorting the full environment),
-/// and supports task-local overrides via `withReader(_:operation:)` and `withValues(_:operation:)`.
+/// Live process configuration with task-scoped `swift-configuration` overrides.
 package enum SerenaConfiguration: Sendable {
   @TaskLocal
   private static var overrideReader: ConfigReader?
 
   private static let liveProcessReader = ConfigReader(provider: LiveProcessEnvironmentProvider())
 
-  /// The active `ConfigReader` for the current task.
-  ///
-  /// When no task-local override is active, returns a shared reader backed by direct live process
-  /// environment lookups so runtime environment changes are observed immediately without copying
-  /// or sorting the entire process environment.
+  /// The current task's reader, or the shared reader backed by live environment lookups.
   package static var current: ConfigReader {
     overrideReader ?? liveProcessReader
   }
 
-  /// Executes `operation` with `reader` bound as `SerenaConfiguration.current`.
+  /// Binds the reader for the duration of `operation`, preserving its typed error.
   package static func withReader<T, E: Error>(
     _ reader: ConfigReader,
     operation: () throws(E) -> T
   ) throws(E) -> T {
-    let result: Result<T, E> = $overrideReader.withValue(reader) {
-      do throws(E) {
-        return .success(try operation())
-      } catch {
-        return .failure(error)
-      }
-    }
-    return try result.get()
+    try $overrideReader.withValue(reader) { Result(catching: operation) }.get()
   }
 
-  /// Executes an asynchronous `operation` with `reader` bound as `SerenaConfiguration.current`.
+  /// Binds the reader for `operation` and its child tasks without changing isolation.
   package static nonisolated(nonsending) func withReader<T, E: Error>(
     _ reader: ConfigReader,
     operation: nonisolated(nonsending) () async throws(E) -> T
@@ -67,285 +50,147 @@ package enum SerenaConfiguration: Sendable {
     return try result.get()
   }
 
-  /// Executes `operation` with an isolated `InMemoryProvider`-backed configuration populated from
-  /// `values`.
-  ///
-  /// Accepts both dot-separated keys (such as `"serena.gpu.backend"`) and environment variable
-  /// names (such as `"SERENA_GPU_BACKEND"`, `"Temp"`, `"http_proxy"`, or `"HOME"`).
+  /// Isolates `operation` from the process environment. Accepts dot keys and variable names.
   package static func withValues<T, E: Error>(
     _ values: [String: String],
     operation: () throws(E) -> T
   ) throws(E) -> T {
-    let reader = makeInMemoryReader(values: values)
-    return try withReader(reader, operation: operation)
+    try withReader(makeInMemoryReader(values), operation: operation)
   }
 
-  /// Executes an asynchronous `operation` with an isolated `InMemoryProvider`-backed configuration
-  /// populated from `values`.
+  /// Isolates `operation` and its child tasks from the process environment.
   package static nonisolated(nonsending) func withValues<T, E: Error>(
     _ values: [String: String],
     operation: nonisolated(nonsending) () async throws(E) -> T
   ) async throws(E) -> T {
-    let reader = makeInMemoryReader(values: values)
-    return try await withReader(reader, operation: operation)
+    try await withReader(makeInMemoryReader(values), operation: operation)
   }
 
-  /// Reads an environment-variable-style configuration value (for example `"SERENA_GPU_BACKEND"`,
-  /// `"WAYLAND_DISPLAY"`, `"HOME"`, `"Temp"`, or `"http_proxy"`).
-  ///
-  /// Queries the exact `envName` key first so caller-provided exact keys take precedence, then
-  /// falls back to the normalized dot-separated configuration key when distinct.
+  /// Checks the exact variable name, then its unambiguous dot-key spelling.
   package static func environmentVariable(_ envName: String) -> String? {
-    guard !envName.isEmpty && !envName.utf8.contains(0) else { return nil }
     let reader = current
-    if let value = reader.string(forKey: ConfigKey(envName)) {
-      return value
-    }
-    if let dotKey = dotKeyFromEnvironmentName(envName), dotKey != envName {
-      return reader.string(forKey: ConfigKey(dotKey))
-    }
-    return nil
+    return lookup(envName, includeEncoded: false) { reader.string(forKey: $0) }
   }
 
-  /// Reads a string configuration value for `key` (dot-key or environment-variable name).
+  /// Reads a dot key or environment variable name.
   package static func string(forKey key: String) -> String? {
-    guard !key.isEmpty && !key.utf8.contains(0) else { return nil }
-    return lookupString(forKey: key, in: current)
-  }
-
-  /// Reads a string configuration value for `key`, trimming leading/trailing whitespace and
-  /// returning `nil` if the trimmed result is empty.
-  package static func trimmedString(forKey key: String) -> String? {
-    guard let raw = string(forKey: key) else { return nil }
-    let trimmed = raw.trimmingASCIIWhitespace()
-    return trimmed.isEmpty ? nil : trimmed
-  }
-
-  /// Reads a boolean configuration value for `key`, returning `defaultValue` when unset or
-  /// unparseable.
-  ///
-  /// Supports native boolean values as well as string encodings (`"true"`, `"false"`, `"1"`,
-  /// `"0"`, `"yes"`, `"no"`, case-insensitive).
-  package static func bool(forKey key: String, default defaultValue: Bool = false) -> Bool {
-    guard !key.isEmpty && !key.utf8.contains(0) else { return defaultValue }
     let reader = current
-    let configKey = ConfigKey(key)
-    if let value = reader.bool(forKey: configKey) {
-      return value
-    }
-    if let dotKey = dotKeyFromEnvironmentName(key), dotKey != key,
-      let value = reader.bool(forKey: ConfigKey(dotKey))
-    {
-      return value
-    }
-    let envKey = encodeEnvironmentKey(configKey)
-    if envKey != key, let value = reader.bool(forKey: ConfigKey(envKey)) {
-      return value
-    }
-    if let raw = lookupString(forKey: key, in: reader), let parsed = parseBool(raw) {
-      return parsed
-    }
-    return defaultValue
+    return lookup(key) { reader.string(forKey: $0) }
   }
 
-  /// Reads and parses a `Logger.Level` from `key` (defaults to `"serena.log.level"` /
-  /// `SERENA_LOG_LEVEL`).
+  /// Trims surrounding ASCII whitespace and returns `nil` for blank values.
+  package static func trimmedString(forKey key: String) -> String? {
+    guard let value = string(forKey: key)?.trimmingASCIIWhitespace() else { return nil }
+    return value.isEmpty ? nil : value
+  }
+
+  /// Prefers native booleans across all keys, then accepts padded string values.
+  package static func bool(forKey key: String, default defaultValue: Bool = false) -> Bool {
+    let reader = current
+    return lookup(key) { reader.bool(forKey: $0) }
+      ?? lookup(key) { reader.string(forKey: $0) }.flatMap(parseBool)
+      ?? defaultValue
+  }
+
+  /// Reads the configured log level, including the `warn` alias.
   package static func logLevel(forKey key: String = "serena.log.level") -> Logger.Level? {
-    guard let raw = trimmedString(forKey: key) else { return nil }
-    return SerenaLogging.parseLogLevel(raw)
+    string(forKey: key).flatMap(SerenaLogging.parseLogLevel)
   }
 
-  internal static func makeEnvironmentReader(environment: [String: String]) -> ConfigReader {
-    ConfigReader(provider: NormalizedEnvironmentProvider(environment: environment))
+  private static func lookup<Value>(
+    _ name: String,
+    includeEncoded: Bool = true,
+    read: (ConfigKey) -> Value?
+  ) -> Value? {
+    guard !name.isEmpty, !name.utf8.contains(0) else { return nil }
+    let key = ConfigKey(name)
+    if let value = read(key) { return value }
+    if let dotted = dotKey(name), dotted != key, let value = read(dotted) { return value }
+    guard includeEncoded else { return nil }
+    let encoded = environmentName(key.components)
+    return encoded == name ? nil : read(ConfigKey(encoded))
   }
 
-  internal static func normalizeEnvironmentDictionary(
-    _ environment: [String: String]
-  ) -> [String: String] {
-    var normalized: [String: String] = [:]
-    normalized.reserveCapacity(environment.count * 2)
-    let sortedKeys = environment.keys.sorted()
-
-    // Pass 1: camelCase/punctuation-encoded fallbacks (e.g. "SdkRoot" -> "SDK_ROOT").
-    for key in sortedKeys {
-      guard let value = environment[key], !key.isEmpty, !key.utf8.contains(0) else { continue }
-      let encoded = encodeEnvironmentKey(ConfigKey(key))
-      if normalized[encoded] == nil {
-        normalized[encoded] = value
-      }
-    }
-
-    // Pass 2: direct uppercased fallbacks (e.g. "Temp" -> "TEMP", "SdkRoot" -> "SDKROOT",
-    // "http_proxy" -> "HTTP_PROXY").
-    for key in sortedKeys {
-      guard let value = environment[key], !key.isEmpty, !key.utf8.contains(0) else { continue }
-      let uppercased = key.uppercased()
-      if normalized[uppercased] == nil {
-        normalized[uppercased] = value
-      }
-    }
-
-    // Pass 3: exact original keys always take precedence over synthesized fallbacks.
-    for key in sortedKeys {
-      guard let value = environment[key], !key.isEmpty, !key.utf8.contains(0) else { continue }
-      normalized[key] = value
-    }
-    return normalized
-  }
-
-  private static func lookupString(forKey key: String, in reader: ConfigReader) -> String? {
-    let configKey = ConfigKey(key)
-    if let value = reader.string(forKey: configKey) {
-      return value
-    }
-    if let dotKey = dotKeyFromEnvironmentName(key), dotKey != key,
-      let value = reader.string(forKey: ConfigKey(dotKey))
-    {
-      return value
-    }
-    let envKey = encodeEnvironmentKey(configKey)
-    if envKey != key {
-      return reader.string(forKey: ConfigKey(envKey))
-    }
-    return nil
-  }
-
-  private static func makeInMemoryReader(values: [String: String]) -> ConfigReader {
+  private static func makeInMemoryReader(_ values: [String: String]) -> ConfigReader {
+    let sorted = values.lazy.filter { !$0.key.isEmpty && !$0.key.utf8.contains(0) }
+      .sorted { $0.key < $1.key }
     var entries: [AbsoluteConfigKey: ConfigValue] = [:]
-    entries.reserveCapacity(values.count * 2)
-    let sortedKeys = values.keys.sorted()
+    entries.reserveCapacity(sorted.count * 2)
 
-    // Pass 1: synthesized dot-key and environment-variable aliases in deterministic order.
-    for rawKey in sortedKeys where !rawKey.isEmpty && !rawKey.utf8.contains(0) {
-      guard let rawValue = values[rawKey] else { continue }
-      let configValue = ConfigValue(ConfigContent.string(rawValue), isSecret: false)
-      let rawConfigKey = ConfigKey(rawKey)
-      let envKey = encodeEnvironmentKey(rawConfigKey)
-      entries[AbsoluteConfigKey([envKey])] = configValue
-      let upperKey = rawKey.uppercased()
-      if entries[AbsoluteConfigKey([upperKey])] == nil {
-        entries[AbsoluteConfigKey([upperKey])] = configValue
+    // In sorted order, encoded aliases win over plain uppercase fallbacks (SdkRoot →
+    // SDK_ROOT and SDKROOT). Install exact keys last so aliases never mask explicit values.
+    for (name, raw) in sorted {
+      let value = ConfigValue(.string(raw), isSecret: false)
+      let encoded = environmentName(ConfigKey(name).components)
+      let upper = name.uppercased()
+      entries[AbsoluteConfigKey([encoded])] = value
+      let fallback = AbsoluteConfigKey([upper])
+      if entries[fallback] == nil { entries[fallback] = value }
+      if let dotted = dotKey(name) ?? dotKey(encoded) {
+        entries[AbsoluteConfigKey(dotted)] = value
       }
-      if let dotKey = dotKeyFromEnvironmentName(rawKey) {
-        entries[AbsoluteConfigKey(ConfigKey(dotKey))] = configValue
-      } else if let envDotKey = dotKeyFromEnvironmentName(envKey) {
-        entries[AbsoluteConfigKey(ConfigKey(envDotKey))] = configValue
-      }
-      if let upperDotKey = dotKeyFromEnvironmentName(upperKey),
-        entries[AbsoluteConfigKey(ConfigKey(upperDotKey))] == nil
-      {
-        entries[AbsoluteConfigKey(ConfigKey(upperDotKey))] = configValue
+      if let dotted = dotKey(upper), entries[AbsoluteConfigKey(dotted)] == nil {
+        entries[AbsoluteConfigKey(dotted)] = value
       }
     }
-
-    // Pass 2: exact caller-provided keys always take precedence over aliases.
-    for rawKey in sortedKeys where !rawKey.isEmpty && !rawKey.utf8.contains(0) {
-      guard let rawValue = values[rawKey] else { continue }
-      let configValue = ConfigValue(ConfigContent.string(rawValue), isSecret: false)
-      entries[AbsoluteConfigKey(ConfigKey(rawKey))] = configValue
+    for (name, raw) in sorted {
+      entries[AbsoluteConfigKey(ConfigKey(name))] = ConfigValue(.string(raw), isSecret: false)
     }
-
     return ConfigReader(provider: InMemoryProvider(values: entries))
   }
 
-  /// Converts an environment variable name such as `"SERENA_GPU_BACKEND"` or `"HOME"` into its
-  /// canonical dot-separated key (`"serena.gpu.backend"`, `"home"`) when the conversion
-  /// round-trips cleanly through `EnvironmentVariablesProvider`'s key encoder.
-  internal static func dotKeyFromEnvironmentName(_ envName: String) -> String? {
-    guard !envName.isEmpty,
-      !envName.utf8.contains(0),
-      !envName.contains("."),
-      !envName.hasPrefix("_"),
-      !envName.hasSuffix("_"),
-      !envName.contains("__")
-    else {
-      return nil
-    }
-    let segments = envName.split(separator: "_", omittingEmptySubsequences: false)
-    guard !segments.isEmpty else { return nil }
-    var dotSegments: [String] = []
-    dotSegments.reserveCapacity(segments.count)
+  /// Only synthesize paths for nonempty alphanumeric segments that round-trip without
+  /// adding camel-case boundaries or collapsing underscores.
+  private static func dotKey(_ name: String) -> ConfigKey? {
+    guard !name.isEmpty, !name.contains(".") else { return nil }
+    let segments = name.split(separator: "_", omittingEmptySubsequences: false)
     for segment in segments {
       guard !segment.isEmpty else { return nil }
-      if hasCamelCaseBoundary(segment) {
-        return nil
-      }
-      for char in segment {
-        guard char.isLetter || char.isNumber else { return nil }
-      }
-      dotSegments.append(segment.lowercased())
-    }
-    let dotKey = dotSegments.joined(separator: ".")
-    guard encodeEnvironmentKey(ConfigKey(dotKey)) == envName.uppercased() else {
-      return nil
-    }
-    return dotKey
-  }
-
-  private static func hasCamelCaseBoundary(_ text: Substring) -> Bool {
-    var previousWasLowercase = false
-    for char in text {
-      if previousWasLowercase && char.isUppercase {
-        return true
-      }
-      previousWasLowercase = char.isLowercase
-    }
-    return false
-  }
-
-  internal static func encodeEnvironmentKey(_ key: ConfigKey) -> String {
-    var encodedComponents: [String] = []
-    encodedComponents.reserveCapacity(key.components.count)
-    for component in key.components {
-      var out = ""
-      out.reserveCapacity(component.count + 4)
       var previousWasLowercase = false
-      for char in component {
-        if previousWasLowercase && char.isUppercase {
-          out.append("_")
-        }
-        if char.isLetter || char.isNumber {
-          out.append(char.uppercased())
-        } else {
-          out.append("_")
-        }
+      for char in segment {
+        guard char.isLetter || char.isNumber, !(previousWasLowercase && char.isUppercase)
+        else { return nil }
         previousWasLowercase = char.isLowercase
       }
-      encodedComponents.append(out)
     }
-    return encodedComponents.joined(separator: "_")
-  }
-
-  internal static func parseBool(_ raw: String) -> Bool? {
-    switch raw.trimmingASCIIWhitespace().lowercasedASCII() {
-    case "true", "yes", "1":
-      return true
-    case "false", "no", "0":
-      return false
-    default:
-      return nil
-    }
+    let key = ConfigKey(segments.map { $0.lowercased() })
+    return environmentName(key.components) == name.uppercased() ? key : nil
   }
 }
 
-/// Leaf `@safe` C-FFI wrapper for direct O(1)-allocation process environment lookups.
+/// `swift-configuration` keeps its environment key encoder internal. Build only the requested
+/// name, without constructing a provider or materializing the process environment.
+private func environmentName(_ components: [String]) -> String {
+  var name = ""
+  for (index, component) in components.enumerated() {
+    if index > 0 { name.append("_") }
+    var previousWasLowercase = false
+    for char in component {
+      if previousWasLowercase && char.isUppercase { name.append("_") }
+      name += char.isLetter || char.isNumber ? char.uppercased() : "_"
+      previousWasLowercase = char.isLowercase
+    }
+  }
+  return name
+}
+
+/// In-memory strings have no native boolean type, and environment values can be padded.
+private func parseBool(_ raw: String) -> Bool? {
+  switch raw.trimmingASCIIWhitespace().lowercasedASCII() {
+  case "true", "yes", "1": true
+  case "false", "no", "0": false
+  default: nil
+  }
+}
+
+/// Direct lookups keep runtime changes visible without copying or sorting the environment.
 private enum ProcessEnvironmentLookup {
   @safe
   static func rawValue(forName name: String) -> String? {
     guard !name.isEmpty && !name.utf8.contains(0) else { return nil }
-    #if canImport(Darwin)
+    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
       return name.withCString { cName in
-        guard let ptr = unsafe Darwin.getenv(cName) else { return nil }
-        return unsafe String(cString: ptr)
-      }
-    #elseif canImport(Glibc)
-      return name.withCString { cName in
-        guard let ptr = unsafe Glibc.getenv(cName) else { return nil }
-        return unsafe String(cString: ptr)
-      }
-    #elseif canImport(Musl)
-      return name.withCString { cName in
-        guard let ptr = unsafe Musl.getenv(cName) else { return nil }
+        guard let ptr = unsafe getenv(cName) else { return nil }
         return unsafe String(cString: ptr)
       }
     #elseif canImport(WinSDK)
@@ -368,141 +213,58 @@ private enum ProcessEnvironmentLookup {
       }
     #else
       let env = ProcessInfo.processInfo.environment
-      if let exact = env[name] {
-        return exact
-      }
+      if let exact = env[name] { return exact }
       let target = name.lowercasedASCII()
-      for (key, value) in env where key.lowercasedASCII() == target {
-        return value
-      }
-      return nil
+      return env.first { $0.key.lowercasedASCII() == target }?.value
     #endif
   }
 }
 
-/// Live process environment provider that probes exact, uppercased, and lowercased variable names
-/// directly without copying or sorting the full process environment dictionary.
+/// `EnvironmentVariablesProvider` snapshots its dictionary and encodes every key. Probe
+/// the live process by exact spelling first, then use the encoded and case-folded aliases.
 private struct LiveProcessEnvironmentProvider: ConfigProvider, ConfigSnapshot {
-  let providerName: String = "SerenaLiveProcessEnvironmentProvider"
+  let providerName = "SerenaLiveProcessEnvironmentProvider"
 
   func value(forKey key: AbsoluteConfigKey, type: ConfigType) throws -> LookupResult {
-    let encoded = SerenaConfiguration.encodeEnvironmentKey(ConfigKey(key.components))
-    guard let (matchedKey, rawValue) = resolveRaw(forKey: key, encoded: encoded) else {
-      return LookupResult(encodedKey: encoded, value: nil)
+    let exact = key.components.count == 1 ? key.components.first : nil
+    if let exact, let raw = ProcessEnvironmentLookup.rawValue(forName: exact) {
+      return try result(name: exact, raw: raw, key: key, type: type)
     }
-    switch type {
-    case .string:
-      return LookupResult(
-        encodedKey: matchedKey,
-        value: ConfigValue(.string(rawValue), isSecret: false)
-      )
-    case .bool:
-      let parsed = SerenaConfiguration.parseBool(rawValue).map {
-        ConfigValue(.bool($0), isSecret: false)
-      }
-      return LookupResult(encodedKey: matchedKey, value: parsed)
-    default:
-      let parsed = try EnvironmentVariablesProvider(
-        environmentVariables: [encoded: rawValue]
-      ).value(forKey: key, type: type)
-      return LookupResult(encodedKey: matchedKey, value: parsed.value)
+    let encoded = environmentName(key.components)
+    if encoded != exact, let raw = ProcessEnvironmentLookup.rawValue(forName: encoded) {
+      return try result(name: encoded, raw: raw, key: key, type: type)
     }
-  }
-
-  private func resolveRaw(
-    forKey key: AbsoluteConfigKey,
-    encoded: String
-  ) -> (String, String)? {
-    if key.components.count == 1, let exact = key.components.first {
-      if let value = ProcessEnvironmentLookup.rawValue(forName: exact) {
-        return (exact, value)
-      }
-      if encoded != exact, let value = ProcessEnvironmentLookup.rawValue(forName: encoded) {
-        return (encoded, value)
-      }
-      let upper = exact.uppercased()
-      if upper != exact && upper != encoded,
-        let value = ProcessEnvironmentLookup.rawValue(forName: upper)
-      {
-        return (upper, value)
-      }
-      let lower = encoded.lowercasedASCII()
-      if lower != exact && lower != encoded && lower != upper,
-        let value = ProcessEnvironmentLookup.rawValue(forName: lower)
-      {
-        return (lower, value)
-      }
-      return nil
-    }
-    if let value = ProcessEnvironmentLookup.rawValue(forName: encoded) {
-      return (encoded, value)
+    let upper = exact?.uppercased()
+    if let upper, upper != exact, upper != encoded,
+      let raw = ProcessEnvironmentLookup.rawValue(forName: upper)
+    {
+      return try result(name: upper, raw: raw, key: key, type: type)
     }
     let lower = encoded.lowercasedASCII()
-    if lower != encoded, let value = ProcessEnvironmentLookup.rawValue(forName: lower) {
-      return (lower, value)
-    }
-    return nil
-  }
-
-  func fetchValue(forKey key: AbsoluteConfigKey, type: ConfigType) async throws -> LookupResult {
-    try value(forKey: key, type: type)
-  }
-
-  func watchValue<Return: ~Copyable>(
-    forKey key: AbsoluteConfigKey,
-    type: ConfigType,
-    updatesHandler: (
-      _ updates: ConfigUpdatesAsyncSequence<Result<LookupResult, any Error>, Never>
-    ) async throws -> Return
-  ) async throws -> Return {
-    try await watchValueFromValue(forKey: key, type: type, updatesHandler: updatesHandler)
-  }
-
-  func snapshot() -> any ConfigSnapshot {
-    self
-  }
-
-  func watchSnapshot<Return: ~Copyable>(
-    updatesHandler: (
-      _ updates: ConfigUpdatesAsyncSequence<any ConfigSnapshot, Never>
-    ) async throws -> Return
-  ) async throws -> Return {
-    try await watchSnapshotFromSnapshot(updatesHandler: updatesHandler)
-  }
-}
-
-/// Exact-case-first environment provider delegating case-folded and hierarchical lookups to
-/// `EnvironmentVariablesProvider`.
-private struct NormalizedEnvironmentProvider: ConfigProvider, ConfigSnapshot {
-  let providerName: String = "SerenaEnvironmentProvider"
-  private let exactRaw: [String: String]
-  private let fallbackProvider: EnvironmentVariablesProvider
-
-  init(environment: [String: String]) {
-    self.exactRaw = environment
-    self.fallbackProvider = EnvironmentVariablesProvider(
-      environmentVariables: SerenaConfiguration.normalizeEnvironmentDictionary(environment)
-    )
-  }
-
-  func value(forKey key: AbsoluteConfigKey, type: ConfigType) throws -> LookupResult {
-    if key.components.count == 1,
-      let exactName = key.components.first,
-      let exactValue = exactRaw[exactName]
+    if lower != exact, lower != encoded, lower != upper,
+      let raw = ProcessEnvironmentLookup.rawValue(forName: lower)
     {
-      if type == .string {
-        return LookupResult(
-          encodedKey: exactName,
-          value: ConfigValue(.string(exactValue), isSecret: false)
-        )
-      }
-      let encoded = SerenaConfiguration.encodeEnvironmentKey(ConfigKey(key.components))
-      let parsed = try EnvironmentVariablesProvider(
-        environmentVariables: [encoded: exactValue]
-      ).value(forKey: key, type: type)
-      return LookupResult(encodedKey: exactName, value: parsed.value)
+      return try result(name: lower, raw: raw, key: key, type: type)
     }
-    return try fallbackProvider.value(forKey: key, type: type)
+    return LookupResult(encodedKey: encoded, value: nil)
+  }
+
+  private func result(name: String, raw: String, key: AbsoluteConfigKey, type: ConfigType) throws
+    -> LookupResult
+  {
+    let value: ConfigValue?
+    switch type {
+    case .string:
+      value = ConfigValue(.string(raw), isSecret: false)
+    case .bool:
+      value = parseBool(raw).map { ConfigValue(.bool($0), isSecret: false) }
+    default:
+      let provider = EnvironmentVariablesProvider(
+        environmentVariables: [environmentName(key.components): raw]
+      )
+      value = try provider.value(forKey: key, type: type).value
+    }
+    return LookupResult(encodedKey: name, value: value)
   }
 
   func fetchValue(forKey key: AbsoluteConfigKey, type: ConfigType) async throws -> LookupResult {

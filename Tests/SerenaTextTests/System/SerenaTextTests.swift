@@ -104,8 +104,10 @@ struct SerenaTextTests {
   // MARK: - Windfoil Outline Compiler
 
   @Test(
-    "OutlineCompiler produces xy-monotone banded records with Windfoil parity and real SerenaRef pixels"
-  )
+    """
+    OutlineCompiler produces xy-monotone banded records \
+    with Windfoil parity and real SerenaRef pixels
+    """)
   func outlineCompilerAndSerenaRefWindfoilRender() throws {
     let font = BundledFonts.interRegular
     var store = WindfoilOutlineStore()
@@ -119,7 +121,7 @@ struct SerenaTextTests {
     #expect(compiledO.bandCount >= 1)
     #expect(packedOffset == 1)
 
-    // Verify every compiled piece is strictly xy-monotone (control point lies inside endpoint bbox).
+    // Each xy-monotone piece has its control point inside the endpoints' bounding box.
     for piece in compiledO.pieces {
       let minX = min(piece.p0.x, piece.p2.x) - 1e-2
       let maxX = max(piece.p0.x, piece.p2.x) + 1e-2

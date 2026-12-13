@@ -146,7 +146,7 @@ struct CLIStateMachinesAndDeflateTests {
     #expect(tar.count >= 16_384)
 
     let gz = PureArchiveEncoder.encodeGzip(tar)
-    // Real RFC 1951 fixed-Huffman DEFLATE achieves >50% compression on repetitive 16 KB tar archives.
+    // RFC 1951 fixed-Huffman DEFLATE compresses this repetitive 16 KB tar archive by >50%.
     #expect(
       gz.count < tar.count / 2,
       "Expected >50% compression, got \(gz.count) bytes from \(tar.count) bytes"
@@ -154,7 +154,7 @@ struct CLIStateMachinesAndDeflateTests {
     // Verify RFC 1952 magic + deflate method byte.
     #expect(gz.count >= 20 && gz[0] == 0x1F && gz[1] == 0x8B && gz[2] == 0x08)
 
-    // Verify exact round-trip via DeflateCodec.inflateZlib (wrapping raw DEFLATE in zlib header/trailer).
+    // Wrap raw DEFLATE in a zlib header and trailer for the DeflateCodec.inflateZlib round-trip.
     let rawDeflate = Array(gz[10..<(gz.count - 8)])
     var zlibWrapped: [UInt8] = [0x78, 0x9C]
     zlibWrapped.append(contentsOf: rawDeflate)

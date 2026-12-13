@@ -69,17 +69,13 @@ internal enum LinuxInotifyParser {
   }
 
   private static func readUInt32HostEndian(from bytes: [UInt8], at offset: Int) -> UInt32 {
-    #if _endian(big)
-      return (UInt32(bytes[offset]) << 24)
-        | (UInt32(bytes[offset + 1]) << 16)
-        | (UInt32(bytes[offset + 2]) << 8)
-        | UInt32(bytes[offset + 3])
-    #else
-      return UInt32(bytes[offset])
-        | (UInt32(bytes[offset + 1]) << 8)
-        | (UInt32(bytes[offset + 2]) << 16)
-        | (UInt32(bytes[offset + 3]) << 24)
-    #endif
+    // A malformed name length can leave the next header unaligned.
+    let word =
+      UInt32(bytes[offset])
+      | (UInt32(bytes[offset + 1]) << 8)
+      | (UInt32(bytes[offset + 2]) << 16)
+      | (UInt32(bytes[offset + 3]) << 24)
+    return UInt32(littleEndian: word)
   }
 
   private static func decodeCString(

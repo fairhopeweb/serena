@@ -71,7 +71,7 @@ struct SerenaLayoutTests {
     var store = LayoutStore()
 
     // Row with padding(10), gap(10), total width 340 => inner 320, minus 20 gaps = 300.
-    // Child A: fixed 60. Child B: flexGrow 1, maxWidth 80 (clamps!). Child C: flexGrow 1 (gets rest = 160).
+    // A: fixed 60. B: flexGrow 1, clamped at maxWidth 80. C: flexGrow 1, gets the remaining 160.
     let root = store.addNode(
       style: CompactStyle(
         direction: .row,
@@ -215,11 +215,8 @@ struct SerenaLayoutTests {
   @Test("CSS Grid solves mixed points, fr, and auto tracks with column and row spans")
   func cssGridMixedTracksAndSpans() {
     var store = LayoutStore()
-    // Width = 420, columnGap = 10 (2 gaps = 20), padding = 0.
-    // Cols: [.points(100), .auto (child width 60), .fr(1), .fr(2)]? Let's test 3 cols + spans:
-    // Cols: [.points(100), .auto (80), .fr(1)] with width 400 and colGap 10 (20 total) => fr(1) = 200.
-    // Wait: test [.points(80), .auto, .fr(1), .fr(2)] in 430 with colGap 10 (30 gaps):
-    // non-fr = 80 + 50 (auto) = 130 => free = 430 - 30 - 130 = 270 => fr(1)=90, fr(2)=180!
+    // Columns [.points(80), .auto, .fr(1), .fr(2)] share 430pt with three 10pt gaps.
+    // After fixed and auto tracks, 430 - 30 - 80 - 50 = 270pt remains: 90pt and 180pt.
     let grid = store.addNode(
       style: CompactStyle(
         display: .grid,
@@ -376,7 +373,7 @@ struct SerenaLayoutTests {
     store.setChildren([icon, text], for: row)
 
     // Simulated 540pt unwrapped text with 20pt line height:
-    // Available content width inside `text` = 200 (flex slot) - 20 (padding) = 180pt => 3 lines = 60pt.
+    // Content width inside `text` = 200 (flex slot) - 20 (padding) = 180pt => 3 lines = 60pt.
     // Total border-box height of `text` = 60 + 20 = 80pt!
     let measureText: LeafMeasure = { nodeID, availW, _ in
       guard nodeID == text else {

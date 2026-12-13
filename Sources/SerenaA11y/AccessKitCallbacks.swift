@@ -22,11 +22,9 @@ internal enum AccessKitCallbacks {
   ) -> UInt? {
     registry.withLock { state in
       guard state.generation < UInt.max >> indexBits else { return nil }
-      let key = unsafe unsafeBitCast(library.procs.actionRequestFree, to: UInt.self)
+      let key = library.procs.actionRequestFreeAddress
       let index =
-        state.images.firstIndex {
-          unsafe unsafeBitCast($0.procs.actionRequestFree, to: UInt.self) == key
-        } ?? state.images.count
+        state.images.firstIndex { $0.procs.actionRequestFreeAddress == key } ?? state.images.count
       guard index <= indexMask else { return nil }
       if index == state.images.count { state.images.append(library) }
       state.generation += 1

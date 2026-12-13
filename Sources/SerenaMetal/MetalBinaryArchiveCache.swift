@@ -55,38 +55,34 @@ package struct MetalStartupMetrics: Sendable, Equatable {
   }
 }
 
-#if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
-  @safe
-  private struct SendableBinaryArchiveBox: @unchecked Sendable {
-    let raw: any MTLBinaryArchive
-
-    init(_ raw: any MTLBinaryArchive) {
-      self.raw = raw
-    }
-  }
-
-  @safe
-  private struct SendablePipelineDescriptorBox: @unchecked Sendable {
-    let raw: MTLRenderPipelineDescriptor
-
-    init(_ raw: MTLRenderPipelineDescriptor) {
-      self.raw = raw
-    }
-  }
-#endif
-
 /// Persistent on-disk `MTLBinaryArchive` manager keyed by `(device.name, osVersion, mslHash)` with
-/// atomic temp-file + `rename` serialization and non-blocking background persistence.
+/// background serialization and atomic publication via a temporary file and `rename`.
 @safe
 internal final class MetalBinaryArchiveCache: Sendable {
   private static let flushCounter = Atomic<UInt64>(0)
   private static let maxRecordedDescriptors = 64
 
-  private struct State: Sendable {
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    // NSCopying does not express a disconnected result. Only a distinct, archive-free copy
+    // enters the cache, and all subsequent access is confined to the state mutex.
+    @safe
+    private struct DescriptorSnapshot: @unchecked Sendable {
+      let raw: MTLRenderPipelineDescriptor
+
+      init?(copying descriptor: MTLRenderPipelineDescriptor) {
+        guard let copy = descriptor.copy() as? MTLRenderPipelineDescriptor, copy !== descriptor
+        else { return nil }
+        copy.binaryArchives = nil
+        raw = copy
+      }
+    }
+  #endif
+
+  private struct State {
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
-      var archive: SendableBinaryArchiveBox?
-      var pendingDescriptors: [(key: String, descriptor: SendablePipelineDescriptorBox)] = []
-      var recordedDescriptors: [(key: String, descriptor: SendablePipelineDescriptorBox)] = []
+      var archive: (any MTLBinaryArchive)?
+      var pendingDescriptors: [(key: String, descriptor: DescriptorSnapshot)] = []
+      var recordedDescriptors: [(key: String, descriptor: DescriptorSnapshot)] = []
       var recordedKeys: Set<String> = []
     #endif
     var hasEntries = false
@@ -151,7 +147,7 @@ internal final class MetalBinaryArchiveCache: Sendable {
       let opened = Self.openOrCreateArchive(device: device, url: url)
 
       var initialState = State()
-      initialState.archive = opened.archive.map(SendableBinaryArchiveBox.init)
+      initialState.archive = opened.archive
       initialState.hasEntries = opened.loadedFromDisk
 
       self.loadedFromDisk = opened.loadedFromDisk
@@ -161,34 +157,27 @@ internal final class MetalBinaryArchiveCache: Sendable {
       self.state = Mutex<State>(initialState)
     }
 
-    /// Attaches the binary archive to `descriptor` and attempts an instant binary-archive hit via
-    /// `.failOnBinaryArchiveMiss` without recompiling GPU ISA.
+    /// Attach the archive only to a private snapshot, never to the caller’s descriptor.
     func tryMakePipelineFromArchive(
       device: any MTLDevice,
       key: String,
       descriptor: MTLRenderPipelineDescriptor
     ) -> (any MTLRenderPipelineState)? {
       state.withLock { s in
-        guard let archive = s.archive?.raw else { return nil }
-        descriptor.binaryArchives = [archive]
-        guard s.hasEntries else {
+        guard let archive = s.archive else { return nil }
+        guard s.hasEntries, let snapshot = DescriptorSnapshot(copying: descriptor) else {
           s.missCount &+= 1
           return nil
         }
+        snapshot.raw.binaryArchives = [archive]
         if let hit = try? unsafe device.makeRenderPipelineState(
-          descriptor: descriptor,
+          descriptor: snapshot.raw,
           options: .failOnBinaryArchiveMiss,
           reflection: nil
         ) {
           s.hitCount &+= 1
-          if !s.recordedKeys.contains(key),
-            let copy = descriptor.copy() as? MTLRenderPipelineDescriptor
-          {
-            copy.binaryArchives = nil
-            Self.rememberDescriptor(
-              key: key, descriptor: SendablePipelineDescriptorBox(copy), in: &s
-            )
-          }
+          snapshot.raw.binaryArchives = nil
+          Self.rememberDescriptor(key: key, descriptor: snapshot, in: &s)
           return hit
         }
         s.missCount &+= 1
@@ -196,18 +185,17 @@ internal final class MetalBinaryArchiveCache: Sendable {
       }
     }
 
-    /// Queues a pipeline descriptor that missed the archive for asynchronous addition and atomic
-    /// disk serialization so hot frame rendering never blocks on disk I/O.
+    /// Queues a snapshot for background persistence. Archive updates and serialization share
+    /// the state mutex with lookups and enqueueing.
     func recordMissedPipeline(key: String, descriptor: MTLRenderPipelineDescriptor) {
-      guard archiveURL != nil else { return }
-      guard let copy = descriptor.copy() as? MTLRenderPipelineDescriptor else { return }
-      copy.binaryArchives = nil
-      let boxed = SendablePipelineDescriptorBox(copy)
+      guard archiveURL != nil, let snapshot = DescriptorSnapshot(copying: descriptor) else {
+        return
+      }
       state.withLock { s in
         guard s.archive != nil else { return }
-        Self.rememberDescriptor(key: key, descriptor: boxed, in: &s)
+        Self.rememberDescriptor(key: key, descriptor: snapshot, in: &s)
         if !s.pendingDescriptors.contains(where: { $0.key == key }) {
-          s.pendingDescriptors.append((key: key, descriptor: boxed))
+          s.pendingDescriptors.append((key: key, descriptor: snapshot))
         }
         guard case .one(.schedule(let attempt)) = s.flush.send(.missedPipeline) else { return }
         s.timer = Task(priority: .utility) { [weak self] in
@@ -264,7 +252,7 @@ internal final class MetalBinaryArchiveCache: Sendable {
 
     private func drainAndSerialize(to tempURL: URL) -> Bool {
       state.withLock { s in
-        guard let archive = s.archive?.raw else { return false }
+        guard let archive = s.archive else { return false }
         for item in s.pendingDescriptors {
           if (try? archive.addRenderPipelineFunctions(descriptor: item.descriptor.raw)) != nil {
             s.hasEntries = true
@@ -300,7 +288,7 @@ internal final class MetalBinaryArchiveCache: Sendable {
       guard rebuiltCount > 0 else { return false }
       do {
         try fresh.serialize(to: tempURL)
-        s.archive = SendableBinaryArchiveBox(fresh)
+        s.archive = fresh
         s.hasEntries = true
         s.pendingDescriptors.removeAll(keepingCapacity: true)
         return true
@@ -312,7 +300,7 @@ internal final class MetalBinaryArchiveCache: Sendable {
 
     private static func rememberDescriptor(
       key: String,
-      descriptor: SendablePipelineDescriptorBox,
+      descriptor: DescriptorSnapshot,
       in s: inout State
     ) {
       if s.recordedKeys.contains(key) { return }

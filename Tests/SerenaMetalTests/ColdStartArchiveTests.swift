@@ -5,6 +5,10 @@ import Testing
 
 @testable import SerenaMetal
 
+#if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+  private import Metal
+#endif
+
 #if canImport(FoundationEssentials)
   import FoundationEssentials
 #else
@@ -335,6 +339,42 @@ struct ColdStartArchiveTests {
 }
 
 extension ColdStartArchiveTests {
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    @Test(
+      "Archive lookups keep caller descriptors isolated and queued snapshots independent",
+      .enabled(if: MetalTestEnv.isMetalAvailableOrRequired)
+    )
+    func descriptorIsolation() throws {
+      let dir = try makeTempDirectory(tag: "descriptor-isolation")
+      defer { cleanupDirectory(dir) }
+      let cold = try MetalContext(archiveDirectory: dir.path)
+      let cache = try #require(cold.binaryArchive)
+      let descriptor = MTLRenderPipelineDescriptor()
+      let owned = try cold.device.makeBinaryArchive(descriptor: MTLBinaryArchiveDescriptor())
+      descriptor.binaryArchives = [owned]
+      descriptor.vertexFunction = cold.library.makeFunction(name: "clear_color_vs")
+      descriptor.fragmentFunction = cold.library.makeFunction(name: "clear_color_fs")
+      descriptor.colorAttachments[0].pixelFormat = .rgba16Float
+      let miss = cache.tryMakePipelineFromArchive(
+        device: cold.device, key: "clear", descriptor: descriptor
+      )
+      #expect(miss == nil)
+      #expect(descriptor.binaryArchives?.first === owned)
+      cache.recordMissedPipeline(key: "clear", descriptor: descriptor)
+      descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+      cold.flushBinaryArchive()
+
+      let warm = try MetalContext(archiveDirectory: dir.path)
+      #expect(warm.startupMetrics.binaryArchiveLoaded)
+      descriptor.colorAttachments[0].pixelFormat = .rgba16Float
+      let hit = warm.binaryArchive?.tryMakePipelineFromArchive(
+        device: warm.device, key: "clear", descriptor: descriptor
+      )
+      #expect(hit != nil)
+      #expect(descriptor.binaryArchives?.first === owned)
+    }
+  #endif
+
   @Test("Required .metallib entry points cover all 16 MetalPipelineCache shader functions")
   func requiredEntryPointsCompleteness() {
     #expect(MetalLibraryLoader.requiredEntryPoints.count == 16)

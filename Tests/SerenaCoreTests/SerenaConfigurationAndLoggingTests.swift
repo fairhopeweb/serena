@@ -124,6 +124,8 @@ struct SerenaConfigurationTests {
       #expect(SerenaConfiguration.environmentVariable("SERENA_GPU_BACKEND") == "wgpu")
       #expect(SerenaConfiguration.environmentVariable("http_proxy") == "http://lower:8080")
       #expect(SerenaConfiguration.environmentVariable("HTTP_PROXY") == "http://upper:8080")
+      // A shared synthesized alias takes the last spelling in sorted order.
+      #expect(SerenaConfiguration.current.string(forKey: "http.proxy") == "http://lower:8080")
     }
   }
 
@@ -134,7 +136,10 @@ struct SerenaConfigurationTests {
       "WAYLAND_DISPLAY": "wayland-0",
       "HOME": "/var/empty",
       "serena.feature.enabled": true,
+      "SERENA_FEATURE_ENABLED": "no",
       "serena.feature.disabled": false,
+      "serena.feature.cached": "yes",
+      "SERENA_FEATURE_CACHED": false,
     ])
     let reader = ConfigReader(provider: provider)
 
@@ -143,54 +148,44 @@ struct SerenaConfigurationTests {
       #expect(SerenaConfiguration.string(forKey: "serena.gpu.backend") == "reference")
       #expect(SerenaConfiguration.environmentVariable("WAYLAND_DISPLAY") == "wayland-0")
       #expect(SerenaConfiguration.string(forKey: "wayland.display") == "wayland-0")
+      #expect(SerenaConfiguration.environmentVariable("wayland.display") == nil)
+      #expect(SerenaConfiguration.environmentVariable("SERENA__GPU_BACKEND") == nil)
       #expect(SerenaConfiguration.environmentVariable("HOME") == "/var/empty")
       #expect(SerenaConfiguration.string(forKey: "home") == "/var/empty")
       #expect(SerenaConfiguration.bool(forKey: "serena.feature.enabled", default: false) == true)
+      #expect(SerenaConfiguration.string(forKey: "SERENA_FEATURE_ENABLED") == "no")
+      #expect(SerenaConfiguration.bool(forKey: "SERENA_FEATURE_ENABLED"))
+      #expect(SerenaConfiguration.string(forKey: "serena.feature.cached") == "yes")
+      #expect(!SerenaConfiguration.bool(forKey: "serena.feature.cached", default: true))
       #expect(SerenaConfiguration.bool(forKey: "serena.feature.disabled", default: true) == false)
       #expect(SerenaConfiguration.bool(forKey: "serena.feature.missing", default: true) == true)
       #expect(SerenaConfiguration.bool(forKey: "serena.feature.missing") == false)
     }
   }
 
-  @Test("Default environment reader resolves mixed-case Windows and lowercase POSIX env vars")
+  @Test("withValues resolves mixed-case Windows and lowercase POSIX env vars")
   func mixedCaseWindowsAndLowercasePOSIXEnvironment() {
-    let reader = SerenaConfiguration.makeEnvironmentReader(environment: [
-      "Temp": "C:\\Users\\serena\\AppData\\Local\\Temp",
+    let temp = "C:\\Users\\serena\\AppData\\Local\\Temp"
+    let sdk = "C:\\Program Files\\Windows Kits\\10"
+    SerenaConfiguration.withValues([
+      "Temp": temp,
       "Tmp": "C:\\Temp",
-      "SdkRoot": "C:\\Program Files\\Windows Kits\\10",
+      "SdkRoot": sdk,
       "http_proxy": "http://proxy.internal:8080",
       "SERENA_REQUIRE_GPU": "1",
       "MyFlag": "yes",
-    ])
-
-    SerenaConfiguration.withReader(reader) {
-      #expect(
-        SerenaConfiguration.environmentVariable("Temp") == "C:\\Users\\serena\\AppData\\Local\\Temp"
-      )
-      #expect(
-        SerenaConfiguration.environmentVariable("TEMP") == "C:\\Users\\serena\\AppData\\Local\\Temp"
-      )
-      #expect(
-        SerenaConfiguration.string(forKey: "temp") == "C:\\Users\\serena\\AppData\\Local\\Temp"
-      )
+    ]) {
+      #expect(SerenaConfiguration.environmentVariable("Temp") == temp)
+      #expect(SerenaConfiguration.environmentVariable("TEMP") == temp)
+      #expect(SerenaConfiguration.string(forKey: "temp") == temp)
       #expect(SerenaConfiguration.environmentVariable("Tmp") == "C:\\Temp")
       #expect(SerenaConfiguration.environmentVariable("TMP") == "C:\\Temp")
 
-      #expect(
-        SerenaConfiguration.environmentVariable("SdkRoot") == "C:\\Program Files\\Windows Kits\\10"
-      )
-      #expect(
-        SerenaConfiguration.environmentVariable("SDKROOT") == "C:\\Program Files\\Windows Kits\\10"
-      )
-      #expect(
-        SerenaConfiguration.environmentVariable("SDK_ROOT") == "C:\\Program Files\\Windows Kits\\10"
-      )
-      #expect(
-        SerenaConfiguration.string(forKey: "sdk.root") == "C:\\Program Files\\Windows Kits\\10"
-      )
-      #expect(
-        SerenaConfiguration.string(forKey: "sdkRoot") == "C:\\Program Files\\Windows Kits\\10"
-      )
+      #expect(SerenaConfiguration.environmentVariable("SdkRoot") == sdk)
+      #expect(SerenaConfiguration.environmentVariable("SDKROOT") == sdk)
+      #expect(SerenaConfiguration.environmentVariable("SDK_ROOT") == sdk)
+      #expect(SerenaConfiguration.string(forKey: "sdk.root") == sdk)
+      #expect(SerenaConfiguration.string(forKey: "sdkRoot") == sdk)
 
       #expect(SerenaConfiguration.environmentVariable("http_proxy") == "http://proxy.internal:8080")
       #expect(SerenaConfiguration.environmentVariable("HTTP_PROXY") == "http://proxy.internal:8080")
@@ -202,14 +197,14 @@ struct SerenaConfigurationTests {
       #expect(SerenaConfiguration.bool(forKey: "my.flag") == true)
     }
 
-    // When both lowercase and uppercase exist on POSIX, exact casing takes priority.
-    let dualCaseReader = SerenaConfiguration.makeEnvironmentReader(environment: [
-      "http_proxy": "http://lower:8080",
-      "HTTP_PROXY": "http://upper:8080",
-      "SdkRoot": "C:\\Mixed",
-      "SDK_ROOT": "C:\\Snake",
+    // A reader may layer case-sensitive names over encoded environment variables.
+    let reader = ConfigReader(providers: [
+      InMemoryProvider(values: ["http_proxy": "http://lower:8080", "SdkRoot": "C:\\Mixed"]),
+      EnvironmentVariablesProvider(environmentVariables: [
+        "HTTP_PROXY": "http://upper:8080", "SDK_ROOT": "C:\\Snake",
+      ]),
     ])
-    SerenaConfiguration.withReader(dualCaseReader) {
+    SerenaConfiguration.withReader(reader) {
       #expect(SerenaConfiguration.environmentVariable("http_proxy") == "http://lower:8080")
       #expect(SerenaConfiguration.environmentVariable("HTTP_PROXY") == "http://upper:8080")
       #expect(SerenaConfiguration.string(forKey: "http.proxy") == "http://upper:8080")
@@ -253,54 +248,74 @@ struct SerenaConfigurationTests {
   }
 
   #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
-    @Test("Live SerenaConfiguration.current observes runtime setenv and unsetenv mutations")
-    func liveProcessEnvironmentRoundTrip() {
-      let upperKey = "SERENA_LIVE_ENV_ROUNDTRIP_TEST_KEY"
-      let lowerKey = "serena_live_lower_roundtrip_key"
+    private func withSavedVariables(_ keys: [String], _ body: () -> Void) throws {
+      let snapshot = EnvironmentVariablesProvider()
+      let saved = try keys.map { ($0, try snapshot.environmentValue(forName: $0)) }
       defer {
-        _ = upperKey.withCString { unsafe unsetenv($0) }
-        _ = lowerKey.withCString { unsafe unsetenv($0) }
+        for (key, value) in saved { setVariable(key, value) }
       }
+      body()
+    }
 
-      _ = upperKey.withCString { unsafe unsetenv($0) }
-      _ = lowerKey.withCString { unsafe unsetenv($0) }
-      #expect(SerenaConfiguration.environmentVariable(upperKey) == nil)
-      #expect(SerenaConfiguration.environmentVariable(lowerKey) == nil)
-
-      let setInitial = upperKey.withCString { cKey in
-        "initial-value".withCString { cVal in
-          unsafe setenv(cKey, cVal, 1)
-        }
+    private func setVariable(_ key: String, _ value: String?) {
+      let status = key.withCString { name in
+        guard let value else { return unsafe unsetenv(name) }
+        return value.withCString { unsafe setenv(name, $0, 1) }
       }
-      #expect(setInitial == 0)
-      #expect(SerenaConfiguration.environmentVariable(upperKey) == "initial-value")
-      #expect(
-        SerenaConfiguration.string(forKey: "serena.live.env.roundtrip.test.key") == "initial-value"
-      )
+      #expect(status == 0)
+    }
 
-      let setUpdated = upperKey.withCString { cKey in
-        "updated-value".withCString { cVal in
-          unsafe setenv(cKey, cVal, 1)
-        }
+    @Test("Live SerenaConfiguration.current observes runtime setenv and unsetenv mutations")
+    func liveProcessEnvironmentRoundTrip() throws {
+      let upperKey = "SERENA_LIVE_ENV_ROUNDTRIP_TEST_KEY"
+      let lowerKey = upperKey.lowercased()
+      let dotted = "serena.live.env.roundtrip.test.key"
+      try withSavedVariables([upperKey, lowerKey]) {
+        setVariable(upperKey, nil)
+        setVariable(lowerKey, nil)
+        #expect(SerenaConfiguration.environmentVariable(upperKey) == nil)
+        #expect(SerenaConfiguration.environmentVariable(lowerKey) == nil)
+
+        setVariable(upperKey, "initial-value")
+        #expect(SerenaConfiguration.environmentVariable(upperKey) == "initial-value")
+        #expect(SerenaConfiguration.string(forKey: dotted) == "initial-value")
+        setVariable(upperKey, "updated-value")
+        #expect(SerenaConfiguration.environmentVariable(upperKey) == "updated-value")
+
+        setVariable(upperKey, nil)
+        setVariable(lowerKey, "lower-proxy")
+        #expect(SerenaConfiguration.environmentVariable(lowerKey) == "lower-proxy")
+        #expect(SerenaConfiguration.string(forKey: dotted) == "lower-proxy")
+        setVariable(lowerKey, nil)
+        #expect(SerenaConfiguration.environmentVariable(upperKey) == nil)
+        #expect(SerenaConfiguration.environmentVariable(lowerKey) == nil)
       }
-      #expect(setUpdated == 0)
-      #expect(SerenaConfiguration.environmentVariable(upperKey) == "updated-value")
+    }
 
-      let setLower = lowerKey.withCString { cKey in
-        "lower-proxy".withCString { cVal in
-          unsafe setenv(cKey, cVal, 1)
-        }
+    @Test("Live reader checks exact case before encoded, uppercase and lowercase aliases")
+    func liveAliasPrecedence() throws {
+      let mixed = "SerenaLiveAliasTest"
+      let encoded = "SERENA_LIVE_ALIAS_TEST"
+      let upper = mixed.uppercased()
+      let lower = encoded.lowercased()
+      let reader = SerenaConfiguration.current
+      try withSavedVariables([mixed, encoded, upper, lower]) {
+        setVariable(lower, "11")
+        setVariable(upper, "22")
+        setVariable(encoded, "33")
+        setVariable(mixed, "44")
+        #expect(reader.int(forKey: ConfigKey(mixed)) == 44)
+        #expect(SerenaConfiguration.environmentVariable(mixed) == "44")
+        #expect(SerenaConfiguration.environmentVariable(encoded) == "33")
+        #expect(SerenaConfiguration.environmentVariable(lower) == "11")
+        #expect(SerenaConfiguration.string(forKey: "serena.live.alias.test") == "33")
+        setVariable(mixed, nil)
+        #expect(SerenaConfiguration.environmentVariable(mixed) == "33")
+        setVariable(encoded, nil)
+        #expect(SerenaConfiguration.environmentVariable(mixed) == "22")
+        setVariable(upper, nil)
+        #expect(reader.int(forKey: ConfigKey(mixed)) == 11)
       }
-      #expect(setLower == 0)
-      #expect(SerenaConfiguration.environmentVariable(lowerKey) == "lower-proxy")
-      #expect(
-        SerenaConfiguration.string(forKey: "serena.live.lower.roundtrip.key") == "lower-proxy"
-      )
-
-      _ = upperKey.withCString { unsafe unsetenv($0) }
-      _ = lowerKey.withCString { unsafe unsetenv($0) }
-      #expect(SerenaConfiguration.environmentVariable(upperKey) == nil)
-      #expect(SerenaConfiguration.environmentVariable(lowerKey) == nil)
     }
   #endif
 
@@ -375,33 +390,24 @@ struct SerenaConfigurationTests {
   }
 
   @Test("Live process lookup supports case/dot normalization and yields to withValues overrides")
-  func liveLookupAndWithValuesPrecedence() {
+  func liveLookupAndWithValuesPrecedence() throws {
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
       let key = "SERENA_LIVE_PRECEDENCE_TEST_FLAG"
-      defer { _ = key.withCString { unsafe unsetenv($0) } }
-      _ = key.withCString { cKey in
-        "  true  ".withCString { cVal in unsafe setenv(cKey, cVal, 1) }
-      }
-      #expect(
-        SerenaConfiguration.trimmedString(forKey: "serena.live.precedence.test.flag") == "true"
-      )
-      #expect(SerenaConfiguration.bool(forKey: "serena.live.precedence.test.flag") == true)
-      #expect(SerenaConfiguration.current.bool(forKey: "serena.live.precedence.test.flag") == true)
+      let dotted = "serena.live.precedence.test.flag"
+      try withSavedVariables([key]) {
+        setVariable(key, "  true  ")
+        #expect(SerenaConfiguration.trimmedString(forKey: dotted) == "true")
+        #expect(SerenaConfiguration.bool(forKey: dotted))
+        #expect(SerenaConfiguration.current.bool(forKey: ConfigKey(dotted)) == true)
 
-      SerenaConfiguration.withValues([
-        "serena.live.precedence.test.flag": "false",
-        "SERENA_MIXED_CASE_KEY": "from-override",
-      ]) {
-        #expect(SerenaConfiguration.bool(forKey: key, default: true) == false)
-        #expect(
-          SerenaConfiguration.bool(forKey: "serena.live.precedence.test.flag", default: true)
-            == false
-        )
-        #expect(SerenaConfiguration.string(forKey: "serena.mixed.case.key") == "from-override")
-        #expect(SerenaConfiguration.environmentVariable("SERENA_MIXED_CASE_KEY") == "from-override")
+        SerenaConfiguration.withValues([dotted: "false", "SERENA_MIXED_CASE_KEY": "override"]) {
+          #expect(!SerenaConfiguration.bool(forKey: key, default: true))
+          #expect(!SerenaConfiguration.bool(forKey: dotted, default: true))
+          #expect(SerenaConfiguration.string(forKey: "serena.mixed.case.key") == "override")
+          #expect(SerenaConfiguration.environmentVariable("SERENA_MIXED_CASE_KEY") == "override")
+        }
+        #expect(SerenaConfiguration.bool(forKey: dotted))
       }
-
-      #expect(SerenaConfiguration.bool(forKey: "serena.live.precedence.test.flag") == true)
     #endif
   }
 }

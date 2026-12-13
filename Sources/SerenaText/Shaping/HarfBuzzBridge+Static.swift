@@ -4,7 +4,6 @@
 
 #if BundledHarfBuzz && canImport(CHarfBuzzBin)
   private import CHarfBuzzBin
-  import Synchronization
 
   /// A linked OpenType shaper. A failed request goes back to the Swift backend, never dlopen.
   @safe
@@ -41,15 +40,15 @@
       let font = cache.resolve(key) {
         HarfBuzzStaticFont(bytes: fontSpan, index: faceIndex, variations: variations)
       }
-      return font?.shape(text, length: length, direction: direction)
+      return font?.withFont { $0.shape(text, length: length, direction: direction) }
     }
   }
 
   /// The blob copies the source span. The font references its face, which references the blob.
   /// Each shape has its own buffer and copies the typed glyph records before destroying it.
   @safe
-  private final class HarfBuzzStaticFont: Sendable {
-    private let handle: Mutex<OpaquePointer>
+  private struct HarfBuzzStaticFont: ~Copyable {
+    private let handle: OpaquePointer
 
     init?(bytes: Span<UInt8>, index: UInt32, variations: [(tag: UInt32, value: Float)]) {
       let copy = bytes.withUnsafeBytes { raw in
@@ -76,25 +75,14 @@
         }
       }
       unsafe hb_font_make_immutable(font)
-      // The only owned reference moves into the mutex. No caller can borrow it independently.
-      nonisolated(unsafe) let owned = unsafe font
-      unsafe handle = unsafe Mutex(owned)
+      unsafe handle = unsafe font
     }
 
     deinit {
-      unsafe handle.withLock { font in unsafe hb_font_destroy(font) }
+      unsafe hb_font_destroy(handle)
     }
 
     func shape(_ text: String, length: Int32, direction: TextDirection) -> [HarfBuzzShapedGlyph]? {
-      unsafe handle.withLock { font in
-        unsafe Self.shape(text, length: length, direction: direction, font: font)
-      }
-    }
-
-    @unsafe
-    private static func shape(
-      _ text: String, length: Int32, direction: TextDirection, font: OpaquePointer
-    ) -> [HarfBuzzShapedGlyph]? {
       guard let buffer = unsafe hb_buffer_create() else { return nil }
       defer { unsafe hb_buffer_destroy(buffer) }
       text.withCString { bytes in
@@ -108,7 +96,7 @@
       unsafe hb_buffer_set_direction(
         buffer, direction == .rtl ? HB_DIRECTION_RTL : HB_DIRECTION_LTR)
       unsafe hb_buffer_guess_segment_properties(buffer)
-      guard unsafe hb_shape_full(font, buffer, nil, 0, nil) != 0,
+      guard unsafe hb_shape_full(handle, buffer, nil, 0, nil) != 0,
         unsafe hb_buffer_allocation_successful(buffer) != 0
       else { return nil }
       return unsafe Self.glyphs(buffer)
@@ -120,7 +108,7 @@
       var positionCount: UInt32 = 0
       guard let infos = unsafe hb_buffer_get_glyph_infos(buffer, &glyphCount),
         let positions = unsafe hb_buffer_get_glyph_positions(buffer, &positionCount),
-        glyphCount == positionCount, let count = Int(exactly: glyphCount)
+        let count = HarfBuzzGlyphRecords.count(infos: glyphCount, positions: positionCount)
       else { return nil }
       var glyphs: [HarfBuzzShapedGlyph] = []
       glyphs.reserveCapacity(count)

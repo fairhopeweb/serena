@@ -73,27 +73,9 @@ enum Phase45WatcherFS {
     if !nameBytes.isEmpty { nameBytes.append(0) }
     while nameBytes.count % 4 != 0 { nameBytes.append(0) }
     let len = declaredNameLen ?? UInt32(nameBytes.count)
-    var out: [UInt8] = []
-    appendUInt32HostEndian(UInt32(bitPattern: wd), to: &out)
-    appendUInt32HostEndian(mask, to: &out)
-    appendUInt32HostEndian(0, to: &out)  // cookie
-    appendUInt32HostEndian(len, to: &out)
-    out.append(contentsOf: nameBytes)
-    return out
-  }
-
-  private static func appendUInt32HostEndian(_ value: UInt32, to bytes: inout [UInt8]) {
-    #if _endian(big)
-      bytes.append(UInt8((value >> 24) & 0xFF))
-      bytes.append(UInt8((value >> 16) & 0xFF))
-      bytes.append(UInt8((value >> 8) & 0xFF))
-      bytes.append(UInt8(value & 0xFF))
-    #else
-      bytes.append(UInt8(value & 0xFF))
-      bytes.append(UInt8((value >> 8) & 0xFF))
-      bytes.append(UInt8((value >> 16) & 0xFF))
-      bytes.append(UInt8((value >> 24) & 0xFF))
-    #endif
+    let header: [4 of UInt32] = [UInt32(bitPattern: wd), mask, 0, len]
+    let bytes = header.span.bytes
+    return (0..<bytes.byteCount).map { bytes[$0] } + nameBytes
   }
 
   static func nextEvent(from events: AsyncStream<Void>, timeoutMs: Int = 5_000) async -> Bool {
@@ -235,7 +217,13 @@ struct NativeWatcherAndDevTests {
       // Suite serialization does not isolate the process FD table from other suites.
       await #expect(processExitsWith: .success) { [root = root as String] in
         _ = alarm(20)
-        try NativeWatcherAndDevTests.checkStopBursts(root: root)
+        do {
+          try NativeWatcherAndDevTests.checkStopBursts(root: root)
+        } catch {
+          // Forward the error to the parent after measurement. An uncaught throw traps here.
+          Issue.record(error)
+          exit(EXIT_FAILURE)
+        }
       }
     #else
       try Self.checkStopBursts(root: root)
@@ -244,7 +232,7 @@ struct NativeWatcherAndDevTests {
 
   private static func checkStopBursts(root: String) throws {
     enum Failure: Error {
-      case notArmed(iteration: Int)
+      case notArmed(iteration: Int, backend: String, watched: Int, before: Int, armed: Int)
       case stillTracked(iteration: Int, count: Int)
       case descriptorMismatch(iteration: Int, before: Int, after: Int)
     }
@@ -254,9 +242,13 @@ struct NativeWatcherAndDevTests {
     for iteration in 1...20 {
       let burst = NativeFileWatcher(roots: [root], debounceMs: 10)
       #if canImport(Darwin) || os(Linux)
-        guard !burst.isPollingFallbackActive, burst.watchedDescriptorCount > 0,
-          try Phase45WatcherFS.openFileDescriptorCount() > before
-        else { throw Failure.notArmed(iteration: iteration) }
+        let armed = try Phase45WatcherFS.openFileDescriptorCount()
+        let watched = burst.watchedDescriptorCount
+        guard !burst.isPollingFallbackActive, watched > 0, armed > before else {
+          throw Failure.notArmed(
+            iteration: iteration, backend: burst.backend.rawValue, watched: watched,
+            before: before, armed: armed)
+        }
       #endif
       burst.stop()
       #if canImport(Darwin) || os(Linux)
@@ -462,6 +454,8 @@ extension NativeWatcherAndDevTests {
     let tokens = Phase45WatcherFS.encodeInotifyEvent(
       2, LinuxInotifyParser.maskCloseWrite, "tokens.json")
     #expect(parse(tokens) == ParsedInotifyBatch(changed: true))
+    let unaligned = Phase45WatcherFS.encodeInotifyEvent(2, 0, declaredNameLen: 1) + [0] + tokens
+    #expect(parse(unaligned) == ParsedInotifyBatch(changed: true))
     let replace = Phase45WatcherFS.encodeInotifyEvent(
       2, LinuxInotifyParser.maskMovedTo, "tokens.json")
     #expect(parse(replace) == ParsedInotifyBatch(changed: true, needsRescan: true))

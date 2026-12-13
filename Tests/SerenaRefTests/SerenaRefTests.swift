@@ -371,14 +371,16 @@ struct SerenaRefTests {
   // MARK: - Isolated Layers, LayerBlur, Rotation, & BackdropBlur
 
   @Test(
-    "Isolated Layer group opacity prevents double-darkening overlap; blur, rotation, and BackdropBlur"
-  )
+    """
+    Isolated Layer group opacity prevents double-darkening overlap; \
+    blur, rotation, and BackdropBlur
+    """)
   func isolatedLayerAndBackdropBlur() {
     let red = Color(red: 1, green: 0, blue: 0, alpha: 1)
     let r1 = GPUInstance.roundedRect(rect: SIMD4(10, 10, 40, 40), fill: red)
     let r2 = GPUInstance.roundedRect(rect: SIMD4(25, 10, 40, 40), fill: red)
 
-    // Isolated Layer at 0.5 opacity: overlapping region has exact same pixel as non-overlapping!
+    // At half opacity, only ungrouped rects blend twice in the overlap.
     let layered = renderFrame(
       width: 80,
       height: 60,
@@ -394,7 +396,6 @@ struct SerenaRefTests {
     let overlap = layered.pixel(x: 35, y: 30)
     #expect(nonOverlap == overlap)
 
-    // Compare against ungrouped 0.5-opacity rects, which DO double-blend in the overlap region!
     let halfRed = red.scaledOpacity(by: 0.5)
     let ungrouped = renderFrame(
       width: 80,
@@ -421,7 +422,7 @@ struct SerenaRefTests {
     #expect(blurredLayer.pixel(x: 32, y: 32).r > 240)
     #expect(blurredLayer.pixel(x: 17, y: 32).r > 20)  // Blurred glow bleeds past x = 20
 
-    // Rotated layer: 90° clockwise turn of horizontal bar (20..60, 28..36) around (40, 32) -> vertical!
+    // Rotate the horizontal bar (20..60, 28..36) 90° clockwise around (40, 32) to vertical.
     let rotated = renderFrame(
       width: 80,
       height: 64,
@@ -456,10 +457,9 @@ struct SerenaRefTests {
         backdropInst,
       ]
     )
-    // Seam outside blur rect stays pure sharp red/blue.
+    // The seam stays sharp outside the blur rect but blends red and blue inside.
     #expect(backdropFB.pixel(x: 46, y: 4) == RGBA8Pixel(r: 255, g: 0, b: 0, a: 255))
     #expect(backdropFB.pixel(x: 49, y: 4) == RGBA8Pixel(r: 0, g: 0, b: 255, a: 255))
-    // Seam inside blur rect blends both red and blue channels!
     let blurredSeam = backdropFB.pixel(x: 48, y: 32)
     #expect(blurredSeam.r > 80 && blurredSeam.b > 80)
   }

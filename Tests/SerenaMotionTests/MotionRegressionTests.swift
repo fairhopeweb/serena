@@ -14,7 +14,7 @@ struct MotionRegressionTests {
     let easeOutSlope0 = CubicBezier.easeOut.evaluateWithSlope(0.0).slope
     #expect(abs(easeOutSlope0 - (1.0 / 0.58)) < 1e-12)
 
-    // .easeIn = (0.42, 0, 1, 1): 1st derivative is 0/0 at t=1; exact 2nd-order limit is (1-y1)/(1-x1).
+    // .easeIn = (0.42, 0, 1, 1): 1st derivative is 0/0 at t=1; 2nd-order limit is (1-y1)/(1-x1).
     let easeInSlope1 = CubicBezier.easeIn.evaluateWithSlope(1.0).slope
     #expect(abs(easeInSlope1 - (1.0 / 0.58)) < 1e-12)
 
@@ -66,7 +66,7 @@ struct MotionRegressionTests {
     #expect(scene.exitingCount == 0)
     #expect(scene.drainExitedNodes() == [id])
 
-    // Mount, settle to .present, exit, then immediately revive with active presence -> stays mounted.
+    // Mount, settle to .present, exit, then revive while presence is active to stay mounted.
     scene.commit(targets: [target], at: 1.0)
     _ = scene.tick(at: 1.3)
     #expect(scene.phase(of: id) == .present)
@@ -102,7 +102,7 @@ struct MotionRegressionTests {
     #expect(!enterStillActive)
     #expect(scene.phase(of: id) == .present)
 
-    // Start a long layout tween, then exit with a shorter fade; tick returns false on unmount frame.
+    // Exit a long layout tween with a shorter fade; tick returns false on the unmount frame.
     let fastExit = Transition(opacity: 0.0, exitCurve: .linear(duration: 0.1))
     scene.commit(
       targets: [

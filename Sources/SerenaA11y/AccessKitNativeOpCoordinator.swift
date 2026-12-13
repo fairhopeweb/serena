@@ -1,8 +1,11 @@
 internal import CAccessKit
+private import SerenaCore
 package import SerenaLayout
 
-/// Serializes native operations without holding the condition variable across FFI. The owner
-/// keeps the library and any adapter in use alive until it has honored detach or close.
+/// The condition lock protects every access to `slot` after initialization. Waits release
+/// the mutex without an outstanding `inout` access to `slot`.
+/// Only the phase owner uses the native handle outside the lock, retaining the library and
+/// adapter through FFI. Reentrant detach or close leaves teardown to that same owner.
 @safe
 internal final class AccessKitNativeOpCoordinator: @unchecked Sendable {
   struct Library: Sendable {
@@ -10,7 +13,7 @@ internal final class AccessKitNativeOpCoordinator: @unchecked Sendable {
     let procs: AccessKitNativeProcs
   }
 
-  enum Phase: Sendable {
+  enum Phase {
     case idle(AccessKitNativeAdapterBox?)
     case attaching(UInt64)
     case delivering(UInt64, AccessKitNativeAdapterBox)
@@ -41,7 +44,7 @@ internal final class AccessKitNativeOpCoordinator: @unchecked Sendable {
     }
   }
 
-  struct Slot: Sendable {
+  struct Slot {
     var phase: Phase = .idle(nil)
     var library: Library?
     var actionCallback: AccessKitActionCallback?
@@ -51,45 +54,35 @@ internal final class AccessKitNativeOpCoordinator: @unchecked Sendable {
     var nativeProcs: AccessKitNativeProcs? { library?.procs }
   }
 
-  private let rawCondvar: OpaquePointer
+  private let condition = OSConditionLock()
   private var slot: Slot
 
   init(loaded: AccessKitLibraryLoader.LoadedLibrary, onAction: AccessKitActionCallback?) {
-    guard let cv = unsafe serena_ak_condvar_create() else {
-      preconditionFailure("Failed to initialize serena_ak_condvar")
-    }
-    unsafe self.rawCondvar = unsafe cv
     self.slot = Slot(actionCallback: onAction)
     if let box = loaded.libraryBox, let procs = loaded.nativeProcs {
       slot.library = Library(box: box, procs: procs)
     }
   }
 
-  deinit {
-    unsafe serena_ak_condvar_destroy(rawCondvar)
-  }
-
   func withLock<R>(_ body: (inout Slot) -> R) -> R {
-    unsafe serena_ak_condvar_lock(rawCondvar)
-    defer { unsafe serena_ak_condvar_unlock(rawCondvar) }
-    return body(&slot)
+    condition.withLock { body(&slot) }
   }
 
   /// Reentrant calls see the active phase; only an idle caller can start a new operation.
   func withTurn<R>(_ body: (inout Slot, UInt64) -> R) -> R {
-    let thread = serena_ak_current_thread_id()
-    unsafe serena_ak_condvar_lock(rawCondvar)
-    defer { unsafe serena_ak_condvar_unlock(rawCondvar) }
-    while let owner = slot.phase.owner, owner != thread, !slot.phase.isClosed {
-      unsafe serena_ak_condvar_wait(rawCondvar)
+    let thread = NativeWorker.currentThreadID
+    return condition.withLock {
+      while let owner = slot.phase.owner, owner != thread, !slot.phase.isClosed {
+        condition.wait()
+      }
+      return body(&slot, thread)
     }
-    return body(&slot, thread)
   }
 
   /// Close fences new operations and callbacks together, even when another thread owns the FFI.
   /// Only that owner may finish the teardown; a reentrant close must never wait for itself.
   func close() {
-    let thread = serena_ak_current_thread_id()
+    let thread = NativeWorker.currentThreadID
     var callback: AccessKitActionCallback?
     let work = withLock { slot -> (Library, AccessKitNativeAdapterBox?)? in
       guard !slot.phase.isClosed else { return nil }
@@ -112,10 +105,10 @@ internal final class AccessKitNativeOpCoordinator: @unchecked Sendable {
       finish(library, retaining: adapter)
       return
     }
-    unsafe serena_ak_condvar_lock(rawCondvar)
-    defer { unsafe serena_ak_condvar_unlock(rawCondvar) }
-    while case .closing(let owner) = slot.phase, owner != thread {
-      unsafe serena_ak_condvar_wait(rawCondvar)
+    condition.withLock {
+      while case .closing(let owner) = slot.phase, owner != thread {
+        condition.wait()
+      }
     }
   }
 
@@ -132,7 +125,7 @@ internal final class AccessKitNativeOpCoordinator: @unchecked Sendable {
       switch slot.phase {
       case .attaching, .delivering:
         slot.phase = .idle(adapter)
-        unsafe serena_ak_condvar_broadcast(rawCondvar)
+        condition.broadcast()
         return true
       case .detaching, .closing:
         return false
@@ -152,7 +145,7 @@ internal final class AccessKitNativeOpCoordinator: @unchecked Sendable {
         } else {
           slot.phase = .idle(nil)
         }
-        unsafe serena_ak_condvar_broadcast(rawCondvar)
+        condition.broadcast()
       }
     }
     return false

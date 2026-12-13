@@ -19,8 +19,10 @@ struct ProductionTypographyRegressionTests {
 
   #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
     @Test(
-      "Blocker 1, 2, & 7: 600-entry directory scan, fileTooLarge, parseFailed, and non-blocking FIFO"
-    )
+      """
+      Blocker 1, 2, & 7: 600-entry directory scan, fileTooLarge, \
+      parseFailed, and non-blocking FIFO
+      """)
     func largeDirectoryScanAndFileReadErrors() throws {
       let tempRoot = "/tmp/serena-p7-reg-scan-\(RegressionPOSIX.pid())"
       RegressionPOSIX.removeDir(tempRoot, fileCount: 600)

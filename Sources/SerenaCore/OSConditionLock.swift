@@ -37,31 +37,24 @@ package final class OSConditionLock: @unchecked Sendable {
       unsafe InitializeConditionVariable(condPtr)
       unsafe self.srwLock = lockPtr
       unsafe self.cond = condPtr
-    #elseif canImport(Darwin)
+    #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
       let mutexPtr = UnsafeMutablePointer<pthread_mutex_t>.allocate(capacity: 1)
       let condPtr = UnsafeMutablePointer<pthread_cond_t>.allocate(capacity: 1)
       unsafe mutexPtr.initialize(to: pthread_mutex_t())
       unsafe condPtr.initialize(to: pthread_cond_t())
       let mutexStatus = unsafe pthread_mutex_init(mutexPtr, nil)
       precondition(mutexStatus == 0, "pthread_mutex_init failed (errno: \(mutexStatus))")
-      let condStatus = unsafe pthread_cond_init(condPtr, nil)
-      precondition(condStatus == 0, "pthread_cond_init failed (errno: \(condStatus))")
-      unsafe self.mutex = mutexPtr
-      unsafe self.cond = condPtr
-    #elseif canImport(Glibc) || canImport(Musl) || canImport(Android)
-      let mutexPtr = UnsafeMutablePointer<pthread_mutex_t>.allocate(capacity: 1)
-      let condPtr = UnsafeMutablePointer<pthread_cond_t>.allocate(capacity: 1)
-      unsafe mutexPtr.initialize(to: pthread_mutex_t())
-      unsafe condPtr.initialize(to: pthread_cond_t())
-      let mutexStatus = unsafe pthread_mutex_init(mutexPtr, nil)
-      precondition(mutexStatus == 0, "pthread_mutex_init failed (errno: \(mutexStatus))")
-      var attr = pthread_condattr_t()
-      let attrStatus = unsafe pthread_condattr_init(&attr)
-      precondition(attrStatus == 0, "pthread_condattr_init failed (errno: \(attrStatus))")
-      let clockStatus = unsafe pthread_condattr_setclock(&attr, clockid_t(CLOCK_MONOTONIC))
-      precondition(clockStatus == 0, "pthread_condattr_setclock failed (errno: \(clockStatus))")
-      let condStatus = unsafe pthread_cond_init(condPtr, &attr)
-      _ = unsafe pthread_condattr_destroy(&attr)
+      #if canImport(Darwin)
+        let condStatus = unsafe pthread_cond_init(condPtr, nil)
+      #else
+        var attr = pthread_condattr_t()
+        let attrStatus = unsafe pthread_condattr_init(&attr)
+        precondition(attrStatus == 0, "pthread_condattr_init failed (errno: \(attrStatus))")
+        let clockStatus = unsafe pthread_condattr_setclock(&attr, clockid_t(CLOCK_MONOTONIC))
+        precondition(clockStatus == 0, "pthread_condattr_setclock failed (errno: \(clockStatus))")
+        let condStatus = unsafe pthread_cond_init(condPtr, &attr)
+        _ = unsafe pthread_condattr_destroy(&attr)
+      #endif
       precondition(condStatus == 0, "pthread_cond_init failed (errno: \(condStatus))")
       unsafe self.mutex = mutexPtr
       unsafe self.cond = condPtr
@@ -117,37 +110,6 @@ package final class OSConditionLock: @unchecked Sendable {
     }
   }
 
-  /// Atomically releases the lock and sleeps until woken or `timeoutMilliseconds` elapses on a
-  /// monotonic clock.
-  ///
-  /// - Returns: `true` if woken before the deadline (including spurious wakeups), or `false`
-  ///   when the timeout expired. Caller must hold the lock.
-  @discardableResult
-  package func wait(timeoutMilliseconds: Int32) -> Bool {
-    if timeoutMilliseconds < 0 {
-      wait()
-      return true
-    }
-    if timeoutMilliseconds == 0 {
-      return false
-    }
-    return withExtendedLifetime(self) {
-      #if os(Windows)
-        return unsafe SleepConditionVariableSRW(cond, srwLock, DWORD(timeoutMilliseconds), 0)
-      #elseif canImport(Darwin)
-        var rel = Self.relativeTimespec(milliseconds: Int64(timeoutMilliseconds))
-        let rc = unsafe pthread_cond_timedwait_relative_np(cond, mutex, &rel)
-        return rc != ETIMEDOUT
-      #elseif canImport(Glibc) || canImport(Musl) || canImport(Android)
-        var ts = Self.absoluteMonotonicDeadline(afterMilliseconds: timeoutMilliseconds)
-        let rc = unsafe pthread_cond_timedwait(cond, mutex, &ts)
-        return rc != ETIMEDOUT
-      #else
-        return false
-      #endif
-    }
-  }
-
   /// Repeatedly calls `wait()` while `predicate()` remains `true`. Caller must hold the lock.
   package func wait(while predicate: () -> Bool) {
     while predicate() {
@@ -173,32 +135,19 @@ package final class OSConditionLock: @unchecked Sendable {
       return false
     }
     return withExtendedLifetime(self) {
-      #if os(Windows)
-        let start = ContinuousClock.now
-        let total = Duration.milliseconds(Int64(timeoutMilliseconds))
+      #if os(Windows) || canImport(Darwin)
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(timeoutMilliseconds))
         while predicate() {
-          let elapsed = start.duration(to: ContinuousClock.now)
-          if elapsed >= total {
-            return false
-          }
-          let rem = total - elapsed
-          let remMs = max(1, Self.durationMilliseconds(rem))
-          _ = unsafe SleepConditionVariableSRW(cond, srwLock, DWORD(remMs), 0)
-        }
-        return true
-      #elseif canImport(Darwin)
-        let start = ContinuousClock.now
-        let total = Duration.milliseconds(Int64(timeoutMilliseconds))
-        while predicate() {
-          let elapsed = start.duration(to: ContinuousClock.now)
-          if elapsed >= total {
-            return false
-          }
-          var rel = Self.relativeTimespec(duration: total - elapsed)
-          let rc = unsafe pthread_cond_timedwait_relative_np(cond, mutex, &rel)
-          if rc == ETIMEDOUT {
-            return !predicate()
-          }
+          let remaining = ContinuousClock.now.duration(to: deadline)
+          guard remaining > .zero else { return false }
+          #if os(Windows)
+            let ms = max(1, Self.durationMilliseconds(remaining))
+            _ = unsafe SleepConditionVariableSRW(cond, srwLock, DWORD(ms), 0)
+          #else
+            var rel = Self.relativeTimespec(duration: remaining)
+            let rc = unsafe pthread_cond_timedwait_relative_np(cond, mutex, &rel)
+            if rc == ETIMEDOUT { return !predicate() }
+          #endif
         }
         return true
       #elseif canImport(Glibc) || canImport(Musl) || canImport(Android)
@@ -235,11 +184,6 @@ package final class OSConditionLock: @unchecked Sendable {
   }
 
   #if canImport(Darwin)
-    private static func relativeTimespec(milliseconds ms: Int64) -> timespec {
-      let clamped = max(ms, 0)
-      return timespec(tv_sec: Int(clamped / 1_000), tv_nsec: Int((clamped % 1_000) * 1_000_000))
-    }
-
     private static func relativeTimespec(duration: Duration) -> timespec {
       let (sec, atto) = duration.components
       if sec < 0 || (sec == 0 && atto <= 0) {

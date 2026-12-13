@@ -67,6 +67,55 @@ struct ImportPolicyAuditTests {
     #expect(violations.isEmpty, "\(violations.joined(separator: "\n"))")
   }
 
+  @Test("Implementation files are Swift except in designated C leaves")
+  func implementationLanguageAudit() throws {
+    for root in ["Sources", "Examples", "Plugins", "Macros", "Tools"] {
+      let files = try Self.collectFiles(under: Self.repoRoot.appendingPathComponent(root))
+      let violations = files.map { "\(root)/\($0)" }.filter { !Self.isAllowedFile($0) }
+      #expect(violations.isEmpty, "Unexpected non-Swift files: \(violations)")
+    }
+  }
+
+  @Test("C exceptions are target-specific and do not permit other languages")
+  func implementationLanguageNegativeCases() {
+    for path in [
+      "Sources/CSDL3Extra/helper.c", "Sources/SerenaUI/include/helper.h",
+      "Sources/SerenaCore/module.modulemap", "Sources/CSDL3/helper.C", "Sources/CSDL3/api.cpp",
+      "Examples/CSDL3/main.c", "Plugins/helper.py", "Macros/bridge.mm", "Tools/API/main.rs",
+      "Sources/SerenaGPU/shader.wgsl", "Sources/CSDL3/gpu.cu", "Sources/CWebGPU/include/file.inc",
+      "Sources/SerenaCore/Package.resolved", "Tools/runner",
+    ] {
+      #expect(!Self.isAllowedFile(path))
+    }
+    #expect(Self.isAllowedFile("Examples/Demo/Resources/icon.svg"))
+    #expect(Self.isAllowedFile("Tools/API/Package.resolved"))
+  }
+
+  private static let cLeaves: Set<Substring> = [
+    "CAccessKit", "CSDL3", "CWebGPU", "CSerenaAccessKitBridge", "CSerenaAlloc", "CSerenaFonts",
+    "CSerenaSDL3Bridge", "CSerenaSymbols", "CSerenaWGPUBridge",
+  ]
+
+  private static let resourceExtensions: Set<String> = [
+    "md", "markdown", "tutorial", "txt", "json", "jsonl", "plist", "bin", "ttf", "otf",
+    "png", "jpg", "jpeg", "webp", "gif", "svg", "ico", "icns", "pdf", "mp4",
+  ]
+
+  private static func isAllowedFile(_ path: String) -> Bool {
+    if path.hasSuffix(".swift") { return true }
+    if path.hasSuffix("/Package.resolved") {
+      let root = repoRoot.appendingPathComponent(path).deletingLastPathComponent()
+      return FileManager.default.fileExists(atPath: root.appending(path: "Package.swift").path)
+    }
+    guard let dot = path.lastIndex(of: ".") else { return false }
+    let ext = path[path.index(after: dot)...]
+    if ext == "c" || ext == "h" || ext == "modulemap" {
+      let parts = path.split(separator: "/", maxSplits: 2)
+      return parts.count == 3 && parts[0] == "Sources" && cLeaves.contains(parts[1])
+    }
+    return resourceExtensions.contains(ext.lowercased())
+  }
+
   @Test("All Sources/ and Examples/ Swift files satisfy import policy and portable Foundation")
   func swiftImportPolicyAudit() throws {
     var violations: [String] = []

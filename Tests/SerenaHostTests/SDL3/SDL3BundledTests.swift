@@ -64,6 +64,30 @@ struct SDL3BundledTests {
     #expect(SDL3Version(packed: procs.getVersion()).major == 3)
   }
 
+  @Test("Dynamic proc lookup never borrows missing symbols from bundled SDL3")
+  func dynamicProcLookupIsProviderLocal() throws {
+    #if os(macOS) || os(iOS)
+      let candidates = ["/usr/lib/libSystem.B.dylib"]
+    #elseif os(Linux)
+      let candidates = ["libc.so.6", "libc.so", "libc.musl-x86_64.so.1", "libc.musl-aarch64.so.1"]
+    #elseif os(Windows)
+      let candidates = ["ucrtbase.dll"]
+    #else
+      let candidates: [String] = []
+    #endif
+    guard !candidates.isEmpty else { return }
+    let box = try #require(candidates.lazy.compactMap(SDL3LibraryBox.openDynamic).first)
+    typealias Absolute = @convention(c) (Int32) -> Int32
+    let absolute: Absolute? = unsafe box.loadSymbol("abs")
+    #expect(withExtendedLifetime(box) { absolute?(-42) } == 42)
+    let invalid: Absolute? = unsafe box.loadSymbol("abs\0ignored")
+    #expect(invalid == nil)
+    #expect(!box.hasSymbol("abs\0ignored"))
+    #expect(throws: SDL3HostError.missingSymbol("SDL_Init")) {
+      _ = try SDL3NativeProcs.load(from: box)
+    }
+  }
+
   @Test("Negative probe and embedded-NUL paths are rejected without falling back to bundled")
   func negativeProbeAndEmbeddedNULRejected() {
     let missingFile = SDL3DynamicLoader.probe(
