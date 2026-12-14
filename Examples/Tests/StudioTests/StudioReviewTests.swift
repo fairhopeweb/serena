@@ -14,7 +14,7 @@ import Testing
   internal import Foundation
 #endif
 
-private enum Worktree {
+enum Worktree {
   static func prepare(at root: URL) async throws {
     // No commit, user identity, hooks, remote or pre-existing repository is required.
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -73,8 +73,8 @@ struct StudioReviewTests {
     #expect(!initial.contains("needle omega"))
     #expect(try await session.snapPNG().starts(with: [137, 80, 78, 71, 13, 10, 26, 10]))
     for id in [
-      "review-path", "review-open", "review-window", "review-query", "review-find",
-      "review-hunk", "review-numbers",
+      "review-path", "review-open", "review-refresh", "review-window", "review-query",
+      "review-find", "review-hunk", "review-numbers",
     ] {
       let frame = try #require(try await session.explainLayout(key: id)?.finalRect, "Missing \(id)")
       #expect(frame.width >= 24 && frame.height >= 24, "Small target: \(id)")

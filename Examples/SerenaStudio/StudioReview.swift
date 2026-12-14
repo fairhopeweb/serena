@@ -51,6 +51,10 @@ final class StudioReview {
   private(set) var cursor: Int?
   private(set) var searchResult: String?
   var attempt: Attempt { attempts.current }
+  var isLoading: Bool {
+    if case .loading = load { return true }
+    return false
+  }
 
   typealias Reader = @Sendable (String) async -> StudioPatch?
   private let read: Reader
@@ -90,7 +94,9 @@ final class StudioReview {
   }
 
   func reload() {
+    let previous = attempts.current
     _ = attempts.next()
+    for signal in waiters.removeValue(forKey: previous) ?? [] { signal.finish() }
     load = .loading
     cursor = nil
     searchResult = nil
@@ -110,7 +116,8 @@ final class StudioReview {
     defer {
       for signal in waiters.removeValue(forKey: token) ?? [] { signal.finish() }
     }
-    let patch = await read(path)
+    let targetPath = path
+    let patch = await read(targetPath)
     guard token == attempt, case .loading = load, !Task.isCancelled else { return }
     guard let patch else {
       load = .failed

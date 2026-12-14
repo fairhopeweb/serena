@@ -145,9 +145,11 @@ struct StudioToastStack: View {
       .flexGrow(1)
       Button("x") { onDismiss(item.id) }
         .padding(horizontal: 6, vertical: 2)
+        .frame(minWidth: 24, minHeight: 24)
         .fontSize(11)
         .foregroundStyle(theme.palette.foregroundMuted)
         .id("toast-dismiss-\(item.id)")
+        .accessibilityLabel("Dismiss \(item.title)")
     }
     .padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xs)
     .background(theme.palette.surface)

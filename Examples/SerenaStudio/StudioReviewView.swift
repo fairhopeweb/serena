@@ -3,6 +3,12 @@ import Serena
 
 @AppActor
 struct StudioReviewView: View {
+  #if os(macOS)
+    static let refreshShortcut = KeyboardShortcut("r", modifiers: .command)
+  #else
+    static let refreshShortcut = KeyboardShortcut("r", modifiers: .control)
+  #endif
+
   @Bindable var review: StudioReview
   let supportsInspector: Bool
   @Environment(\.theme) private var theme
@@ -20,24 +26,18 @@ struct StudioReviewView: View {
         searchBar
         Divider()
         diff(patch, numbers: showNumbers)
-        Divider()
+      case .loading:
+        VStack(alignment: .center, spacing: 8) {
+          Spacer()
+          ProgressView("Reading unstaged changes…").id("review-pending")
+          Spacer()
+        }
+        .padding(horizontal: 24).frame(width: .percent(1)).flexGrow(1).flexShrink(1)
       default:
         Spacer()
       }
-      HStack(alignment: .center, spacing: 16) {
-        Text(review.summary)
-          .font(theme.typography.callout)
-          .foregroundStyle(theme.palette.foregroundMuted)
-          .id("review-status")
-        Spacer()
-        if let result = review.searchResult {
-          Text(result).font(theme.typography.callout).id("review-search-result")
-        }
-      }
-      .padding(horizontal: 16)
-      .frame(height: 40)
-      .fillCrossAxis()
-      .background(theme.palette.surfaceSubtle)
+      Divider()
+      statusBar
     }
     .frame(width: .percent(1), height: .percent(1))
     .background(theme.palette.canvas)
@@ -46,11 +46,23 @@ struct StudioReviewView: View {
     .task(id: token) { await review.loadIfNeeded(for: token) }
   }
 
+  static func refreshButton(for review: StudioReview, id: String) -> some View {
+    let activePath = review.path.isEmpty ? "(no path)" : review.path
+    return Button(review.isLoading ? "Refreshing…" : "Refresh") { review.reload() }
+      .buttonStyle(.bordered)
+      .frame(minWidth: 112).flexShrink(0)
+      .keyboardShortcut(refreshShortcut)
+      .id(id)
+      .accessibilityLabel("Refresh current repository")
+      .accessibilityValue(review.isLoading ? "Refreshing" : "Ready")
+      .accessibilityHint("Reload unstaged changes for \(activePath)")
+  }
+
   private var repositoryBar: some View {
     HStack(alignment: .center, spacing: 12) {
       Text("Unstaged changes")
-        .font(theme.typography.callout)
-        .fontWeight(.bold)
+        .font(theme.typography.callout).fontWeight(.bold)
+        .lineLimit(1).flexShrink(0)
         .accessibilityAddTraits(.isHeader)
       TextField("Repository path", text: $review.draft)
         .frame(minWidth: 80, minHeight: 32)
@@ -58,11 +70,12 @@ struct StudioReviewView: View {
         .id("review-path").accessibilityLabel("Repository path")
         .onSubmit { review.open() }
       Button("Open") { review.open() }
-        .buttonStyle(.borderedProminent)
-        .id("review-open").accessibilityLabel("Open or reload repository")
+        .buttonStyle(.borderedProminent).flexShrink(0)
+        .id("review-open").accessibilityLabel("Open repository")
+      Self.refreshButton(for: review, id: "review-refresh")
       if supportsInspector {
         Button("Inspector") { openWindow(id: "review-inspector") }
-          .buttonStyle(.bordered)
+          .buttonStyle(.bordered).flexShrink(0)
           .id("review-window").accessibilityLabel("Open review inspector window")
       }
     }
@@ -82,18 +95,48 @@ struct StudioReviewView: View {
         .id("review-query").accessibilityLabel("Find in patch")
         .onSubmit { review.findNext() }
       Button("Find next") { review.findNext() }
-        .buttonStyle(.bordered)
+        .buttonStyle(.bordered).flexShrink(0)
         .id("review-find").accessibilityLabel("Find next match")
       Button("Next hunk") { review.nextHunk() }
-        .buttonStyle(.bordered)
+        .buttonStyle(.bordered).flexShrink(0)
         .id("review-hunk").accessibilityLabel("Jump to next hunk")
       Toggle("Patch numbers", isOn: $showNumbers)
         .toggleStyle(.checkbox)
-        .frame(minHeight: 32)
+        .frame(minHeight: 32).flexShrink(0)
         .id("review-numbers").accessibilityLabel("Show patch line numbers")
     }
     .padding(horizontal: 16)
     .frame(height: 52)
+    .fillCrossAxis()
+    .background(theme.palette.surfaceSubtle)
+  }
+
+  private var statusBar: some View {
+    let activePath = review.path.isEmpty ? "(no path)" : review.path
+    return HStack(alignment: .center, spacing: 12) {
+      Text(review.summary)
+        .font(theme.typography.callout)
+        .foregroundStyle(theme.palette.foregroundMuted)
+        .lineLimit(1).truncationMode(.tail)
+        .frame(minWidth: 0).flexShrink(1)
+        .liveRegion(.polite)
+        .id("review-status")
+      Text(activePath)
+        .font(theme.typography.mono).fontSize(12)
+        .foregroundStyle(theme.palette.foregroundSubtle)
+        .lineLimit(1).truncationMode(.middle)
+        .frame(minWidth: 0).flexGrow(1).flexShrink(2)
+        .id("review-active-path")
+        .accessibilityLabel("Active repository path: \(activePath)")
+      if let result = review.searchResult {
+        Text(result)
+          .font(theme.typography.callout)
+          .lineLimit(1).flexShrink(0)
+          .id("review-search-result")
+      }
+    }
+    .padding(horizontal: 16)
+    .frame(height: 40)
     .fillCrossAxis()
     .background(theme.palette.surfaceSubtle)
   }
@@ -148,9 +191,20 @@ struct StudioReviewInspector: View {
   var body: some View {
     let token = review.attempt
     VStack(alignment: .leading, spacing: 12) {
-      Text("Review inspector").font(theme.typography.title).accessibilityAddTraits(.isHeader)
-      Text(review.path).font(theme.typography.callout).textSelection(.enabled)
-      Text(review.summary).foregroundStyle(theme.palette.foregroundMuted)
+      HStack(alignment: .center, spacing: 12) {
+        Text("Review inspector")
+          .font(theme.typography.title).lineLimit(1).flexShrink(1)
+          .accessibilityAddTraits(.isHeader)
+        Spacer()
+        StudioReviewView.refreshButton(for: review, id: "review-inspector-refresh")
+      }
+      .fillCrossAxis()
+      Text(review.path)
+        .font(theme.typography.callout).textSelection(.enabled)
+        .id("review-inspector-path")
+      Text(review.summary)
+        .foregroundStyle(theme.palette.foregroundMuted).liveRegion(.polite)
+        .id("review-inspector-status")
       Divider()
       switch review.load {
       case .ready(let patch):
@@ -166,7 +220,7 @@ struct StudioReviewInspector: View {
           .buttonStyle(.bordered)
           .id("review-inspector-retry").accessibilityLabel("Retry reading the repository")
       case .loading:
-        EmptyView()
+        ProgressView("Reading unstaged changes…").id("review-inspector-pending")
       }
       Spacer()
     }
