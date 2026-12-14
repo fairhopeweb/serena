@@ -393,7 +393,7 @@ public struct DatePicker: View {
       .accessibilityRole(.button)
       .accessibilityLabel(date.isoString)
       .disabled(cellDisabled)
-      .focusable(!cellDisabled)
+      .focusable(false)
       .id("\(prefix).day.\(date.isoString)")
 
     if cellDisabled {
