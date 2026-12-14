@@ -8,12 +8,13 @@ on:
   push:
     branches: [main, dev]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && 'manual-' || '' }}${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -44,6 +45,9 @@ jobs:
           trap 'rm -f "$prior"' EXIT
           repo=(git -c safe.directory="$GITHUB_WORKSPACE")
           args=("$PWD" --strict)
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            BASE=$("${repo[@]}" rev-parse --verify 'HEAD^1^{commit}')
+          fi
           if [[ ! "$BASE" =~ ^0+$ ]]; then
             "${repo[@]}" cat-file -e "$BASE^{commit}"
             if "${repo[@]}" cat-file -e "$BASE:scripts/structure-baseline.json" 2>/dev/null; then
