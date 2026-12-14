@@ -9,12 +9,22 @@
   `SERENA_REQUIRE_GPU=1` requests the GPU path.
 - `bash scripts/check-endurance.sh --timed 300` builds the isolated `serena-endurance` executable
   in release mode. It calls the [same probe](../Tests/SerenaEndurance/EnduranceProbe.swift)
-  as the smoke test. Use 300 measured seconds for evidence after **three complete warm-up cycles**.
-  Use 5–600 integer seconds for shorter diagnostics or extended checks. Start the monotonic
-  deadline after warm-up; complete
-  the last cycle and require at least two measured cycles. Each cycle includes 250 ms of real idle
-  after closing the secondary window. Workload frame steps still use the virtual clock. Do not run
-  on a busy build machine. A short timed check is not a 300-second soak.
+  as the smoke test. The formal release gate stays at 300 measured seconds after **three complete
+  warm-up cycles**. `--timed` and `SERENA_ENDURANCE_SECONDS` accept integers in `5..43200` (up to
+  12 hours) for shorter diagnostics or optional longer offscreen soaks using the same
+  `HeadlessSession` fixture, renderer, and limits. A short timed check is not a 300-second soak,
+  and a longer offscreen soak does not replace presented native-window or packaged-app checks.
+- Timed mode starts a `ContinuousClock` deadline after warm-up, completes the last cycle, and
+  requires at least two measured cycles. Because `ContinuousClock` advances during system sleep,
+  keep the host awake for multi-hour runs; workload frame steps still use the virtual clock. Each
+  timed cycle sleeps 250 ms after closing the secondary window (with a 0.24 s floor). Before
+  warm-up, `EnduranceTotals` pre-reserves `16 * seconds + 4` frame samples (up to 691,204 `Double`
+  values, or 5,529,632 bytes at 43,200 s) to keep exact nearest-rank p95 within bounded memory and
+  fails closed if exceeded. Runs through 600 s log every cycle. Runs above 600 s still validate
+  every cycle, default standalone stderr logging to `warning` unless `SERENA_LOG_LEVEL` is set,
+  and print warm-ups, cycle 1, every 200th cycle, the final cycle, any cycle failing
+  `idle.validate`, and the summary (prior cycle or recording errors throw without printing that
+  cycle). Do not run on a busy build machine.
 - The timed probe prefers GPU execution. Use `SERENA_REQUIRE_GPU=1` to fail on software fallback.
   Require a live owner with nonzero logical buffer and texture bytes for each GPU window, distinct
   IDs for concurrent windows, and disappearance of the closed owner's entire balance within two

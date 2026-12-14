@@ -125,6 +125,13 @@ Expose named scenes and live-tunable parameters directly to ``/SerenaAppTooling/
 - **`InspectorKnobStore`**: Registers typed float, boolean, and string knobs (`registerFloat`, `registerBool`, `registerString`) with bounds and call-site ``SourceProvenance`` for live mutation via `knob.list` and `knob.set`.
 - **``/SerenaAppTooling/AppSceneEntry`` and ``/SerenaAppTooling/SceneRegistry``**: Registers named scenes and descriptions with ``/SerenaAppTooling/SerenaAppRunner`` for `--scene`, `--list-scenes`, `scene.list`, and `scene.switch`.
 
+For declarative ``/SerenaAppTooling/ToolingApp`` types, the runnable catalog exposed by
+`--list-scenes`, `--scene`, `scene.list`, and `scene.switch` includes parameterless `Window` and
+`WindowGroup` declarations plus `NamedScene` entries, always skipping payload-only
+`WindowGroup(..., for:)` groups. A `NamedScene` preview is an independent factory with synthetic
+data and does not exercise `openWindow` or the typed group. Only live full-catalog launches
+(without `--scene`) use those groups for `openWindow`; `--window --scene` runs a single scene.
+
 ```swift
 import Serena
 import SerenaInspector
@@ -191,7 +198,7 @@ Every visual capture tool returns native MCP `type: "image"` (`mimeType: "image/
 | `serena_trace_export` | `trace.export` | Read-only | Export motion-lint JSONL trace and `frameCount` |
 | `serena_perf_metrics` | `perf.metrics` | Read-only | Read 120-frame p50/p95 CPU/GPU timings, backend info, and RSS |
 | `serena_knob_list` | `knob.list` | Read-only | List registered `InspectorKnobStore` entries, bounds, and provenance |
-| `serena_scene_list` | `scene.list` | Read-only | List declared ``Window`` and `NamedScene` descriptors |
+| `serena_scene_list` | `scene.list` | Read-only | List runnable ``Window``, `WindowGroup`, and `NamedScene` descriptors (always skipping payload-only groups) |
 | `serena_dev_status` | Local `.serena/dev-session.json` | Read-only | Read `serena dev` build/reload state, active product, and socket path |
 | `serena_dev_logs` | Local `.serena/dev.log` | Read-only | Read recent `serena dev` build and app stdout/stderr logs |
 | `serena_knob_set` | `knob.set` | Idempotent write | Mutate a live knob by `id` and optionally commit |

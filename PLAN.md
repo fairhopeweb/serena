@@ -69,6 +69,18 @@ checks headless captures for the tooling templates. It builds and tests the slim
 without launching its window.
 This checks the local framework, not a published package or an installed CLI.
 
+After `swift build --package-path Examples` on macOS or Linux, run
+`bash scripts/check-scenes.sh <examples-bin-dir> [fresh-output-dir]` with the explicit `Examples`
+binary directory (for example, from `swift build --package-path Examples --show-bin-path`). Pass
+a non-existent directory as the optional second argument to keep the captured PNG and tree files;
+omit it to delete them on exit. The script runs a headless semantic smoke check across all listed
+scenes in the 10 example apps: valid `--list-scenes` catalogs, captures with `--settle`, PNG
+framing (signature, nonzero `IHDR` dimensions, and `IEND`), non-empty visible trees, unique visible
+`.id(...)` keys, and labeled visible interactive controls (warning on targets under 24 pt). It is
+not a full visual oracle and does not inspect rendered pixels or layout appearance. The runnable
+catalog always skips payload-only `WindowGroup(..., for:)` groups; a `NamedScene` preview is an
+independent factory with synthetic data and does not exercise `openWindow` or the typed group.
+
 On a host with a supported adapter (including Mesa Lavapipe on Linux), require the adapter in
 GPU tests and profile a release build. Check the benchmark's `Adapter:` line for the backend it
 used. Inspect the sample screenshot for layout, text, colors, and clipping:
