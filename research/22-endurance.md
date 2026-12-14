@@ -77,10 +77,11 @@ standalone executable at `691e9c4` calls the workload directly. The
 [hosted run](https://github.com/vercel-labs/serena) at that revision
 was blocked before either job started. It has no timing result.
 
-**Windows is open.** Run `gh workflow run endurance.yml --ref main` when runners are available.
-Require both jobs to show three warm-up records, at least 300 measured seconds, four frame
-samples per cycle, the teardown marker and a successful exit. Preserve the revision, platform,
-renderer, adapter and job links. A debug render or a successful Windows build doesn't count.
+Both hosted runners passed at `ebb880b`; see [Hosted release runs](#hosted-release-runs). For
+each candidate rerun, run `gh workflow run endurance.yml --ref main`. Require both jobs to show
+three warm-up records, at least 300 measured seconds, four frame samples per cycle, the teardown
+marker, and a successful exit. Preserve the revision, platform, renderer, adapter, and job
+links. A debug render or a successful Windows build doesn't count.
 
 ## Measured macOS release run
 
@@ -106,13 +107,32 @@ checks passed. These numbers apply only to the offscreen workload on this Mac.
 
 ## Hosted release runs
 
+On 2026-12-14, `endurance.yml` passed at `ebb880b` on both hosted x86-64 runners with Swift 6.4.3
+and `wgpuNative` CPU adapters (`scope=headless`):
+[Linux](https://github.com/vercel-labs/serena) (kernel
+7.0.0-1020-azure, AMD EPYC 7763, `llvmpipe (LLVM 22.1.2, 256 bits) (Vulkan)`) and
+[Windows](https://github.com/vercel-labs/serena)
+(Windows Server 2025 build 26100, `Microsoft Basic Render Driver (D3D12)`). Both adapters run on
+the CPU; neither proves physical GPU or presented desktop behavior. Each log verified three
+warm-ups, four samples per measured cycle, a recomputed nearest-rank p95 matching its own summary,
+74 active host callbacks per cycle, zero idle host wakes (OS counter unavailable), and 2,281,749
+logical GPU bytes at each idle with 0 before launch and 0 after close.
+
+| Metric after warm-up 3 (`ebb880b`) | Linux x86-64 | Windows x86-64 |
+| --- | --- | --- |
+| Duration, cycles, frames | 300.294 s, 727, 2,908 | 300.006 s, 274, 1,096 |
+| Frame p95; idle CPU (% of 1 core) | 2.381 ms; 0.0569% | 6.262 ms; 0.1991% |
+| Threads | 14 | 13 after warm-up 3, 13–15 measured, 13 last |
+| RSS (warm-up 3; max growth) | 244,064,256; +11,669,504 bytes | 142,528,512; +21,172,224 bytes |
+| Footprint (warm-up 3; max growth) | Same as RSS | 500,797,440; +19,783,680 bytes |
+
 The [Linux x86-64 job](https://github.com/vercel-labs/serena)
 passed at `39840f9` on kernel 7.0.0-1020-azure, AMD EPYC 9V74, Swift 6.4.3. The runner
 required Vulkan via bundled WebGPU. Its adapter reported `llvmpipe (LLVM 22.1.2, 256 bits)`.
 Lavapipe executes Vulkan on the CPU; this wasn't a physical GPU. The [initial text measurement](22-static-shaping.md#face-lifetime-during-layout)
 completed before the measured workload.
 
-| Linux after three warm-up cycles | Observation |
+| Linux after three warm-up cycles (`39840f9`) | Observation |
 | --- | --- |
 | Duration and coverage | 300.065 s, 705 cycles, 2,820 frame samples |
 | Frame p95 and idle CPU | 1.835 ms; 0.0883% of one core |

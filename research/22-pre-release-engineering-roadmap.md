@@ -9,7 +9,9 @@ is post-launch work.
 **Private verification: 8 of 12 phases complete.** Keep launch on hold. The four open phases
 need [reader, IME and desktop sessions](22-desktop-verification.md), [endurance verification](22-endurance.md#runner-and-evidence-requirements)
 and [benchmark coverage](#60-comparative-benchmarks). Linux arm64 passed the idle memory gate
-with default CPU affinity after the image atlas fix. The Windows timed workload hasn't run.
+with default CPU affinity after the image atlas fix. On 2026-12-14, the hosted
+[Linux and Windows offscreen soaks](22-endurance.md#hosted-release-runs) passed at `ebb880b`
+on `wgpuNative` CPU adapters; neither run verifies a physical GPU or a presented desktop.
 A check mark requires reproducible evidence and independent review. An automated provider
 probe isn't a screen reader test. Offscreen GPU completions aren't displayed frames.
 
@@ -468,8 +470,10 @@ Swift files with 153 exception paths. The manifest ceiling decreased to 789 line
 
 Hosted [CI](https://github.com/vercel-labs/serena) and the
 [manual soak](https://github.com/vercel-labs/serena) were blocked
-before their first steps. Neither run verified the tool. Require a fresh hosted pass and a
-complete Windows endurance record before signing off.
+before their first steps. Neither run verified the tool. On 2026-12-14, the hosted
+[Linux and Windows offscreen runs](22-endurance.md#hosted-release-runs) verified it at
+`ebb880b`. Repeat hosted CI and the manual endurance workflow on the candidate revision before
+signing off.
 
 #### Reproducibility checks
 
