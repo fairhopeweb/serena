@@ -365,6 +365,7 @@ struct LauncherView: View {
     }
     .buttonStyle(.plain)
     .cursor(.pointer)
+    .accessibilityLabel("Copy Answer")
     .id("launcher-copy-calc")
   }
 }
@@ -500,6 +501,7 @@ extension LauncherView {
     .frame(width: .percent(1.0), height: .points(38))
     .fillCrossAxis()
     .cursor(.pointer)
+    .accessibilityLabel(item.title)
     .id("launcher-row-\(item.id)")
   }
 

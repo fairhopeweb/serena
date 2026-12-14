@@ -9,7 +9,9 @@ struct PrivacySettingsPane: View {
     Form {
       Section("Security") {
         Toggle("FileVault disk encryption", isOn: $model.fileVaultEnabled)
+          .frame(minHeight: 24)
         Toggle("Application firewall", isOn: $model.firewallEnabled)
+          .frame(minHeight: 24)
         LabeledContent("Sandbox Runtime", value: "Strict Memory Safety Enabled")
       }
       Section("Accessibility & Input") {
@@ -33,28 +35,33 @@ struct ConnectivityAndSystemPane: View {
       case .wifi:
         Section("Wi-Fi") {
           Toggle("Wi-Fi", isOn: $model.wifiEnabled)
+            .frame(minHeight: 24)
           LabeledContent("Current Network", value: "Vercel-5GHz · Connected")
           LabeledContent("IP Address", value: "10.24.0.42")
         }
       case .bluetooth:
         Section("Bluetooth") {
           Toggle("Bluetooth", isOn: $model.bluetoothEnabled)
+            .frame(minHeight: 24)
           LabeledContent("Magic Trackpad", value: "Connected · 88%")
           LabeledContent("AirPods Max", value: "Not Connected")
         }
       case .notifications:
         Section("Notifications") {
           Toggle("Allow notifications when display is sleeping", isOn: $model.allowNotifications)
+            .frame(minHeight: 24)
           LabeledContent("Serena Mail", value: "Banners, Sounds, Badges")
         }
       case .focus:
         Section("Focus") {
           Toggle("Share across devices", isOn: $model.focusScheduled)
+            .frame(minHeight: 24)
           LabeledContent("Do Not Disturb", value: "Off")
         }
       case .battery:
         Section("Battery Health") {
           Toggle("Low Power Mode", isOn: $model.lowPowerMode)
+            .frame(minHeight: 24)
           LabeledContent("Battery Condition", value: "Normal · 100%")
         }
       default:
@@ -121,6 +128,7 @@ struct SoftwareUpdateSubPane: View {
         LabeledContent("Serena Desktop Runtime", value: "v0.3.0-dev")
         LabeledContent("Swift Toolchain", value: "Swift 6.4.3")
         Toggle("Automatically keep my Mac up to date", isOn: $model.autoInstallUpdates)
+          .frame(minHeight: 24)
       }
     }
     .formStyle(.grouped)

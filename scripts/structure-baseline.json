@@ -2,12 +2,6 @@
   "Examples/SerenaBench" : {
     "family SerenaBenchmarks" : 3
   },
-  "Examples/SerenaLauncher/LauncherChromeAndActions.swift" : {
-    "type LauncherFooterBar / var body / get" : 82
-  },
-  "Examples/SerenaSettings/SettingsPanes.swift" : {
-    "type AppearanceSettingsPane / var body / get" : 116
-  },
   "Examples/SerenaShowcase" : {
     "family PrimitivesScene" : 2
   },

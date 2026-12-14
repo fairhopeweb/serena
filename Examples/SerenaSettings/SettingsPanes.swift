@@ -14,115 +14,131 @@ struct AppearanceSettingsPane: View {
         appearanceModeRow()
         accentColorRow()
         Toggle("Allow wallpaper tinting in windows", isOn: $model.allowWallpaperTinting)
+          .frame(minHeight: 24)
           .id("settings-wallpaper-tinting")
       }
 
-      Section("Interface & Scrolling") {
-        Picker("Sidebar icon size", selection: $model.sidebarIconSize) {
-          Text("Small").tag("Small")
-          Text("Medium").tag("Medium")
-          Text("Large").tag("Large")
-        }
-        .pickerStyle(.menu)
-        .id("settings-sidebar-size-picker")
-
-        Picker("Show scroll bars", selection: $model.scrollBarMode) {
-          Text("Automatically based on mouse or trackpad").tag("Automatically")
-          Text("When scrolling").tag("When scrolling")
-          Text("Always").tag("Always")
-        }
-        .pickerStyle(.menu)
-        .id("settings-scrollbar-picker")
-
-        Picker("Default web browser", selection: $model.defaultBrowser) {
-          Text("Safari").tag("Safari")
-          Text("Arc").tag("Arc")
-          Text("Google Chrome").tag("Google Chrome")
-          Text("Firefox").tag("Firefox")
-        }
-        .pickerStyle(.menu)
-        .id("settings-browser-picker")
-
-        Slider(
-          value: $model.textSizeScale,
-          in: 0...4,
-          step: 1,
-          ticks: [0, 1, 2, 3, 4]
-        ) {
-          Text("Text size")
-        }
-        .id("settings-text-size-slider")
-
-        Stepper("Repeat delay", value: $model.repeatDelay, in: 1...6)
-          .id("settings-repeat-delay-stepper")
-      }
-
-      Section("Behavior & System") {
-        Toggle("Auto-hide menu bar", isOn: $model.autoHideMenuBar)
-          .id("settings-autohide-menubar")
-        Toggle("Reduce motion", isOn: $model.reduceMotion)
-          .id("settings-reduce-motion")
-
-        LabeledContent {
-          Text("SerenaMetal · 120 Hz")
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(theme.palette.foregroundMuted)
-        } label: {
-          HStack(alignment: .center, spacing: 10) {
-            SettingsIconBadge(
-              symbolName: "sparkles",
-              fillColor: Color.srgb(red: 0.45, green: 0.36, blue: 0.94)
-            )
-            Text("Graphics Engine")
-          }
-        }
-        .listRowSeparatorInsets(leading: 36, trailing: 0)
-        .id("settings-graphics-engine-row")
-
-        NavigationLink(value: SettingsRoute.aboutMac) {
-          HStack(alignment: .center, spacing: 10) {
-            SettingsIconBadge(
-              symbolName: "laptopcomputer",
-              fillColor: Color.srgb(red: 0.44, green: 0.47, blue: 0.54)
-            )
-            Text("About This Mac")
-          }
-        }
-        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-        .listRowSeparatorInsets(leading: 36, trailing: 0)
-        .id("settings-link-about")
-
-        NavigationLink(value: SettingsRoute.softwareUpdate) {
-          HStack(alignment: .center, spacing: 10) {
-            SettingsIconBadge(
-              symbolName: "gearshape.fill",
-              fillColor: Color.srgb(red: 0.56, green: 0.56, blue: 0.58)
-            )
-            Text("Software Update")
-            Spacer()
-            Text("1")
-              .font(.system(size: 11, weight: .bold))
-              .foregroundStyle(Color.white)
-              .padding(horizontal: 6, vertical: 1)
-              .background(Color.srgb(red: 0.95, green: 0.25, blue: 0.24))
-              .cornerRadius(theme.radii.pill)
-          }
-        }
-        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-        .listRowSeparatorInsets(leading: 36, trailing: 0)
-        .id("settings-link-update")
-
-        DisclosureGroup("Advanced Display Options", isExpanded: $model.advancedDisplayExpanded) {
-          Toggle("True Tone", isOn: $model.trueTone)
-            .id("settings-advanced-truetone")
-          Toggle("Reference HDR Mode", isOn: $model.hdrReferenceMode)
-            .id("settings-advanced-hdr")
-        }
-        .id("settings-advanced-display-disclosure")
-      }
+      interfaceAndScrollingSection()
+      behaviorAndSystemSection()
     }
     .formStyle(.grouped)
     .id("settings-appearance-pane")
+  }
+
+  @AppActor
+  private func interfaceAndScrollingSection() -> some View {
+    Section("Interface & Scrolling") {
+      Picker("Sidebar icon size", selection: $model.sidebarIconSize) {
+        Text("Small").tag("Small")
+        Text("Medium").tag("Medium")
+        Text("Large").tag("Large")
+      }
+      .pickerStyle(.menu)
+      .id("settings-sidebar-size-picker")
+
+      Picker("Show scroll bars", selection: $model.scrollBarMode) {
+        Text("Automatically based on mouse or trackpad").tag("Automatically")
+        Text("When scrolling").tag("When scrolling")
+        Text("Always").tag("Always")
+      }
+      .pickerStyle(.menu)
+      .id("settings-scrollbar-picker")
+
+      Picker("Default web browser", selection: $model.defaultBrowser) {
+        Text("Safari").tag("Safari")
+        Text("Arc").tag("Arc")
+        Text("Google Chrome").tag("Google Chrome")
+        Text("Firefox").tag("Firefox")
+      }
+      .pickerStyle(.menu)
+      .id("settings-browser-picker")
+
+      Slider(
+        value: $model.textSizeScale,
+        in: 0...4,
+        step: 1,
+        ticks: [0, 1, 2, 3, 4]
+      ) {
+        Text("Text size")
+      }
+      .id("settings-text-size-slider")
+
+      Stepper("Repeat delay", value: $model.repeatDelay, in: 1...6)
+        .id("settings-repeat-delay-stepper")
+    }
+  }
+
+  @AppActor
+  private func behaviorAndSystemSection() -> some View {
+    Section("Behavior & System") {
+      Toggle("Auto-hide menu bar", isOn: $model.autoHideMenuBar)
+        .frame(minHeight: 24)
+        .id("settings-autohide-menubar")
+      Toggle("Reduce motion", isOn: $model.reduceMotion)
+        .frame(minHeight: 24)
+        .id("settings-reduce-motion")
+
+      LabeledContent {
+        Text("SerenaMetal · 120 Hz")
+          .font(.system(size: 12.5, weight: .medium))
+          .foregroundStyle(theme.palette.foregroundMuted)
+      } label: {
+        HStack(alignment: .center, spacing: 10) {
+          SettingsIconBadge(
+            symbolName: "sparkles",
+            fillColor: Color.srgb(red: 0.45, green: 0.36, blue: 0.94)
+          )
+          Text("Graphics Engine")
+        }
+      }
+      .listRowSeparatorInsets(leading: 36, trailing: 0)
+      .id("settings-graphics-engine-row")
+
+      NavigationLink(value: SettingsRoute.aboutMac) {
+        HStack(alignment: .center, spacing: 10) {
+          SettingsIconBadge(
+            symbolName: "laptopcomputer",
+            fillColor: Color.srgb(red: 0.44, green: 0.47, blue: 0.54)
+          )
+          Text("About This Mac")
+        }
+      }
+      .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+      .listRowSeparatorInsets(leading: 36, trailing: 0)
+      .accessibilityLabel("About This Mac")
+      .id("settings-link-about")
+
+      NavigationLink(value: SettingsRoute.softwareUpdate) {
+        HStack(alignment: .center, spacing: 10) {
+          SettingsIconBadge(
+            symbolName: "gearshape.fill",
+            fillColor: Color.srgb(red: 0.56, green: 0.56, blue: 0.58)
+          )
+          Text("Software Update")
+          Spacer()
+          Text("1")
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(Color.white)
+            .padding(horizontal: 6, vertical: 1)
+            .background(Color.srgb(red: 0.95, green: 0.25, blue: 0.24))
+            .cornerRadius(theme.radii.pill)
+        }
+      }
+      .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+      .listRowSeparatorInsets(leading: 36, trailing: 0)
+      .accessibilityLabel("Software Update")
+      .id("settings-link-update")
+
+      DisclosureGroup("Advanced Display Options", isExpanded: $model.advancedDisplayExpanded) {
+        Toggle("True Tone", isOn: $model.trueTone)
+          .frame(minHeight: 24)
+          .id("settings-advanced-truetone")
+        Toggle("Reference HDR Mode", isOn: $model.hdrReferenceMode)
+          .frame(minHeight: 24)
+          .id("settings-advanced-hdr")
+      }
+      .id("settings-advanced-display-disclosure")
+    }
   }
 
   @AppActor
@@ -227,7 +243,7 @@ struct AppearanceSettingsPane: View {
   @AppActor
   private func accentColorRow() -> some View {
     LabeledContent("Accent color") {
-      HStack(alignment: .center, spacing: 8) {
+      HStack(alignment: .center, spacing: 2) {
         ForEach(AccentSwatch.allCases) { swatch in
           let selected = model.accentSwatch == swatch
           Button {
@@ -246,6 +262,7 @@ struct AppearanceSettingsPane: View {
             .frame(width: 18, height: 18)
           }
           .buttonStyle(.plain)
+          .frame(width: 24, height: 24)
           .cursor(.pointer)
           .accessibilityLabel("\(swatch.title) Accent")
           .id("settings-accent-\(swatch.rawValue)")
@@ -274,6 +291,7 @@ struct GeneralSettingsPane: View {
         }
         .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
         .listRowSeparatorInsets(leading: 36, trailing: 0)
+        .accessibilityLabel("About")
 
         NavigationLink(value: SettingsRoute.softwareUpdate) {
           HStack(alignment: .center, spacing: 10) {
@@ -286,6 +304,7 @@ struct GeneralSettingsPane: View {
         }
         .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
         .listRowSeparatorInsets(leading: 36, trailing: 0)
+        .accessibilityLabel("Software Update")
       }
 
       Section("AirDrop & Handoff") {
@@ -296,6 +315,7 @@ struct GeneralSettingsPane: View {
         }
         .pickerStyle(.menu)
         Toggle("Allow Handoff between this Mac and iCloud devices", isOn: $model.allowHandoff)
+          .frame(minHeight: 24)
         Picker("Default web browser", selection: $model.defaultBrowser) {
           Text("Safari").tag("Safari")
           Text("Arc").tag("Arc")
@@ -336,8 +356,11 @@ struct SoundSettingsPane: View {
         .id("settings-sound-volume-slider")
 
         Toggle("Play sound on startup", isOn: $model.playStartupSound)
+          .frame(minHeight: 24)
         Toggle("Play user interface sound effects", isOn: $model.playUISoundEffects)
+          .frame(minHeight: 24)
         Toggle("Play feedback when volume is changed", isOn: $model.playVolumeFeedback)
+          .frame(minHeight: 24)
       }
 
       Section("Output & Input") {
@@ -373,7 +396,9 @@ struct DisplaysSettingsPane: View {
         .id("settings-displays-brightness")
 
         Toggle("Automatically adjust brightness", isOn: $model.autoBrightness)
+          .frame(minHeight: 24)
         Toggle("True Tone", isOn: $model.trueTone)
+          .frame(minHeight: 24)
           .id("settings-displays-truetone")
 
         Picker("Color profile", selection: $model.colorProfile) {
@@ -394,7 +419,9 @@ struct DisplaysSettingsPane: View {
       Section {
         DisclosureGroup("Advanced Display Options", isExpanded: $model.advancedDisplayExpanded) {
           Toggle("Night Shift schedule", isOn: $model.nightShiftEnabled)
+            .frame(minHeight: 24)
           Toggle("Reference HDR Mode", isOn: $model.hdrReferenceMode)
+            .frame(minHeight: 24)
           LabeledContent("Metal Swapchain", value: "CAMetalLayer · presentsWithTransaction")
         }
         .id("settings-displays-advanced")

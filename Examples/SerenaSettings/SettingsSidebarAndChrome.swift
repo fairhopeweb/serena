@@ -127,6 +127,7 @@ struct SettingsView: View {
       .cornerRadius(theme.radii.sm)
       .cursor(.pointer)
       .flexShrink(0)
+      .accessibilityLabel("Reset Defaults")
       .id("settings-reset-button")
     }
     .padding(horizontal: 14, vertical: 0)
@@ -185,6 +186,7 @@ struct SettingsSidebarPane: View {
             Spacer()
           }
           .fillCrossAxis()
+          .accessibilityLabel(pane.title)
           .tag(pane)
           .id("settings-sidebar-\(pane.rawValue)")
         }
@@ -210,6 +212,7 @@ struct SettingsSidebarPane: View {
         .textFieldStyle(.plain)
         .frame(minHeight: 22)
         .flexGrow(1)
+        .flexShrink(1)
         .id("settings-sidebar-search")
       if !model.searchQuery.isEmpty {
         Button {
@@ -219,6 +222,9 @@ struct SettingsSidebarPane: View {
             .foregroundStyle(theme.palette.foregroundSubtle)
         }
         .buttonStyle(.plain)
+        .frame(width: 24, height: 24)
+        .flexShrink(0)
+        .cursor(.pointer)
         .accessibilityLabel("Clear Settings Search")
         .id("settings-sidebar-search-clear")
       }

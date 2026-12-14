@@ -79,31 +79,7 @@ struct LauncherFooterBar: View {
       : Color.srgb(red: 0.32, green: 0.38, blue: 0.50)
 
     HStack(alignment: .center, spacing: 10) {
-      HStack(alignment: .center, spacing: 7) {
-        ZStack(alignment: .center) {
-          RoundedRectangle(cornerRadius: 5, style: .continuous)
-            .fill(
-              LinearGradient(
-                colors: [
-                  Color.srgb(red: 1.0, green: 0.36, blue: 0.36),
-                  Color.srgb(red: 0.68, green: 0.30, blue: 1.0),
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-              )
-            )
-            .frame(width: 18, height: 18)
-          Image(systemName: "bolt.fill", size: 10)
-            .foregroundStyle(Color.white)
-        }
-        .frame(width: 18, height: 18)
-
-        Text(model.statusMessage ?? "Serena Launcher")
-          .font(.system(size: 12, weight: .medium))
-          .foregroundStyle(mutedFg)
-          .lineLimit(1)
-          .id("launcher-footer-status")
-      }
+      brandStatus(mutedFg: mutedFg)
 
       Spacer()
 
@@ -121,6 +97,7 @@ struct LauncherFooterBar: View {
       }
       .buttonStyle(.plain)
       .cursor(.pointer)
+      .accessibilityLabel("Open Command")
       .id("launcher-open-btn")
 
       Box()
@@ -141,6 +118,7 @@ struct LauncherFooterBar: View {
       }
       .buttonStyle(.plain)
       .cursor(.pointer)
+      .accessibilityLabel("Actions")
       .popover(isPresented: $model.isActionsOpen, arrowEdge: .bottom) {
         LauncherActionsPopoverView(model: model, isDark: isDark)
       }
@@ -149,6 +127,35 @@ struct LauncherFooterBar: View {
     .padding(horizontal: 14, vertical: 0)
     .frame(width: .percent(1.0), height: .points(40))
     .background(footerBg)
+  }
+
+  @AppActor
+  private func brandStatus(mutedFg: Color) -> some View {
+    HStack(alignment: .center, spacing: 7) {
+      ZStack(alignment: .center) {
+        RoundedRectangle(cornerRadius: 5, style: .continuous)
+          .fill(
+            LinearGradient(
+              colors: [
+                Color.srgb(red: 1.0, green: 0.36, blue: 0.36),
+                Color.srgb(red: 0.68, green: 0.30, blue: 1.0),
+              ],
+              startPoint: .topLeading,
+              endPoint: .bottomTrailing
+            )
+          )
+          .frame(width: 18, height: 18)
+        Image(systemName: "bolt.fill", size: 10)
+          .foregroundStyle(Color.white)
+      }
+      .frame(width: 18, height: 18)
+
+      Text(model.statusMessage ?? "Serena Launcher")
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(mutedFg)
+        .lineLimit(1)
+        .id("launcher-footer-status")
+    }
   }
 }
 
@@ -175,9 +182,12 @@ struct LauncherActionsPopoverView: View {
               .foregroundStyle(theme.palette.foregroundMuted)
           }
           .buttonStyle(.plain)
+          .frame(width: 24, height: 24)
+          .cursor(.pointer)
+          .accessibilityLabel("Close Actions")
           .id("launcher-actions-close")
         }
-        .padding(horizontal: 8, vertical: 4)
+        .padding(horizontal: 8, vertical: 1)
 
         Divider()
 
@@ -190,7 +200,7 @@ struct LauncherActionsPopoverView: View {
         actionDetailPane(route: route, commandTitle: title)
       }
     }
-    .frame(width: 288, height: 224)
+    .frame(width: 288, height: 252)
     .id("launcher-actions-popover")
   }
 
@@ -227,6 +237,7 @@ struct LauncherActionsPopoverView: View {
     }
     .buttonStyle(.plain)
     .cursor(.pointer)
+    .accessibilityLabel(action.title)
     .id("launcher-action-\(action.id)")
   }
 
@@ -248,6 +259,9 @@ struct LauncherActionsPopoverView: View {
           }
         }
         .buttonStyle(.plain)
+        .frame(minWidth: 24, minHeight: 24)
+        .cursor(.pointer)
+        .accessibilityLabel("Back")
         .id("launcher-actions-back")
         Spacer()
         Text(route == "hotkey" ? "Global Hotkey" : "Extension Details")
