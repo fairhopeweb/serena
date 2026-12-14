@@ -26,7 +26,8 @@
     }
 
     private func withPartialACK(
-      _ body: (SingleInstanceHandoffServer, Signal, (Int) -> ArraySlice<UInt8>) -> Void
+      expectedTail: [UInt8]? = nil,
+      _ body: (SingleInstanceHandoffServer, Signal) -> Void
     ) throws {
       let received = Mutex<[String]>([])
       let delivered = Signal()
@@ -45,7 +46,15 @@
         // Reading just the first byte proves the server has written its reply, without
         // draining the pipe. Returning from this closure always releases a stuck server.
         guard read(1) == [0x4F] else { return false }
-        body(server, delivered, read)
+        body(server, delivered)
+        if let expectedTail {
+          var tail: [UInt8] = []
+          tail.reserveCapacity(expectedTail.count)
+          for _ in expectedTail {
+            tail.append(contentsOf: read(1))
+          }
+          #expect(tail == expectedTail)
+        }
         return true
       }
       server.stop()
@@ -56,16 +65,14 @@
 
     @Test("A delayed reader receives all three ACK bytes before disconnect")
     func delayedACK() throws {
-      try withPartialACK { _, delivered, read in
+      try withPartialACK(expectedTail: [0x4B, 0x0A]) { _, delivered in
         #expect(!delivered.wait(milliseconds: 50))
-        let tail = Array(read(1)) + Array(read(1))
-        #expect(tail == [0x4B, 0x0A])
       }
     }
 
     @Test("A client leaving two ACK bytes unread cannot hold the worker past its deadline")
     func unreadACKDeadline() throws {
-      try withPartialACK { _, delivered, _ in
+      try withPartialACK { _, delivered in
         #expect(delivered.wait(milliseconds: 1_500))
       }
     }
@@ -104,7 +111,7 @@
     func stopWithUnreadACK() throws {
       let stopped = Signal()
       var stopper: NativeWorker?
-      try withPartialACK { server, _, _ in
+      try withPartialACK { server, _ in
         stopper = NativeWorker(name: "serena.stop") {
           server.stop()
           stopped.set()
