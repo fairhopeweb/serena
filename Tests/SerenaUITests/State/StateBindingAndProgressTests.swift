@@ -271,8 +271,9 @@ struct StateBindingAndProgressTests {
     )
 
     _ = await host.commit(at: 0.0)
-    #expect(ViewStateBindingCache.cachedKind(for: DisclosureGroup<Text, Text>.self) == .direct)
-    #expect(ViewStateBindingCache.mirrorInvocationCount(for: DisclosureGroup<Text, Text>.self) == 0)
+    typealias Probe = DisclosureGroup<Text, StyledView>
+    #expect(ViewStateBindingCache.cachedKind(for: Probe.self) == .direct)
+    #expect(ViewStateBindingCache.mirrorInvocationCount(for: Probe.self) == 0)
 
     // Toggle DisclosureGroup internal @State and rebuild parent multiple times.
     let toggleNode = try #require(
@@ -285,7 +286,7 @@ struct StateBindingAndProgressTests {
     model.tick = 1
     _ = await host.commit(at: 0.032)
     #expect(host.semanticTree.node(forKey: "disclosure-inner")?.label == "InnerContent")
-    #expect(ViewStateBindingCache.mirrorInvocationCount(for: DisclosureGroup<Text, Text>.self) == 0)
+    #expect(ViewStateBindingCache.mirrorInvocationCount(for: Probe.self) == 0)
   }
 
   @Test("Stateful user views preserve slot identity across commits, branches, and read-only passes")
