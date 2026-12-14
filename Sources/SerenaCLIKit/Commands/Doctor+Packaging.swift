@@ -37,6 +37,9 @@ extension Doctor {
       }
     #endif
     #if os(Windows)
+      if let coff = await windowsCOFFAuditCheck(options) {
+        checks.append(coff)
+      }
       if format == .msix, !(await PackageCommandRunner.isAvailable("makeappx.exe")) {
         checks.append(
           .init(
@@ -55,6 +58,26 @@ extension Doctor {
       }
     #endif
     return checks
+  }
+
+  static func windowsCOFFAuditCheck(
+    _ options: PackageOptions,
+    isAvailable: (String) async -> Bool = PackageCommandRunner.isAvailable
+  ) async -> DoctorCheck? {
+    guard options.verify, [.portableWin, .msix, .installerWin].contains(options.format) else {
+      return nil
+    }
+    if await isAvailable("llvm-readobj") {
+      return .init("packaging.coff", .pass, "Found llvm-readobj on PATH.")
+    }
+    if await isAvailable("dumpbin") {
+      return .init("packaging.coff", .pass, "Found dumpbin on PATH.")
+    }
+    return .init(
+      "packaging.coff", .error,
+      "\(options.format.rawValue) verification requires llvm-readobj or dumpbin.",
+      remedy: "Install LLVM or Visual Studio Build Tools and put llvm-readobj or dumpbin on PATH."
+    )
   }
 
   static func assetChecks(_ options: PackageOptions) -> [DoctorCheck] {

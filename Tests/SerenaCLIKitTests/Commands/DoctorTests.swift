@@ -214,4 +214,54 @@ struct DoctorTests {
       #expect(!tools.contains("strip"))
     #endif
   }
+
+  @Test("Windows COFF audit requires llvm-readobj or dumpbin for verified bundle formats only")
+  func windowsCOFFAudit() async throws {
+    let combinations: [(Set<String>, DoctorCheck.Status, [String], String)] = [
+      ([], .error, ["llvm-readobj", "dumpbin"], "llvm-readobj or dumpbin"),
+      (["llvm-readobj"], .pass, ["llvm-readobj"], "llvm-readobj"),
+      (["dumpbin"], .pass, ["llvm-readobj", "dumpbin"], "dumpbin"),
+      (["llvm-readobj", "dumpbin"], .pass, ["llvm-readobj"], "llvm-readobj"),
+    ]
+    for format in [PackageFormat.portableWin, .installerWin, .msix] {
+      let verified = PackageOptions(format: format, verify: true)
+      for (tools, status, expectedProbes, match) in combinations {
+        var probed: [String] = []
+        let check = try #require(
+          await Doctor.windowsCOFFAuditCheck(verified) { tool in
+            probed.append(tool)
+            return tools.contains(tool)
+          }
+        )
+        #expect(check.id == "packaging.coff" && check.status == status)
+        #expect(probed == expectedProbes && check.message.contains(match))
+        #expect(DoctorReport(checks: [check]).ok == (status == .pass))
+        if status == .error {
+          #expect(check.message.contains(format.rawValue))
+          #expect(check.remedy?.contains("llvm-readobj") == true)
+          #expect(check.remedy?.contains("dumpbin") == true)
+        } else {
+          #expect(check.remedy == nil)
+        }
+      }
+      var unverifiedProbed = false
+      let unverified = PackageOptions(format: format, verify: false)
+      #expect(
+        await Doctor.windowsCOFFAuditCheck(unverified) { _ in
+          unverifiedProbed = true
+          return false
+        } == nil)
+      #expect(!unverifiedProbed)
+    }
+    for verify in [true, false] {
+      var singleProbed = false
+      let single = PackageOptions(format: .singleBinary, verify: verify)
+      #expect(
+        await Doctor.windowsCOFFAuditCheck(single) { _ in
+          singleProbed = true
+          return false
+        } == nil)
+      #expect(!singleProbed)
+    }
+  }
 }
