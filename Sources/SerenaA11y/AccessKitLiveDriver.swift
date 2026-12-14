@@ -47,6 +47,7 @@ package struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
   package let hasNodeAddAction: Bool
   package let hasNodeSetValue: Bool
   package let hasNodeSetDisabled: Bool
+  package let hasNodeSetSelected: Bool
   package let hasTreeNew: Bool
   package let hasTreeUpdateWithCapacityAndFocus: Bool
   package let hasTreeUpdatePushNode: Bool
@@ -68,6 +69,7 @@ package struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
     hasNodeAddAction: false,
     hasNodeSetValue: false,
     hasNodeSetDisabled: false,
+    hasNodeSetSelected: false,
     hasTreeNew: false,
     hasTreeUpdateWithCapacityAndFocus: false,
     hasTreeUpdatePushNode: false,
@@ -82,10 +84,10 @@ package struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
     requiresPlatformQueuedEventsRaise: AccessKitLibraryLoader.requiresQueuedEventsRaise
   )
 
-  /// True only when all 12 required node and tree builder C symbols are resolved.
+  /// True only when all 13 required node and tree builder C symbols are resolved.
   package var hasAllBuilderSymbols: Bool {
     hasNodeNew && hasNodeSetLabel && hasNodePushChild && hasNodeSetBounds && hasNodeAddAction
-      && hasNodeSetValue && hasNodeSetDisabled && hasTreeNew
+      && hasNodeSetValue && hasNodeSetDisabled && hasNodeSetSelected && hasTreeNew
       && hasTreeUpdateWithCapacityAndFocus && hasTreeUpdatePushNode && hasTreeUpdateSetTree
       && hasTreeUpdateFree
   }
@@ -112,6 +114,7 @@ package struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
     hasNodeAddAction: Bool,
     hasNodeSetValue: Bool,
     hasNodeSetDisabled: Bool,
+    hasNodeSetSelected: Bool,
     hasTreeNew: Bool,
     hasTreeUpdateWithCapacityAndFocus: Bool,
     hasTreeUpdatePushNode: Bool,
@@ -132,6 +135,7 @@ package struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
     self.hasNodeAddAction = hasNodeAddAction
     self.hasNodeSetValue = hasNodeSetValue
     self.hasNodeSetDisabled = hasNodeSetDisabled
+    self.hasNodeSetSelected = hasNodeSetSelected
     self.hasTreeNew = hasTreeNew
     self.hasTreeUpdateWithCapacityAndFocus = hasTreeUpdateWithCapacityAndFocus
     self.hasTreeUpdatePushNode = hasTreeUpdatePushNode

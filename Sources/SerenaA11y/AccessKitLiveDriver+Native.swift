@@ -46,6 +46,7 @@ internal struct AccessKitNativeProcs: Sendable {
     @convention(c) (UnsafeMutableRawPointer, serena_accesskit_rect) -> Void
   typealias NodeAddActionFn = @convention(c) (UnsafeMutableRawPointer, UInt8) -> Void
   typealias NodeSetFlagFn = @convention(c) (UnsafeMutableRawPointer) -> Void
+  typealias NodeSetBoolFn = @convention(c) (UnsafeMutableRawPointer, Bool) -> Void
   typealias TreeNewFn = @convention(c) (UInt64) -> UnsafeMutableRawPointer?
   typealias TreeUpdateWithCapacityFn = @convention(c) (UInt, UInt64) -> UnsafeMutableRawPointer?
   typealias TreeUpdatePushNodeFn =
@@ -98,6 +99,7 @@ internal struct AccessKitNativeProcs: Sendable {
   let nodeAddAction: NodeAddActionFn
   let nodeSetValue: NodeSetStringFn
   let nodeSetDisabled: NodeSetFlagFn
+  let nodeSetSelected: NodeSetBoolFn
   let treeNew: TreeNewFn
   let treeUpdateWithCapacityAndFocus: TreeUpdateWithCapacityFn
   let treeUpdatePushNode: TreeUpdatePushNodeFn
@@ -349,6 +351,7 @@ extension AccessKitLibraryLoader {
     let nodeAddAction: UnsafeMutableRawPointer?
     let nodeSetValue: UnsafeMutableRawPointer?
     let nodeSetDisabled: UnsafeMutableRawPointer?
+    let nodeSetSelected: UnsafeMutableRawPointer?
     let treeNew: UnsafeMutableRawPointer?
     let updateCap: UnsafeMutableRawPointer?
     let updatePush: UnsafeMutableRawPointer?
@@ -371,6 +374,7 @@ extension AccessKitLibraryLoader {
         hasNodeAddAction: unsafe nodeAddAction != nil,
         hasNodeSetValue: unsafe nodeSetValue != nil,
         hasNodeSetDisabled: unsafe nodeSetDisabled != nil,
+        hasNodeSetSelected: unsafe nodeSetSelected != nil,
         hasTreeNew: unsafe treeNew != nil,
         hasTreeUpdateWithCapacityAndFocus: unsafe updateCap != nil,
         hasTreeUpdatePushNode: unsafe updatePush != nil,
@@ -406,6 +410,7 @@ extension AccessKitLibraryLoader {
       nodeAddAction: box.resolveRawSymbol("accesskit_node_add_action"),
       nodeSetValue: box.resolveRawSymbol("accesskit_node_set_value"),
       nodeSetDisabled: box.resolveRawSymbol("accesskit_node_set_disabled"),
+      nodeSetSelected: box.resolveRawSymbol("accesskit_node_set_selected"),
       // Multi-tree support is required for the target_tree field in action requests.
       treeNew: box.hasSymbol("accesskit_tree_update_get_tree_id")
         ? box.resolveRawSymbol("accesskit_tree_info_new") : nil,
@@ -431,6 +436,7 @@ extension AccessKitLibraryLoader {
       let nodeAddAction = unsafe raw.nodeAddAction,
       let nodeSetValue = unsafe raw.nodeSetValue,
       let nodeSetDisabled = unsafe raw.nodeSetDisabled,
+      let nodeSetSelected = unsafe raw.nodeSetSelected,
       let treeNew = unsafe raw.treeNew,
       let updateCap = unsafe raw.updateCap,
       let updatePush = unsafe raw.updatePush,
@@ -458,6 +464,7 @@ extension AccessKitLibraryLoader {
       nodeAddAction: bind(nodeAddAction),
       nodeSetValue: bind(nodeSetValue),
       nodeSetDisabled: bind(nodeSetDisabled),
+      nodeSetSelected: bind(nodeSetSelected),
       treeNew: bind(treeNew),
       treeUpdateWithCapacityAndFocus: bind(updateCap),
       treeUpdatePushNode: bind(updatePush),

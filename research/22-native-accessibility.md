@@ -33,8 +33,22 @@ once. `a11yActionsDispatched` counts actions the app handled, not every incoming
 The source for these checks is the bundled `accesskit-c` 0.23.2 `include/accesskit.h`, SHA-256
 `1a99c7a8dac2f5b4fa99ab323d0274ab5a3bbac8bee02220ef941cde4d36af4f`. The
 [C bridge](../Sources/CSerenaAccessKitBridge/serena_accesskit_bridge.c) asserts the action request
-layout, payload tags, action codes, and role widths against that header. The dynamic driver requires
+layout, payload tags, action codes, role widths and codes, and the `accesskit_node_set_selected`
+prototype (`void (struct accesskit_node *, bool)`, header line 2139) against that header. Both
+bundled static and dynamic drivers require `accesskit_node_set_selected` as a builder symbol and
 multi-tree symbols because requests include a 16-byte tree ID before the target node.
+
+- **Selection delivery**, header lines 2136–2141:
+  [AccessKitNativeDelivery](../Sources/SerenaA11y/AccessKitLiveDriver+Delivery.swift) maps
+  `SemanticStates.selected` to `accesskit_node_set_selected(node, true)`, maps an unselected node
+  carrying `SemanticAction.select` to `accesskit_node_set_selected(node, false)`, and omits the
+  call on non-selectable nodes so `Option<bool>` remains `None`. Per upstream AccessKit 0.23.2
+  adapter mappings (`accesskit_consumer` 0.39.2 and `accesskit_macos` 0.27.2, plus AT-SPI and UIA
+  adapter sources), keeping non-selectable nodes at `None` preserves UIA `InvokePattern` and avoids
+  AT-SPI `Selectable`, and per-item selection maps on `ACCESSKIT_ROLE_LIST_ITEM` (7) and
+  `ACCESSKIT_ROLE_TAB` (120). Role boundary: upstream container-level selection APIs and
+  notifications require `ACCESSKIT_ROLE_LIST_BOX` (87) rather than `ACCESSKIT_ROLE_LIST` (24), and
+  `ACCESSKIT_ROLE_ROW` (6) does not map to macOS or UIA item selection.
 
 - **macOS**, header lines 2901–2967: pass a live `NSWindow` with a content view to the subclassing
   adapter on thread 0. Raise the events returned by both update and focus calls. The bundled
@@ -52,9 +66,15 @@ multi-tree symbols because requests include a 16-byte tree ID before the target 
 
 ## Verification
 
-Test environment: macOS 27.2.1 (26B131), arm64, Swift 6.4.3. The
-[activation tests](../Tests/SerenaA11yTests/AccessKitActivationTests.swift) use a C fixture.
-All 57 tests in `SerenaA11yTests` passed. The delayed activation probe observed four encodings,
+Test environment: host macOS 27.2.1 (26B131), arm64, Swift 6.4.3 (`arm64-apple-macosx27.2.0`
+toolchain target). The [activation tests](../Tests/SerenaA11yTests/AccessKitActivationTests.swift)
+and [C-ABI mock tests](../Tests/SerenaA11yTests/AccessKitLiveDriverMockTests.swift) use a C
+fixture. In an isolated `SerenaA11yTests` run, all 60 tests in 13 suites passed, covering
+compile-time ABI assertions, bundled static `libaccesskit.a` selection node builds,
+selected/unselected and `.select`-only `none -> false -> none` transitions, non-selectable
+omission, and discovery fallback when `accesskit_node_set_selected` is absent. These selection
+checks verify the C ABI and bundled builder rather than live NSAccessibility, AT-SPI, or UIA
+selection queries. The delayed activation probe observed four encodings,
 no headless deliveries, and two native factory responses: the current three-node tree, then one
 changed node. The fixture exercises the C calling convention, not a live platform reader.
 The [desktop tests](../Tests/SerenaDesktopTests/AccessKitWindowLoopTests.swift) exercise focus,

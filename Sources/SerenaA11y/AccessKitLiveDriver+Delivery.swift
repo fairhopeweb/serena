@@ -267,6 +267,11 @@ internal enum AccessKitNativeDelivery {
       if (record.statesBits & SemanticStates.disabled.rawValue) != 0 {
         unsafe procs.nodeSetDisabled(nodePtr)
       }
+      if (record.statesBits & SemanticStates.selected.rawValue) != 0 {
+        unsafe procs.nodeSetSelected(nodePtr, true)
+      } else if record.actionMask.contains(.select) {
+        unsafe procs.nodeSetSelected(nodePtr, false)
+      }
       unsafe applyActionMask(record.actionMask, to: nodePtr, procs: procs)
       for childID in update.children(for: record) {
         unsafe procs.nodePushChild(nodePtr, childID.rawValue)

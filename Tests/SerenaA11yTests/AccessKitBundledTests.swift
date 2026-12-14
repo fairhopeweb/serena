@@ -29,6 +29,7 @@ struct AccessKitBundledTests {
     #expect(driver.loadedPath == "<bundled:accesskit-c>")
     #expect(driver.isNativeDeliveryCapable == true)
     #expect(driver.symbols.hasAllBuilderSymbols == true)
+    #expect(driver.symbols.hasNodeSetSelected == true)
     #expect(driver.symbols.hasActionRequestFree == true)
     #expect(driver.symbols.hasAllPlatformAdapterSymbols == true)
     #expect(driver.symbols.isComplete == true)
@@ -80,6 +81,7 @@ struct AccessKitBundledTests {
     #expect(loader.probeResult.symbols?.hasNodeFree == true)
     #expect(loader.hasSymbol("accesskit_node_new") == true)
     #expect(loader.hasSymbol("accesskit_node_free") == true)
+    #expect(loader.hasSymbol("accesskit_node_set_selected") == true)
     #expect(loader.hasSymbol("accesskit_tree_info_new") == true)
     #expect(loader.hasSymbol("accesskit_tree_update_get_tree_id") == true)
     #expect(loader.hasSymbol("accesskit_tree_update_set_tree_info") == true)
@@ -115,7 +117,7 @@ struct AccessKitBundledTests {
     let initialUpdate = try #require(submittedInitial)
     let incrementalUpdate = try #require(submittedDelta)
     #expect(initialUpdate.isInitialTree == true)
-    #expect(initialUpdate.nodes.count == 4)
+    #expect(initialUpdate.nodes.count == 6)
     #expect(incrementalUpdate.isInitialTree == false)
 
     withExtendedLifetime(box) {
@@ -231,7 +233,7 @@ struct AccessKitBundledTests {
       label: "Serena Bundled Window",
       bounds: LayoutRect(x: 0, y: 0, width: 800, height: 600),
       provenance: prov,
-      children: [2, 3, 4]
+      children: [2, 3, 4, 5, 6]
     )
     let button = SemanticNode(
       id: 2,
@@ -263,11 +265,23 @@ struct AccessKitBundledTests {
       states: [.disabled],
       provenance: prov
     )
+    let rowA = SemanticNode(
+      id: 5, key: "row-a", role: .listItem, label: "Inbox",
+      bounds: LayoutRect(x: 16, y: 164, width: 200, height: 32),
+      states: [.focusable, .selected], supportedActions: [.select, .focus], provenance: prov)
+    let rowB = SemanticNode(
+      id: 6, key: "row-b", role: .listItem, label: "Drafts",
+      bounds: LayoutRect(x: 16, y: 200, width: 200, height: 32),
+      states: [.focusable], supportedActions: [.select, .focus], provenance: prov)
     var updatedField = field
     updatedField.value = "serena-accesskit-0.23.2"
+    var (nextA, nextB) = (rowA, rowB)
+    nextA.states.remove(.selected)
+    nextB.states.insert(.selected)
     return (
-      SemanticTree(rootID: 1, focusedID: 2, nodeList: [root, button, field, disabled]),
-      SemanticTree(rootID: 1, focusedID: 3, nodeList: [root, button, updatedField, disabled])
+      SemanticTree(rootID: 1, focusedID: 2, nodeList: [root, button, field, disabled, rowA, rowB]),
+      SemanticTree(
+        rootID: 1, focusedID: 3, nodeList: [root, button, updatedField, disabled, nextA, nextB])
     )
   }
 }

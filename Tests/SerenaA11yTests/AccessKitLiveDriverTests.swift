@@ -37,6 +37,10 @@ struct AccessKitLiveDriverTests {
     #expect(partialBuilders.hasAllPlatformAdapterSymbols == true)
     #expect(partialBuilders.isComplete == false)
 
+    let missingSetSelected = Self.makeSymbolTable(hasNodeSetSelected: false)
+    #expect(missingSetSelected.hasAllBuilderSymbols == false)
+    #expect(missingSetSelected.isComplete == false)
+
     let partialPlatform = Self.makeSymbolTable(hasPlatformAdapterUpdateIfActive: false)
     #expect(partialPlatform.hasAllBuilderSymbols == true)
     #expect(partialPlatform.hasAllPlatformAdapterSymbols == false)
@@ -330,6 +334,7 @@ extension AccessKitLiveDriverTests {
 
   private static func makeSymbolTable(
     hasNodeSetBounds: Bool = true,
+    hasNodeSetSelected: Bool = true,
     hasActionRequestFree: Bool = true,
     hasPlatformAdapterUpdateIfActive: Bool = true,
     hasPlatformQueuedEventsRaise: Bool = true,
@@ -343,6 +348,7 @@ extension AccessKitLiveDriverTests {
       hasNodeAddAction: true,
       hasNodeSetValue: true,
       hasNodeSetDisabled: true,
+      hasNodeSetSelected: hasNodeSetSelected,
       hasTreeNew: true,
       hasTreeUpdateWithCapacityAndFocus: true,
       hasTreeUpdatePushNode: true,

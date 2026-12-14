@@ -9,7 +9,13 @@
 
 _Static_assert(sizeof(accesskit_role) == 1, "AccessKit role ABI");
 _Static_assert(sizeof(accesskit_action) == 1, "AccessKit action ABI");
-_Static_assert(ACCESSKIT_ROLE_BUTTON == 18 && ACCESSKIT_ROLE_WINDOW == 133, "role codes");
+_Static_assert(
+  ACCESSKIT_ROLE_LIST_ITEM == 7 && ACCESSKIT_ROLE_BUTTON == 18 && ACCESSKIT_ROLE_LIST == 24 &&
+  ACCESSKIT_ROLE_TAB == 120 && ACCESSKIT_ROLE_WINDOW == 133, "role codes");
+_Static_assert(
+  _Generic(&accesskit_node_set_selected, void (*)(struct accesskit_node *, bool): 1, default: 0),
+  "accesskit_node_set_selected ABI mismatch"
+);
 _Static_assert(ACCESSKIT_ACTION_CLICK == 0 && ACCESSKIT_ACTION_FOCUS == 1 &&
                ACCESSKIT_ACTION_BLUR == 2 && ACCESSKIT_ACTION_COLLAPSE == 3 &&
                ACCESSKIT_ACTION_EXPAND == 4 && ACCESSKIT_ACTION_CUSTOM_ACTION == 5 &&
@@ -137,6 +143,7 @@ static const SerenaAKSymEntry kSerenaAKSymbols[] = {
   SERENA_AK_SYM("accesskit_node_add_action", accesskit_node_add_action),
   SERENA_AK_SYM("accesskit_node_set_value", accesskit_node_set_value),
   SERENA_AK_SYM("accesskit_node_set_disabled", accesskit_node_set_disabled),
+  SERENA_AK_SYM("accesskit_node_set_selected", accesskit_node_set_selected),
   SERENA_AK_SYM("accesskit_tree_update_get_tree_id", accesskit_tree_update_get_tree_id),
   SERENA_AK_SYM("accesskit_tree_info_new", accesskit_tree_info_new),
   SERENA_AK_SYM(

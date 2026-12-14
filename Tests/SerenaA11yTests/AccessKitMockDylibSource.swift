@@ -3,7 +3,7 @@
     static func build(logPath: String, config: MockDylibConfig) -> String {
       headerAndActionTypes()
         + stateAndLogging(logPath: logPath)
-        + nodeBuilderFunctions(multiTree: config.multiTreeABI)
+        + nodeBuilderFunctions(config: config)
         + treeBuilderFunctions(config: config)
         + actionEmissionHelpers()
         + adapterCommonHelpers(config: config)
@@ -80,6 +80,7 @@
         char label[64];
         char value[64];
         int disabled;
+        int selected_state;
         uint32_t actions;
         int child_count;
       } mock_node;
@@ -130,11 +131,16 @@
       """
     }
 
-    private static func nodeBuilderFunctions(multiTree: Bool) -> String {
-      let treeNew = multiTree ? "accesskit_tree_info_new" : "accesskit_tree_new"
+    private static func nodeBuilderFunctions(config: MockDylibConfig) -> String {
+      let treeNew = config.multiTreeABI ? "accesskit_tree_info_new" : "accesskit_tree_new"
       let treeID =
-        multiTree
+        config.multiTreeABI
         ? "mock_tree_id accesskit_tree_update_get_tree_id(void *u) { return (mock_tree_id){0}; }"
+        : ""
+      let setSelected =
+        config.includeNodeSetSelected
+        ? "void accesskit_node_set_selected(void *p, bool v) { "
+          + "mock_node *n = (mock_node *)p; if (n) n->selected_state = v ? 2 : 1; }"
         : ""
       return """
         \(treeID)
@@ -169,6 +175,7 @@
           mock_node *n = (mock_node *)p;
           if (n) n->disabled = 1;
         }
+        \(setSelected)
         void *\(treeNew)(uint64_t root_id) {
           uint64_t *r = (uint64_t *)malloc(sizeof(uint64_t));
           if (r) *r = root_id;
@@ -214,12 +221,15 @@
           mock_node *n = (mock_node *)np;
           if (!n) return;
           char buf[256];
+          const char *sel =
+            n->selected_state == 2 ? "true" : (n->selected_state == 1 ? "false" : "none");
           snprintf(
             buf, sizeof(buf),
-            "NODE id=%llu role=%u x0=%.1f y0=%.1f x1=%.1f y1=%.1f label=%s value=%s disabled=%d",
+            "NODE id=%llu role=%u x0=%.1f y0=%.1f x1=%.1f y1=%.1f "
+            "label=%s value=%s disabled=%d selected=%s",
             (unsigned long long)id, (unsigned)n->role,
             n->bounds.x0, n->bounds.y0, n->bounds.x1, n->bounds.y1,
-            n->label, n->value, n->disabled
+            n->label, n->value, n->disabled, sel
           );
           append_log(buf);
           free(n);

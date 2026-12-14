@@ -82,6 +82,88 @@
       #expect(log.contains("INIT_BUILD_2_NONNIL"))
     }
 
+    @Test("Dynamic dylib missing accesskit_node_set_selected is rejected and skipped in discovery")
+    func missingNodeSetSelectedRejectedAndSkipped() throws {
+      let partial = try MockDylibHarness.buildMockDylib(
+        tag: "nosetsel", config: MockDylibConfig(includeNodeSetSelected: false)
+      )
+      let complete = try MockDylibHarness.buildMockDylib(tag: "setselok", config: MockDylibConfig())
+      defer {
+        MockDylibHarness.cleanup(paths: [
+          partial.dylibPath, partial.logPath, partial.sourcePath,
+          complete.dylibPath, complete.logPath, complete.sourcePath,
+        ])
+      }
+      let rejected = AccessKitLiveDriver(candidatePaths: [partial.dylibPath])
+      #expect(!rejected.symbols.hasNodeSetSelected && !rejected.symbols.hasAllBuilderSymbols)
+      #expect(!rejected.symbols.isComplete && !rejected.isNativeDeliveryCapable)
+      #expect(!rejected.attachNativeAdapter(windowHandle: 0x1650))
+      #expect(!AccessKitDynamicLoader.probe(candidatePaths: [partial.dylibPath]).isAvailable)
+
+      let fallback = AccessKitLiveDriver(candidatePaths: [partial.dylibPath, complete.dylibPath])
+      defer { fallback.close() }
+      #expect(fallback.loadedPath == complete.dylibPath && fallback.symbols.hasNodeSetSelected)
+      #expect(fallback.isNativeDeliveryCapable)
+    }
+
+    @Test("Native delivery encodes selected, selectable unselected, transitions, and omission")
+    func nativeSelectionDeliveryTransitionsAndNonSelectableOmission() throws {
+      let mock = try MockDylibHarness.buildMockDylib(
+        tag: "selstate", config: MockDylibConfig(emitSampleActionsOnUpdate: false)
+      )
+      defer { MockDylibHarness.cleanup(paths: [mock.dylibPath, mock.logPath, mock.sourcePath]) }
+
+      let driver = AccessKitLiveDriver(candidatePaths: [mock.dylibPath])
+      defer { driver.close() }
+      var adapter = AccessKitAdapter(liveDriver: driver)
+      var tree = Self.makeSelectionTestTree()
+      #expect(adapter.submit(tree, attachingWindow: 0x1800) != nil)
+
+      tree.nodes[3]?.states.remove(.selected)
+      tree.nodes[4]?.states.insert(.selected)
+      tree.nodes[5]?.supportedActions = [.select]
+      tree.nodes[8]?.states.remove(.selected)
+      let submittedDelta = adapter.submit(tree)
+      let delta = try #require(submittedDelta)
+      #expect(delta.nodes.map(\.id) == [3, 4, 5, 8])
+
+      tree.nodes[5]?.supportedActions = []
+      let submittedRevert = adapter.submit(tree)
+      #expect(try #require(submittedRevert).nodes.map(\.id) == [5])
+
+      let lines = MockDylibHarness.readTextFile(path: mock.logPath)
+        .split(separator: "\n").map(String.init)
+      let updates = lines.filter { $0.hasPrefix("UPDATE ") }
+      #expect(updates == ["UPDATE cap=8 focus=3", "UPDATE cap=4 focus=3", "UPDATE cap=1 focus=3"])
+      let secondIdx = try #require(lines.firstIndex(of: "UPDATE cap=4 focus=3"))
+      let thirdIdx = try #require(lines.firstIndex(of: "UPDATE cap=1 focus=3"))
+      let row: (String, String) -> String = { "NODE \($0) x0=0.0 y0=0.0 x1=0.0 y1=0.0 \($1)" }
+      #expect(
+        lines[..<secondIdx].filter { $0.hasPrefix("NODE ") } == [
+          row("id=1 role=133", "label=Main value= disabled=0 selected=none"),
+          row("id=2 role=24", "label=Folders value= disabled=0 selected=none"),
+          row("id=3 role=7", "label=Inbox value= disabled=0 selected=true"),
+          row("id=4 role=7", "label=Drafts value= disabled=0 selected=false"),
+          row("id=5 role=7", "label=Static value= disabled=0 selected=none"),
+          row("id=6 role=7", "label=Locked value= disabled=1 selected=true"),
+          row("id=7 role=18", "label=Compose value= disabled=0 selected=none"),
+          row("id=8 role=120", "label=Mail value= disabled=0 selected=true"),
+        ]
+      )
+      #expect(
+        lines[secondIdx..<thirdIdx].filter { $0.hasPrefix("NODE ") } == [
+          row("id=3 role=7", "label=Inbox value= disabled=0 selected=false"),
+          row("id=4 role=7", "label=Drafts value= disabled=0 selected=true"),
+          row("id=5 role=7", "label=Static value= disabled=0 selected=false"),
+          row("id=8 role=120", "label=Mail value= disabled=0 selected=none"),
+        ]
+      )
+      #expect(
+        lines[thirdIdx...].filter { $0.hasPrefix("NODE ") }
+          == [row("id=5 role=7", "label=Static value= disabled=0 selected=none")]
+      )
+    }
+
     @Test("Dynamic dylib missing accesskit_action_request_free is rejected")
     func missingActionRequestFreeSymbolRejected() throws {
       let artifacts = try MockDylibHarness.buildMockDylib(
@@ -291,6 +373,33 @@
         provenance: prov
       )
       return SemanticTree(rootID: 1, focusedID: 2, nodeList: [root, button, field])
+    }
+
+    static func makeSelectionTestTree() -> SemanticTree {
+      let p = SourceProvenance(fileID: "App/Selection.swift", line: 1, column: 1)
+      return SemanticTree(
+        rootID: 1, focusedID: 3,
+        nodeList: [
+          SemanticNode(id: 1, role: .window, label: "Main", provenance: p, children: [2, 7, 8]),
+          SemanticNode(
+            id: 2, role: .list, label: "Folders", provenance: p, children: [3, 4, 5, 6]),
+          SemanticNode(
+            id: 3, role: .listItem, label: "Inbox", states: [.focusable, .selected],
+            supportedActions: [.select, .focus], provenance: p),
+          SemanticNode(
+            id: 4, role: .listItem, label: "Drafts", states: [.focusable],
+            supportedActions: [.select, .focus], provenance: p),
+          SemanticNode(id: 5, role: .listItem, label: "Static", provenance: p),
+          SemanticNode(
+            id: 6, role: .listItem, label: "Locked", states: [.selected, .disabled], provenance: p),
+          SemanticNode(
+            id: 7, role: .button, label: "Compose", states: [.focusable],
+            supportedActions: [.press, .focus], provenance: p),
+          SemanticNode(
+            id: 8, role: .tab, label: "Mail", states: [.focusable, .selected],
+            supportedActions: [.press, .focus], provenance: p),
+        ]
+      )
     }
   }
 #endif
