@@ -58,6 +58,16 @@ struct SerenaMailApp: ToolingApp {
     .environment(\.fontResolutionPolicy, .synchronous)
 
     NamedScene(
+      "composer",
+      description: "Standalone Compose Message window with a synthetic draft"
+    ) {
+      MailComposerWindowView(draft: MailFixtures.draft)
+    }
+    .defaultSize(width: 560, height: 480)
+    .preferredColorScheme(.light)
+    .environment(\.fontResolutionPolicy, .synchronous)
+
+    NamedScene(
       "inbox-dark",
       description:
         "Fieldwork inbox and the Orchard House correspondence in dark mode"

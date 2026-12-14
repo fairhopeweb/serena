@@ -56,7 +56,7 @@ struct MailTests {
     let dark = try await session.framebuffer()
     #expect(PixelDiff.compare(after, dark).mismatchedPixels > 500_000)
     #expect(try await session.press(id: "mail-toolbar-archive"))
-    try await click("mail-sidebar-archive", in: session)
+    #expect(try await session.press(id: "mail-sidebar-archive"))
     #expect(model.activeMailbox == .archive)
     #expect(model.activeMessage?.id == "msg-2")
     #expect(try await session.press(id: "mail-toolbar-trash"))
@@ -163,6 +163,48 @@ struct MailTests {
     #expect(model.activeMessage == nil)
     #expect(try await !session.press(id: "mail-toolbar-trash"))
     #expect(model.messages.allSatisfy { $0.mailbox != .trash })
+  }
+
+  @Test func composerScenePreview() async throws {
+    let catalog = AppSceneCatalog.resolve(SerenaMailApp())
+    let composerWindow = try #require(catalog.windows.first { $0.id == "composer" })
+    #expect(!composerWindow.autoOpenOnLaunch)
+    let scene = try #require(catalog.namedScenes.first { $0.name == "composer" })
+    let width = try #require(scene.width)
+    let height = try #require(scene.height)
+    #expect(width == 560 && height == 480 && scene.colorScheme == .light)
+
+    let session = try await HeadlessSession(
+      width: width, height: height, theme: scene.resolvedTheme()
+    ) {
+      scene.makeRoot()
+    }
+    try await session.settle(maxFrames: 3, fps: 5)
+    let png = try await session.snapPNG()
+    #expect(png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]))
+    let tree = try await session.treeJSON()
+    for expected in [
+      "mail-composer-window", "New message", MailFixtures.draft.to, MailFixtures.draft.subject,
+      "mail-window-send", "mail-window-body",
+    ] {
+      #expect(tree.contains(expected), "Missing \(expected)")
+    }
+    for id in ["mail-window-send", "mail-window-to", "mail-window-subject", "mail-window-body"] {
+      let rect = try #require(try await session.explainLayout(key: id)?.finalRect, "Missing \(id)")
+      #expect(rect.width >= 24 && rect.height >= 24, "Small target \(id)")
+    }
+
+    let before = try await session.framebuffer()
+    #expect(try await session.press(id: "mail-window-send"))
+    try await session.settle(maxFrames: 3, fps: 5)
+    let afterSend = try await session.framebuffer()
+    #expect(PixelDiff.compare(before, afterSend).mismatchedPixels > 0)
+    #expect(try await session.treeJSON().contains("Sent"))
+
+    #expect(try await session.focus(id: "mail-window-subject"))
+    try await session.type("!")
+    try await session.settle(maxFrames: 3, fps: 5)
+    #expect(try await session.treeJSON().contains("\(MailFixtures.draft.subject)!"))
   }
 
   private struct Tree: Decodable {

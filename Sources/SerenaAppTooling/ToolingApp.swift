@@ -135,14 +135,13 @@ extension ToolingApp {
 // MARK: - AppSceneCatalog Tooling Helpers
 
 extension AppSceneCatalog {
-  /// Returns tooling `SceneDescriptor` entries for every window and named scene declared by
-  /// `appType`.
+  /// Returns runnable tooling `SceneDescriptor` entries declared by `appType`.
   @AppActor
   package static func descriptors<A: App>(for appType: A.Type) -> [SceneDescriptor] {
     descriptors(for: appType.init())
   }
 
-  /// Returns tooling `SceneDescriptor` entries for every window and named scene declared by `app`.
+  /// Returns runnable tooling `SceneDescriptor` entries declared by `app`.
   @AppActor
   package static func descriptors<A: App>(for app: A) -> [SceneDescriptor] {
     sceneEntries(for: app).map(\.descriptor)
@@ -155,8 +154,9 @@ extension AppSceneCatalog {
   }
 
   /// Converts a `SceneCatalog` into runnable `AppSceneEntry<AnyView>` entries without duplicate
-  /// scene names, placing `"default"` first whenever declared so launches without `--scene` select
-  /// it deterministically.
+  /// scene names, omitting payload-required windows unless overridden by a `NamedScene`, and
+  /// placing `"default"` first whenever declared so launches without `--scene` select it
+  /// deterministically.
   package static func sceneEntries(from catalog: SceneCatalog) -> [AppSceneEntry<AnyView>] {
     var namedByName: [String: AppSceneEntry<AnyView>] = [:]
     var namedOrder: [String] = []
@@ -175,6 +175,9 @@ extension AppSceneCatalog {
     var emittedNamed: Set<String> = []
 
     for window in catalog.windows {
+      if window.makeRootForValue != nil || window.valueTypeID != nil {
+        continue
+      }
       let baseName = (window.id.isEmpty || window.id == "main") ? "default" : window.id
       if let overrideEntry = namedByName[baseName] {
         if emittedNamed.insert(baseName).inserted {
@@ -202,6 +205,16 @@ extension AppSceneCatalog {
     }
 
     return entries
+  }
+
+  /// Builds a non-registered metadata fallback from the first declared window for live daemon
+  /// launches whose runnable scene list is empty.
+  internal static func liveDaemonFallbackEntry(
+    from catalog: SceneCatalog
+  ) -> AppSceneEntry<AnyView>? {
+    guard catalog.runsAsDaemon, let window = catalog.windows.first else { return nil }
+    let baseName = (window.id.isEmpty || window.id == "main") ? "default" : window.id
+    return Self.makeWindowEntry(from: window, resolvedName: baseName)
   }
 
   private static func normalizedNamedSceneName(_ raw: String) -> String {

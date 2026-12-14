@@ -299,11 +299,15 @@ extension SerenaAppRunner {
     let canUseFullCatalog =
       args.scene == nil && !prepared.catalog.windows.isEmpty
       && !prepared.catalog.namedScenes.contains(where: { $0.name.isEmpty || $0.name == "default" })
+    let daemonFallback =
+      (canUseFullCatalog && prepared.scenes.isEmpty)
+      ? AppSceneCatalog.liveDaemonFallbackEntry(from: prepared.catalog) : nil
     switch try Self.prepareLaunch(
       scenes: prepared.scenes,
       args: args,
       executableName: appType.executableName,
-      description: appType.abstract
+      description: appType.abstract,
+      emptySceneFallback: daemonFallback
     ) {
     case .immediate(let result):
       return result

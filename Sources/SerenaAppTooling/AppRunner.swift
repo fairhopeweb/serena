@@ -255,7 +255,8 @@ extension SerenaAppRunner {
     scenes: [AppSceneEntry<Root>],
     args: CLIArgs,
     executableName: String,
-    description: String = ""
+    description: String = "",
+    emptySceneFallback: AppSceneEntry<Root>? = nil
   ) throws -> LaunchPlan<Root> {
     if args.showHelp {
       return .immediate(
@@ -275,7 +276,11 @@ extension SerenaAppRunner {
       return .immediate(AppRunResult(exitCode: 0, standardOutput: registry.listJSON()))
     }
 
-    let selected = try Self.selectScene(named: args.scene, from: scenes)
+    let selected = try Self.selectScene(
+      named: args.scene,
+      from: scenes,
+      emptyFallback: emptySceneFallback
+    )
     let effectiveWidth = args.hasExplicitSize ? args.width : (selected.defaultWidth ?? args.width)
     let effectiveHeight =
       args.hasExplicitSize ? args.height : (selected.defaultHeight ?? args.height)
@@ -436,9 +441,13 @@ extension SerenaAppRunner {
 
   private static func selectScene<Root: View>(
     named requestedName: String?,
-    from scenes: [AppSceneEntry<Root>]
+    from scenes: [AppSceneEntry<Root>],
+    emptyFallback: AppSceneEntry<Root>? = nil
   ) throws(AppRunnerError) -> AppSceneEntry<Root> {
     guard let first = scenes.first else {
+      if requestedName == nil, let emptyFallback {
+        return emptyFallback
+      }
       throw .noScenesRegistered
     }
     guard let requestedName else {
