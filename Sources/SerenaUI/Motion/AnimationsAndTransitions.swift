@@ -426,32 +426,46 @@ internal struct ValueAnimationView<Content: View, Value: Equatable & Sendable>:
     return false
   }
 
+  @discardableResult
   internal static func stampMotionSpec(
     _ spec: MotionAnimationSpec,
     overrideExisting: Bool,
     onto node: inout LoweredNode
-  ) {
-    if overrideExisting || node.descriptor.motionSpec == nil {
+  ) -> Bool {
+    var mutated = false
+    if overrideExisting || node.descriptor.motionSpec == nil
+      || (node.descriptor.motionSpec?.animatesLayout == false && !spec.curve.isInstant)
+    {
       node.descriptor.motionSpec = spec
+      mutated = true
     } else if spec.completionToken != 0, var existing = node.descriptor.motionSpec,
       existing.completionToken == 0
     {
       existing.completionToken = spec.completionToken
       existing.completionCriteria = spec.completionCriteria
       node.descriptor.motionSpec = existing
+      mutated = true
     }
     if var trans = node.descriptor.transition {
       if overrideExisting || !trans.enter.hasExplicitCurve {
         trans.enter.curve = spec.curve
+        mutated = true
       }
       if overrideExisting || !trans.exit.hasExplicitCurve {
         trans.exit.curve = spec.curve
+        mutated = true
       }
       node.descriptor.transition = trans
     }
     for idx in node.children.indices {
-      stampMotionSpec(spec, overrideExisting: overrideExisting, onto: &node.children[idx])
+      if stampMotionSpec(spec, overrideExisting: overrideExisting, onto: &node.children[idx]) {
+        mutated = true
+      }
     }
+    if mutated && node.descriptor.cacheToken != 0 {
+      node.descriptor.cacheToken = 0
+    }
+    return mutated
   }
 }
 
@@ -495,7 +509,9 @@ internal enum AnimationTransactionApplier {
     overrideExisting: Bool,
     onto descriptor: inout NodeDescriptor
   ) {
-    if overrideExisting || descriptor.motionSpec == nil {
+    if overrideExisting || descriptor.motionSpec == nil
+      || (descriptor.motionSpec?.animatesLayout == false && !spec.curve.isInstant)
+    {
       descriptor.motionSpec = spec
     } else if spec.completionToken != 0, var existing = descriptor.motionSpec,
       existing.completionToken == 0

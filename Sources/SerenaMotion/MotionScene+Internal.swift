@@ -111,10 +111,18 @@ extension MotionScene {
   ) {
     let id = target.id
     if target.rect != previous.rect {
+      let rectSpec =
+        spatialSpec.animatesLayout
+        ? spatialSpec
+        : MotionAnimationSpec(
+          curve: .instant,
+          completionToken: spatialSpec.completionToken,
+          completionCriteria: spatialSpec.completionCriteria
+        )
       let validNext =
         target.rect.x.isFinite && target.rect.y.isFinite
         && target.rect.width.isFinite && target.rect.height.isFinite
-      if validNext && (!spatialSpec.isInstantWithoutDelay || records[slot].tracks.rect.x >= 0) {
+      if validNext && (!rectSpec.isInstantWithoutDelay || records[slot].tracks.rect.x >= 0) {
         if records[slot].tracks.rect.x < 0 {
           let pRect = previous.rect
           records[slot].tracks.rect = SIMD4(
@@ -129,7 +137,7 @@ extension MotionScene {
           )
           records[slot].hasCoreTracks = 1
         }
-        store.animateRect(node: id, to: target.rect, spec: spatialSpec, at: time)
+        store.animateRect(node: id, to: target.rect, spec: rectSpec, at: time)
       }
     }
     for lane in CoreScalarLane.allCases {

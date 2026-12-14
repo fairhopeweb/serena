@@ -139,9 +139,16 @@ public struct Toggle<Label: View>: PrimitiveView, ViewLowerable {
   ) -> [LoweredNode] {
     let isInForm = session.environment.isInForm
     let controlSize = session.environment.controlSize
+    let explicitOverlayMotion = overlayPatch?.assigned.contains(.motion) == true
+    let hasExplicitMotion = explicitOverlayMotion || defaultMotion != .spring(.snappy)
     let effectiveMotion =
-      overlayPatch?.assigned.contains(.motion) == true
-      ? (overlayPatch?.motion ?? defaultMotion) : defaultMotion
+      explicitOverlayMotion ? (overlayPatch?.motion ?? defaultMotion) : defaultMotion
+    let switchMotion: MotionAnimationSpec =
+      if explicitOverlayMotion, let overlaySpec = overlayPatch?.motionSpec {
+        overlaySpec
+      } else {
+        MotionAnimationSpec(curve: effectiveMotion, animatesLayout: hasExplicitMotion)
+      }
     let binding = self.isOn
     var base = StylePatch()
     base.layout.display = .flex
@@ -152,7 +159,7 @@ public struct Toggle<Label: View>: PrimitiveView, ViewLowerable {
     if isInForm {
       base.layout.alignSelf = .stretch
     }
-    base.motion = effectiveMotion
+    base.motionSpec = switchMotion
     base.role = .switchControl
     base.label = inferredLabel
     base.value = currentOn ? "on" : "off"
@@ -167,12 +174,16 @@ public struct Toggle<Label: View>: PrimitiveView, ViewLowerable {
     let trackNode = makeTrackNode(
       isOn: currentOn, isInForm: isInForm, controlSize: controlSize,
       parentPath: nodePath, parentKey: base.id, theme: theme,
-      motion: effectiveMotion, isFocused: isFocused, session: &session
+      motionSpec: switchMotion, isFocused: isFocused, session: &session
     )
     let fg = disabled ? theme.palette.foregroundSubtle : theme.palette.foreground
+    let labelMotion = hasExplicitMotion ? switchMotion : nil
     var children: [LoweredNode] = []
     if isInForm && Label.self != EmptyView.self {
-      appendLabelChildren(to: &children, parentPath: nodePath, fgColor: fg, session: &session)
+      appendLabelChildren(
+        to: &children, parentPath: nodePath, fgColor: fg,
+        explicitMotionSpec: labelMotion, session: &session
+      )
       var spacerPatch = StylePatch(role: .generic)
       spacerPatch.layout.flexGrow = 1
       spacerPatch.layout.flexShrink = 1
@@ -185,7 +196,10 @@ public struct Toggle<Label: View>: PrimitiveView, ViewLowerable {
       children.append(trackNode)
     } else {
       children.append(trackNode)
-      appendLabelChildren(to: &children, parentPath: nodePath, fgColor: fg, session: &session)
+      appendLabelChildren(
+        to: &children, parentPath: nodePath, fgColor: fg,
+        explicitMotionSpec: labelMotion, session: &session
+      )
     }
     return [
       session.makeContainerNode(
@@ -329,15 +343,23 @@ extension Toggle {
     to children: inout [LoweredNode],
     parentPath: StructuralPath,
     fgColor: Color,
+    explicitMotionSpec: MotionAnimationSpec? = nil,
     session: inout LoweringSession
   ) {
     guard Label.self != EmptyView.self else { return }
     var labelPatch = StylePatch()
     labelPatch.textColor = fgColor
     labelPatch.assigned.insert(.textColor)
-    let lowered = session.withTextSelectionDisabled { session in
+    var lowered = session.withTextSelectionDisabled { session in
       session.withContainerDepth { session in
         session.lowerView(labelView, path: parentPath.child(1), overlayPatch: labelPatch)
+      }
+    }
+    if let explicitMotionSpec {
+      for idx in lowered.indices {
+        ValueAnimationView<EmptyView, Int>.stampMotionSpec(
+          explicitMotionSpec, overrideExisting: false, onto: &lowered[idx]
+        )
       }
     }
     children.append(contentsOf: lowered)
@@ -367,7 +389,7 @@ extension Toggle {
     parentPath: StructuralPath,
     parentKey: String?,
     theme: Theme,
-    motion: MotionCurve,
+    motionSpec switchMotion: MotionAnimationSpec,
     isFocused: Bool,
     session: inout LoweringSession
   ) -> LoweredNode {
@@ -376,20 +398,21 @@ extension Toggle {
     let trackPath = session.resolvePath(parentPath.child(0), key: trackKey)
     let knobPath = session.resolvePath(trackPath.child(0), key: knobKey)
     let m = Self.switchMetrics(isInForm: isInForm, controlSize: controlSize)
-    let knobLeft = currentOn ? (m.trackW - m.inset - m.knobSize) : m.inset
+    let knobTravel = currentOn ? (m.trackW - m.inset * 2 - m.knobSize) : 0
 
     var knobPatch = StylePatch()
     knobPatch.id = knobKey
     knobPatch.layout.position = .absolute
-    knobPatch.layout.insets = PositionInsets(top: m.inset, left: knobLeft)
+    knobPatch.layout.insets = PositionInsets(top: m.inset, left: m.inset)
     knobPatch.layout.width = .points(m.knobSize)
     knobPatch.layout.height = .points(m.knobSize)
+    knobPatch.visual.offset = SIMD2(knobTravel, 0)
     knobPatch.visual.background = theme.palette.controlThumb
     knobPatch.visual.cornerRadius = m.knobSize * 0.5
     knobPatch.visual.shadowColor = theme.elevation.sm.color
     knobPatch.visual.shadowSigma = theme.elevation.sm.sigma
     knobPatch.visual.shadowOffset = theme.elevation.sm.offset
-    knobPatch.motion = motion
+    knobPatch.motionSpec = switchMotion
     knobPatch.role = .generic
     let knobNode = session.makeLeafNode(
       path: knobPath,
@@ -411,7 +434,7 @@ extension Toggle {
       trackPatch.visual.borderColor = theme.palette.focusRing
       trackPatch.visual.borderWidth = 2
     }
-    trackPatch.motion = motion
+    trackPatch.motionSpec = switchMotion
     trackPatch.role = .generic
     return session.makeContainerNode(
       path: trackPath,

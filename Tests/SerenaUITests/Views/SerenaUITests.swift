@@ -186,9 +186,12 @@ struct SerenaUITests {
     _ = try await host.renderFrame(at: 1.50, recordTrace: true)
     let knobSettled = try #require(await host.presentedNode(forKey: "light-switch.knob"))
 
-    #expect(knobSettled.rect.x > knobBefore.rect.x + 15.0)
-    #expect(knobMid.rect.x > knobBefore.rect.x + 1.0)
-    #expect(knobMid.rect.x < knobSettled.rect.x - 0.5)
+    let knobBeforeX = knobBefore.rect.x + Float(knobBefore.offset.x)
+    let knobMidX = knobMid.rect.x + Float(knobMid.offset.x)
+    let knobSettledX = knobSettled.rect.x + Float(knobSettled.offset.x)
+    #expect(knobSettledX > knobBeforeX + 15.0)
+    #expect(knobMidX > knobBeforeX + 1.0)
+    #expect(knobMidX < knobSettledX - 0.5)
 
     let afterPNG = try await host.capturePNG()
     _ = try PNGCodec.validate(afterPNG)

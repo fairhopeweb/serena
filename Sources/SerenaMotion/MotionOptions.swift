@@ -51,6 +51,7 @@ package struct MotionAnimationSpec: BitwiseCopyable, Sendable, Equatable, Hashab
   package var repeatCountRaw: Int32
   package var autoreverses: Bool
   package var hasInitialVelocity: Bool
+  package var animatesLayout: Bool
   package var initialVelocityValue: Double
   package var blend: MotionBlend
   package var completionToken: UInt64
@@ -68,7 +69,8 @@ package struct MotionAnimationSpec: BitwiseCopyable, Sendable, Equatable, Hashab
     initialVelocity: Double? = nil,
     blend: MotionBlend = .merge,
     completionToken: UInt64 = 0,
-    completionCriteria: AnimationCompletionCriteria = .logicallyComplete
+    completionCriteria: AnimationCompletionCriteria = .logicallyComplete,
+    animatesLayout: Bool = true
   ) {
     self.curve = curve
     self.delay = delay.isFinite ? max(delay, 0.0) : 0.0
@@ -88,6 +90,7 @@ package struct MotionAnimationSpec: BitwiseCopyable, Sendable, Equatable, Hashab
       self.hasInitialVelocity = false
       self.initialVelocityValue = 0.0
     }
+    self.animatesLayout = animatesLayout
     self.blend = blend
     self.completionToken = completionToken
     self.completionCriteria = completionCriteria

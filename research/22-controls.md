@@ -17,10 +17,21 @@ outside this workflow. Omit `--scene` for native window routing.
 - [StudioReview](../Examples/SerenaStudio/StudioReview.swift) owns hunk offsets, the current row,
   and case-sensitive, wrapping search. `TextField.onSubmit` and **Find next** use the same
   action. `ListController.scrollTo` brings the match into view. The view owns the colors and
-  binds **Patch numbers** to `@AppStorage`. Use `.toggleStyle(.checkbox)` for that preference.
-  In a live Metal capture, the animated switch track disappeared after an inspector resize from
-  1,280 to 800 points until the next action. The semantic audit alone didn't detect that issue.
-  The checkbox remained visible after repeating the same resize.
+  binds **Patch numbers** to `@AppStorage` with `.toggleStyle(.checkbox)`.
+- Default switch [toggles](../Sources/SerenaUI/Controls/Controls+Toggle.swift) set
+  `animatesLayout: false` on [MotionAnimationSpec](../Sources/SerenaMotion/MotionOptions.swift)
+  for their container, track, and knob, and animate knob travel with local `visual.offset` from a
+  fixed leading inset. Layout geometry snaps immediately across viewport shrinks, grows, and
+  sibling shifts, including cached `ObservedSubtree` rows, while preserving knob spring motion,
+  track color fades, and unrelated animations. Active explicit transactions (`withAnimation` and
+  `.animation(_:value:)`) and explicit `.motion(...)` or non-default `Toggle(..., motion:)` curves
+  animate the container, track, knob, and label nodes without custom motion together, including
+  inside cached `ObservedSubtree` containers, while preserving custom label `.motion(...)` and
+  explicit initializer curves such as `.instant`. The
+  [switch resize regressions](../Tests/SerenaUITests/Controls/ToggleResizeRegressionTests.swift)
+  verify zero-pixel-diff shrink and grow baselines, cached sibling shifts without re-evaluation,
+  unrelated color and opacity animations during resize, toggle retargeting, explicit root motion
+  coupling, and clipped `withAnimation` label alignment.
 - A click, then a search, then Down Arrow exposed a [list cursor](../Sources/SerenaUI/Collections/ListAndLazyStacks+Selection.swift)
   issue: keyboard navigation must follow the binding even when a pointer cursor is cached.
   Indexed single selection reads the bound row directly. Collection single selection verifies
@@ -36,9 +47,15 @@ outside this workflow. Omit `--scene` for native window routing.
 - [Git reads](../Examples/SerenaStudio/StudioServices.swift) run outside `@AppActor` with
   external diff and text conversion disabled. Both mounted windows request the same `Attempt`.
   One reads while the other waits. If the reader closes, the surviving window takes over. A new
-  attempt doesn't wait for a cancelled read, and stale results can't overwrite it. The inspector's
-  **Retry** uses the submitted path, not a pending edit. An unreadable worktree or oversized patch
-  never shows synthetic content. Bounds: 4 MiB of Git output, 100,000 rows, 16 KiB per row.
+  attempt doesn't wait for a cancelled read, and stale results can't overwrite it. Both windows
+  expose **Refresh** (`review-refresh` in the primary toolbar and `review-inspector-refresh` in
+  the inspector header) and bind `StudioReviewView.refreshShortcut` (`Cmd+R` on macOS, `Ctrl+R`
+  on Linux and Windows) to `review.reload()`. **Refresh** and the inspector's **Retry** reload
+  the active submitted `review.path`, not a pending edit in the path field, clear the current
+  cursor and search result, and show pending progress (`review-pending`,
+  `review-inspector-pending`, and **Refreshing…**) until the new read completes. An unreadable
+  worktree or oversized patch never shows synthetic content. Bounds: 4 MiB of Git output,
+  100,000 rows, 16 KiB per row.
 
 ## Reproduce
 
@@ -47,7 +64,7 @@ From the checkout root, with Swift 6.4 and `git` on `PATH`:
 ```sh
 swift test --scratch-path /tmp/serena-build-consumer -j 3 --package-path Examples --filter StudioTests
 swift test --scratch-path /tmp/serena-build-consumer/ui -j 3 \
-  --filter 'ListSelectionBindingTests|listSelectionAndKeyboardNavigation|selectionShrinkBounds'
+  --filter 'ListSelectionBindingTests|listSelectionAndKeyboardNavigation|selectionShrinkBounds|ToggleResizeRegressionTests'
 ```
 
 [StudioReviewTests](../Examples/Tests/StudioTests/StudioReviewTests.swift) creates a temporary
@@ -56,6 +73,16 @@ and removes the fixture on exit. It doesn't commit. With Git's default context t
 patch lines and two hunks. Search for `needle` to reach `+needle alpha` and `+needle omega`.
 Triple-click the latter, toggle **Patch numbers**, and open **Inspector**. Submit a missing path,
 then restore the worktree path and choose **Open**. Check that neither window retains a stale match.
+
+To exercise **Refresh** from either window, modify a tracked file in the active worktree. Leave
+an unsubmitted path in `review-path` if you want to verify that reload ignores draft edits.
+Trigger **Refresh** by clicking `review-refresh` in the primary window or
+`review-inspector-refresh` in the inspector, pressing Space while the button has focus, or
+pressing `Cmd+R` on macOS or `Ctrl+R` on Linux and Windows even when no control is focused. Both
+windows show **Refreshing…** during the read, keep the active repository path in
+`review-active-path`, clear the prior selection cursor, and render the updated diff.
+[StudioReviewRefreshTests](../Examples/Tests/StudioTests/StudioReviewRefreshTests.swift)
+automates these flows, including Caps Lock and superseded in-flight reads.
 
 For a packaged macOS run, build `serena-cli` in the root package's debug configuration first.
 The following commands create the same synthetic worktree and an ad hoc signed app under a
