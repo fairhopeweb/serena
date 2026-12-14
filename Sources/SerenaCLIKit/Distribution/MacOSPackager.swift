@@ -212,7 +212,7 @@ package enum MacOSPackager {
       let currentTarget = queue.removeFirst()
       guard visitedTargets.insert(currentTarget).inserted else { continue }
 
-      let report = try await Self.runOtoolAudit(binaryPath: currentTarget)
+      let report = try await Self.runRawOtoolAudit(binaryPath: currentTarget)
       guard !report.externalDependencies.isEmpty else { continue }
 
       var editArgs: [String] = []
@@ -340,11 +340,20 @@ extension MacOSPackager {
     }
   }
 
-  internal static func runOtoolAudit(
+  private static func runRawOtoolAudit(
     binaryPath: String
   ) async throws(PackageError) -> DynamicDependencyAuditReport {
     let output = try await PackageCommandRunner.run("otool", arguments: ["-L", binaryPath])
     return DynamicDependencyAudit.parseOtoolOutput(output.stdout, binaryPath: binaryPath)
+  }
+
+  internal static func runOtoolAudit(
+    binaryPath: String
+  ) async throws(PackageError) -> DynamicDependencyAuditReport {
+    try await MacOSDynamicDependencyAudit.verify(
+      binaryPath: binaryPath,
+      appBundlePath: nil
+    )
   }
 
   internal static func verifyMacOSBundle(
@@ -356,15 +365,13 @@ extension MacOSPackager {
     guard options.verify else {
       return (nil, false)
     }
-    let finalReport = try await Self.runOtoolAudit(binaryPath: staged.binaryPath)
+    let finalReport = try await MacOSDynamicDependencyAudit.verify(
+      binaryPath: staged.binaryPath,
+      appBundlePath: appBundlePath,
+      extraLibraries: staged.embeddedDylibPaths
+    )
     guard finalReport.isPure else {
       throw .auditFailed(violations: finalReport.externalDependencies)
-    }
-    for dylibPath in staged.embeddedDylibPaths {
-      let dylibReport = try await Self.runOtoolAudit(binaryPath: dylibPath)
-      guard dylibReport.isPure else {
-        throw .auditFailed(violations: dylibReport.externalDependencies)
-      }
     }
     if options.universal {
       try await Self.verifyUniversalMacOSBinaries(staged: staged)
