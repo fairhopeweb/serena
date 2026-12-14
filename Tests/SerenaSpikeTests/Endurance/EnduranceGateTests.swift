@@ -12,14 +12,14 @@ struct EnduranceGateTests {
       return SerenaConfiguration.withValues(values) { Result { try probe.duration() } }
     }
 
-    for seconds in [5, 600] {
+    for seconds in [5, 300, 600, 601, 43_200] {
       let raw = String(seconds)
       let smoke = try configured(.smoke, raw).get()
       let timed = try configured(.timed, raw).get()
       #expect(smoke == nil)
       #expect(timed == .seconds(seconds))
     }
-    let invalid: [String?] = [nil, "", "4", "601", "5.5", "never", "999999999999999999999"]
+    let invalid: [String?] = [nil, "", "4", "43201", "5.5", "never", "999999999999999999999"]
     for raw in invalid {
       let smoke = try configured(.smoke, raw).get()
       #expect(smoke == nil)
@@ -110,22 +110,136 @@ struct EnduranceGateTests {
       let frame = 200.0
     #endif
     var totals = EnduranceTotals()
-    totals.record(idle(cpu: seconds, wakeups: 40, seconds: 0.25), frameTimes: [999, frame])
-    totals.record(idle(seconds: 0.75), frameTimes: Array(repeating: 1, count: 18))
+    try totals.record(idle(cpu: seconds, wakeups: 40, seconds: 0.25), frameTimes: [999, frame])
+    try totals.record(idle(seconds: 0.75), frameTimes: Array(repeating: 1, count: 18))
     #expect(totals.cpuPercent == seconds * 100)
     #expect(totals.wakeRate == 40)
     #expect(totals.frameP95 == frame)
     try totals.validate()
 
     var slow = totals
-    slow.record(idle(), frameTimes: [frame + 1])
+    try slow.record(idle(), frameTimes: [frame + 1])
     #expect(throws: EnduranceLimit.latency) { try slow.validate() }
     var busy = totals
-    busy.record(idle(cpu: seconds + 0.01), frameTimes: [1])
+    try busy.record(idle(cpu: seconds + 0.01), frameTimes: [1])
     #expect(throws: EnduranceLimit.cpu) { try busy.validate() }
     #if os(macOS)
-      totals.record(idle(wakeups: 41), frameTimes: [1])
+      try totals.record(idle(wakeups: 41), frameTimes: [1])
       #expect(throws: EnduranceLimit.wakeups) { try totals.validate() }
     #endif
+  }
+
+  @Test("Timed idle enforces the minimum floor and rejects missing or short sleeps")
+  func minimumIdleFloor() throws {
+    try EnduranceIdle.checkElapsed(0.01, timed: false)
+    try EnduranceIdle.checkElapsed(0.24, timed: true)
+    try EnduranceIdle.checkElapsed(0.25, timed: true)
+    for bad in [0.0, -0.1, .nan, .infinity] {
+      #expect(throws: EnduranceFailure.self) {
+        try EnduranceIdle.checkElapsed(bad, timed: false)
+      }
+      #expect(throws: EnduranceFailure.self) {
+        try EnduranceIdle.checkElapsed(bad, timed: true)
+      }
+    }
+    for short in [0.001, 0.01, 0.125, 0.239] {
+      #expect(throws: EnduranceFailure.self) {
+        try EnduranceIdle.checkElapsed(short, timed: true)
+      }
+    }
+
+    var timedTotals = EnduranceTotals(maxFrames: 8, timed: true)
+    #expect(throws: EnduranceFailure.self) {
+      try timedTotals.record(idle(seconds: 0.01), frameTimes: [1, 1, 1, 1])
+    }
+    #expect(timedTotals.cycles == 0)
+    #expect(timedTotals.frames.isEmpty)
+  }
+
+  @Test("Frame cap pre-reserves storage, keeps exact p95, and fails closed when exceeded")
+  func frameCapAndExactP95() throws {
+    #expect(EnduranceTotals.frameCap(for: nil) == 8)
+    #expect(EnduranceTotals.frameCap(for: .seconds(5)) == 84)
+    #expect(EnduranceTotals.frameCap(for: .seconds(300)) == 4_804)
+    #expect(EnduranceTotals.frameCap(for: .seconds(600)) == 9_604)
+    #expect(EnduranceTotals.frameCap(for: .seconds(43_200)) == 691_204)
+    let maxBytes = EnduranceTotals.frameCap(for: .seconds(43_200)) * MemoryLayout<Double>.stride
+    #expect(maxBytes == 5_529_632)
+
+    let cap = 200
+    var totals = EnduranceTotals(maxFrames: cap, timed: true)
+    let reservedCapacity = totals.frames.capacity
+    #expect(reservedCapacity >= cap)
+    // 50 cycles * 4 frames = 200 samples: 190 fast (1.0..1.9 ms), 10 slow (50..59 ms).
+    for cycle in 0..<47 {
+      let base = 1.0 + Double(cycle % 10) * 0.1
+      try totals.record(idle(seconds: 0.25), frameTimes: [base, base, base, base])
+    }
+    // 188 fast so far; add 2 fast (1.5, 2.0) and 2 slow (50.0, 51.0) -> 190th sorted sample is 2.0.
+    try totals.record(idle(seconds: 0.25), frameTimes: [1.5, 2.0, 50.0, 51.0])
+    try totals.record(idle(seconds: 0.25), frameTimes: [52.0, 53.0, 54.0, 55.0])
+    try totals.record(idle(seconds: 0.25), frameTimes: [56.0, 57.0, 58.0, 59.0])
+    #expect(totals.cycles == 50)
+    #expect(totals.frames.count == cap)
+    #expect(totals.frames.capacity == reservedCapacity)
+    #expect(totals.frameP95 == 2.0)
+    try totals.validate()
+
+    #expect(throws: EnduranceFailure.self) {
+      try totals.record(idle(seconds: 0.25), frameTimes: [1.0, 1.0, 1.0, 1.0])
+    }
+    #expect(totals.cycles == 50)
+    #expect(totals.frames.count == cap)
+    #expect(totals.frames.capacity == reservedCapacity)
+
+    // A partial overflow must fail closed rather than silently truncating to the remaining slots.
+    var partial = EnduranceTotals(maxFrames: 6, timed: true)
+    try partial.record(idle(seconds: 0.24), frameTimes: [1.0, 2.0, 3.0, 4.0])
+    #expect(throws: EnduranceFailure.self) {
+      try partial.record(idle(seconds: 0.24), frameTimes: [5.0, 6.0, 7.0, 8.0])
+    }
+    #expect(partial.cycles == 1)
+    #expect(partial.frames == [1.0, 2.0, 3.0, 4.0])
+
+    var invalid = EnduranceTotals(maxFrames: 8, timed: true)
+    for bad in [-0.1, .nan, .infinity] {
+      #expect(throws: EnduranceFailure.self) {
+        try invalid.record(idle(seconds: 0.25), frameTimes: [1.0, bad, 1.0, 1.0])
+      }
+    }
+    #expect(invalid.frames.isEmpty)
+  }
+
+  @Test("Normal runs log every cycle through 600s; longer runs sample first and every Nth cycle")
+  func logSampling() {
+    #expect(EnduranceProbe.reportStride(for: nil) == 1)
+    #expect(EnduranceProbe.reportStride(for: .seconds(5)) == 1)
+    #expect(EnduranceProbe.reportStride(for: .seconds(300)) == 1)
+    #expect(EnduranceProbe.reportStride(for: .seconds(600)) == 1)
+    #expect(EnduranceProbe.reportStride(for: .seconds(601)) == EnduranceProbe.extendedReportStride)
+    #expect(
+      EnduranceProbe.reportStride(for: .seconds(43_200)) == EnduranceProbe.extendedReportStride
+    )
+
+    for cycle in 1...10 {
+      #expect(EnduranceProbe.shouldReport(cycle: cycle, stride: 1))
+    }
+    #expect(!EnduranceProbe.shouldReport(cycle: 0, stride: 1))
+
+    let stride = EnduranceProbe.extendedReportStride
+    #expect(!EnduranceProbe.shouldReport(cycle: 0, stride: stride))
+    #expect(EnduranceProbe.shouldReport(cycle: 1, stride: stride))
+    #expect(!EnduranceProbe.shouldReport(cycle: 2, stride: stride))
+    #expect(!EnduranceProbe.shouldReport(cycle: stride - 1, stride: stride))
+    #expect(EnduranceProbe.shouldReport(cycle: stride, stride: stride))
+    #expect(!EnduranceProbe.shouldReport(cycle: stride + 1, stride: stride))
+    #expect(EnduranceProbe.shouldReport(cycle: stride * 2, stride: stride))
+
+    // Across 144,000 cycles (~12 h at 3.3 cycles/s), log sampling emits 721 cycle records.
+    var emitted = 0
+    for cycle in 1...144_000 where EnduranceProbe.shouldReport(cycle: cycle, stride: stride) {
+      emitted += 1
+    }
+    #expect(emitted == 1 + 144_000 / stride)
   }
 }

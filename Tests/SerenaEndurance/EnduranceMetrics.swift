@@ -157,6 +157,19 @@ struct EnduranceIdle {
 }
 
 extension EnduranceIdle {
+  static let timedIdleMilliseconds = 250
+  static let minimumTimedIdleSeconds = 0.24
+
+  static func checkElapsed(_ elapsed: Double, timed: Bool) throws(EnduranceFailure) {
+    try check(elapsed.isFinite && elapsed > 0, "Invalid idle duration")
+    if timed {
+      try check(
+        elapsed >= minimumTimedIdleSeconds,
+        "Timed idle \(elapsed)s fell below \(minimumTimedIdleSeconds)s floor"
+      )
+    }
+  }
+
   @AppActor
   init(_ fixture: EnduranceFixture, timed: Bool, initialWakes: Int) async throws {
     let host = fixture.editor.host
@@ -167,7 +180,7 @@ extension EnduranceIdle {
     let wakes = ProcessCounters.wakeups()
     let cpu = ProcessCounters.cpuSeconds()
     let start = ContinuousClock.now
-    try await Task.sleep(for: .milliseconds(timed ? 250 : 10))
+    try await Task.sleep(for: .milliseconds(timed ? Self.timedIdleMilliseconds : 10))
     elapsed = start.duration(to: .now).millisecondsValue / 1_000
     let endCPU = ProcessCounters.cpuSeconds()
     let endWakes = ProcessCounters.wakeups()
@@ -176,7 +189,7 @@ extension EnduranceIdle {
     wakeups = wakes.flatMap { first in endWakes.flatMap { $0 >= first ? $0 - first : nil } }
     threads = ProcessCounters.threads()
     memory = MemoryRegistry.shared.snapshot()
-    try check(elapsed > 0, "Invalid idle duration")
+    try Self.checkElapsed(elapsed, timed: timed)
     try check(hostWakes == 0, "Host woke during idle")
     try check(await host.pipeline.renderedFrameCount == frames, "Frame rendered during idle")
     try check(!host.needsCommit, "Pending commit after idle")
@@ -227,13 +240,42 @@ enum EnduranceLimit: Error, Equatable {
 }
 
 struct EnduranceTotals {
+  static let framesPerCycle = 4
+  static let maxCyclesPerSecond = 4
+
+  static func frameCap(for duration: Duration?) -> Int {
+    guard let duration else { return 2 * framesPerCycle }
+    let (wholeSeconds, attoseconds) = duration.components
+    let seconds = max(0, Int(wholeSeconds) + (attoseconds > 0 ? 1 : 0))
+    return seconds * maxCyclesPerSecond * framesPerCycle + framesPerCycle
+  }
+
+  let maxFrames: Int
+  let timed: Bool
   var frames: [Double] = []
   var cycles = 0
   private var idleSeconds = 0.0
   private var cpuSeconds: Double? = 0
   private var interrupts: UInt64? = 0
 
-  mutating func record(_ idle: EnduranceIdle, frameTimes: [Double]) {
+  init(maxFrames: Int = EnduranceTotals.frameCap(for: .seconds(600)), timed: Bool = false) {
+    self.maxFrames = max(0, maxFrames)
+    self.timed = timed
+    if self.maxFrames > 0 { frames.reserveCapacity(self.maxFrames) }
+  }
+
+  mutating func record(
+    _ idle: EnduranceIdle, frameTimes: [Double]
+  ) throws(EnduranceFailure) {
+    try EnduranceIdle.checkElapsed(idle.elapsed, timed: timed)
+    try check(
+      frameTimes.count <= maxFrames - frames.count,
+      "Frame sample count exceeded cap \(maxFrames)"
+    )
+    try check(
+      frameTimes.allSatisfy { $0.isFinite && $0 >= 0 },
+      "Invalid frame latency sample"
+    )
     frames.append(contentsOf: frameTimes)
     idleSeconds += idle.elapsed
     cpuSeconds = cpuSeconds.flatMap { total in idle.cpuSeconds.map { total + $0 } }
@@ -249,6 +291,10 @@ struct EnduranceTotals {
   }
 
   func validate() throws(EnduranceLimit) {
+    try validate(frameP95: frameP95)
+  }
+
+  private func validate(frameP95: Double?) throws(EnduranceLimit) {
     #if os(macOS)
       let maxCPU = 5.0
       let maxFrame = 100.0
@@ -263,7 +309,7 @@ struct EnduranceTotals {
 
   func finish(elapsed: Duration, timed: Bool) throws {
     try check(
-      cycles >= 2 && frames.count == cycles * 4,
+      cycles >= 2 && frames.count == cycles * Self.framesPerCycle,
       "Expected at least two cycles with four frames each")
     let p95 = try unwrap(frameP95, "Missing p95 frame time")
     let cpuText = cpuPercent.map { String($0) } ?? "unavailable"
@@ -273,6 +319,6 @@ struct EnduranceTotals {
         + " samples=\(frames.count) frameP95ms=\(p95) idleCPUPercent=\(cpuText)"
         + " interruptWakesPerSecond=\(rateText)"
     )
-    if timed { try validate() }
+    if timed { try validate(frameP95: p95) }
   }
 }

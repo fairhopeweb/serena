@@ -5,13 +5,13 @@ cd "$(dirname "$0")/.."
 
 usage() {
   echo 'usage: bash scripts/check-endurance.sh [--timed SECONDS]' >&2
-  echo '  default: deterministic smoke; --timed 5..600: real-time release soak' >&2
+  echo '  default: deterministic smoke; --timed 5..43200: real-time release soak (300s protocol)' >&2
 }
 
 unset SERENA_ENDURANCE_PROBE SERENA_ENDURANCE_SECONDS
 seconds=0
 configuration=debug
-if [[ $# -eq 2 && $1 == --timed && $2 =~ ^[1-9][0-9]{0,2}$ ]] && (( $2 >= 5 && $2 <= 600 )); then
+if [[ $# -eq 2 && $1 == --timed && $2 =~ ^[1-9][0-9]{0,4}$ ]] && (( $2 >= 5 && $2 <= 43200 )); then
   seconds=$2
   configuration=release
 elif [[ $# -eq 1 && $1 == --help ]]; then
