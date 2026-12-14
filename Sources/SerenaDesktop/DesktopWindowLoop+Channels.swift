@@ -173,9 +173,9 @@ internal final class DesktopShellControlStore: Sendable {
     else { return }
     let area = anchor.presented(in: pipeline)
     let shouldWake = storage.withLock { current -> Bool in
-      guard current.textInputAnchor == anchor, current.snapshot.textInputArea != area else {
-        return false
-      }
+      guard current.snapshot.textInputActive, current.textInputAnchor == anchor,
+        current.snapshot.textInputArea != area
+      else { return false }
       current.snapshot.textInputArea = area
       current.snapshot.revision &+= 1
       return !suppressWake
@@ -184,7 +184,7 @@ internal final class DesktopShellControlStore: Sendable {
   }
 
   internal func publishAppControls(
-    textInputAnchor: TextInputAnchor?,
+    textInput: TextInputSessionState,
     cursorStyle: CursorStyle,
     dragRegions: [LayoutRect] = [],
     desiredContentSize: SIMD2<Float>? = nil,
@@ -195,28 +195,28 @@ internal final class DesktopShellControlStore: Sendable {
   ) {
     let shouldWake = storage.withLock { current -> Bool in
       var changed = false
-      current.textInputAnchor = textInputAnchor
-      if current.snapshot.textInputActive != (textInputAnchor != nil) {
-        current.snapshot.textInputActive = textInputAnchor != nil
+      func update<T: Equatable>(_ target: inout T, _ value: T) {
+        if target != value {
+          target = value
+          changed = true
+        }
+      }
+      let previousField = current.textInputAnchor?.fieldNodeID
+      current.textInputAnchor = textInput.anchor
+      let activeChanged = current.snapshot.textInputActive != textInput.isActive
+      let staleArea =
+        current.snapshot.textInputArea != nil
+        && (textInput.anchor == nil
+          || (previousField != nil && previousField != textInput.anchor?.fieldNodeID))
+      if activeChanged || staleArea {
+        current.snapshot.textInputActive = textInput.isActive
         current.snapshot.textInputArea = nil
         changed = true
       }
-      if current.snapshot.activeCursorStyle != cursorStyle {
-        current.snapshot.activeCursorStyle = cursorStyle
-        changed = true
-      }
-      if current.snapshot.windowDragRegions != dragRegions {
-        current.snapshot.windowDragRegions = dragRegions
-        changed = true
-      }
-      if current.snapshot.desiredContentSize != desiredContentSize {
-        current.snapshot.desiredContentSize = desiredContentSize
-        changed = true
-      }
-      if current.snapshot.nativeSurfacePlacements != nativeSurfacePlacements {
-        current.snapshot.nativeSurfacePlacements = nativeSurfacePlacements
-        changed = true
-      }
+      update(&current.snapshot.activeCursorStyle, cursorStyle)
+      update(&current.snapshot.windowDragRegions, dragRegions)
+      update(&current.snapshot.desiredContentSize, desiredContentSize)
+      update(&current.snapshot.nativeSurfacePlacements, nativeSurfacePlacements)
       if closeRequested && !current.snapshot.isCloseRequested {
         current.snapshot.isCloseRequested = true
         changed = true
@@ -238,9 +238,7 @@ internal final class DesktopShellControlStore: Sendable {
       current.snapshot.revision &+= 1
       return !suppressWake
     }
-    if shouldWake {
-      wakeHandle.wake()
-    }
+    if shouldWake { wakeHandle.wake() }
   }
 
   internal func requestBringToFront(suppressWake: Bool = false) {
@@ -248,9 +246,7 @@ internal final class DesktopShellControlStore: Sendable {
       current.snapshot.bringToFrontGeneration &+= 1
       current.snapshot.revision &+= 1
     }
-    if !suppressWake {
-      wakeHandle.wake()
-    }
+    if !suppressWake { wakeHandle.wake() }
   }
 
   /// Thread 0 installs accessibility before applying any controls that can focus the window.

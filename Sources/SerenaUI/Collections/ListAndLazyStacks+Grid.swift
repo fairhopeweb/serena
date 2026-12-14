@@ -3,6 +3,21 @@ private import SerenaCore
 internal import SerenaLayout
 public import SerenaRuntime
 
+extension LazyStackHelpers {
+  internal static func itemPath(
+    _ p: StructuralPath, tag: UInt8, idx: Int, key: AnyHashable?
+  ) -> StructuralPath {
+    let base = p.child(tag: tag, value: UInt64(bitPattern: Int64(idx)))
+    return key.map { base.child(id: $0) } ?? base
+  }
+
+  internal static func makeCollectionKeyProvider<Data: RandomAccessCollection, ID: Hashable>(
+    data: Data, id: KeyPath<Data.Element, ID>
+  ) -> @AppActor (Int) -> AnyHashable {
+    { AnyHashable(data[data.index(data.startIndex, offsetBy: $0)][keyPath: id]) }
+  }
+}
+
 // MARK: - LazyVStack & LazyHStack
 
 /// Lazy vertical stack supporting both declarative `@ViewBuilder` composition (with alignment,
@@ -60,6 +75,7 @@ public struct LazyVStack<ItemContent: View>: PrimitiveView, ViewLowerable {
       false, data.count, controller, estimatedItemHeight, spacing, 4
     ) { content(data[data.index(data.startIndex, offsetBy: $0)]) }
     cfg.idResolver = LazyStackHelpers.makeCollectionIDResolver(data: data, id: id)
+    cfg.rowKeyProvider = LazyStackHelpers.makeCollectionKeyProvider(data: data, id: id)
     self.storage = .indexed(cfg)
   }
 
@@ -162,6 +178,7 @@ public struct LazyHStack<ItemContent: View>: PrimitiveView, ViewLowerable {
       true, data.count, controller, estimatedItemWidth, spacing, 4
     ) { content(data[data.index(data.startIndex, offsetBy: $0)]) }
     cfg.idResolver = LazyStackHelpers.makeCollectionIDResolver(data: data, id: id)
+    cfg.rowKeyProvider = LazyStackHelpers.makeCollectionKeyProvider(data: data, id: id)
     self.storage = .indexed(cfg)
   }
 
@@ -224,6 +241,7 @@ public struct LazyVGrid<ItemContent: View>: PrimitiveView, ViewLowerable {
     let overscan: Int
     let itemBuilder: @AppActor (Int) -> ItemContent
     var idResolver: (@AppActor (AnyHashable) -> Int?)?
+    var rowKeyProvider: (@AppActor (Int) -> AnyHashable)? = nil
   }
 
   internal enum Storage {
@@ -328,7 +346,8 @@ public struct LazyVGrid<ItemContent: View>: PrimitiveView, ViewLowerable {
         columnSpacing: colS,
         overscan: 2,
         itemBuilder: { content(data[data.index(data.startIndex, offsetBy: $0)]) },
-        idResolver: LazyStackHelpers.makeCollectionIDResolver(data: data, id: id)
+        idResolver: LazyStackHelpers.makeCollectionIDResolver(data: data, id: id),
+        rowKeyProvider: LazyStackHelpers.makeCollectionKeyProvider(data: data, id: id)
       )
     )
   }

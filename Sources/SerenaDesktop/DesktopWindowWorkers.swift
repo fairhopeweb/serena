@@ -209,7 +209,7 @@ internal struct DesktopWindowWorkers: Sendable {
 
     let controls = context.appState.queryShellControls(for: context.descriptor)
     context.shellControls.publishAppControls(
-      textInputAnchor: controls.textInputAnchor,
+      textInput: controls.textInput,
       cursorStyle: controls.activeCursorStyle,
       dragRegions: controls.windowDragRegions,
       desiredContentSize: controls.desiredContentSize,

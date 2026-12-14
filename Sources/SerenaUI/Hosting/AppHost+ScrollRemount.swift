@@ -18,20 +18,54 @@ internal enum ScrollDirtyScope {
 internal struct OffscreenFocusRecord {
   let nodeID: SemanticNodeID
   let virtualScrollContainerID: NodeID
+  let rowNodeID: SemanticNodeID
+  let rowIdentity: VirtualRowIdentity?
+  let isReadOnly: Bool
   let focusTarget: FocusTargetState
   let statePath: StructuralPath?
   let action: ActionRecord?
-  let storeIDs: Set<ObjectIdentifier>
+  let focusRegistrations: [FocusBindingRegistration]
+  var storeIDs: Set<ObjectIdentifier> { Set(focusRegistrations.map(\.storeID)) }
 }
 
 /// Snapshot of focused virtualized-scroll control state captured before a commit rebuilds tables.
 internal struct PreCommitFocusSnapshot {
   let nodeID: SemanticNodeID
   let virtualScrollContainerID: NodeID
+  let rowNodeID: SemanticNodeID
+  let rowIdentity: VirtualRowIdentity?
+  let isReadOnly: Bool
   let focusTarget: FocusTargetState
   let action: ActionRecord?
   let statePath: StructuralPath?
-  let storeIDs: Set<ObjectIdentifier>
+  let focusRegistrations: [FocusBindingRegistration]
+
+  @AppActor
+  func hasValidRowIdentity(in scrollHost: ScrollHostBucket) -> Bool {
+    guard let row = rowIdentity,
+      let state = scrollHost.virtualListIdentities[virtualScrollContainerID]
+    else { return true }
+    guard row.index >= 0 && row.index < state.count else { return false }
+    if row.key != nil || state.rowKeyProvider != nil {
+      guard let key = row.key, let provider = state.rowKeyProvider else { return false }
+      return provider(row.index) == key
+    }
+    return true
+  }
+
+  @AppActor
+  func isRowRemoved(in builtTree: SemanticTree, scrollHost: ScrollHostBucket) -> Bool {
+    if rowNodeID != nodeID, builtTree.node(for: rowNodeID) != nil { return true }
+    if let row = rowIdentity,
+      let state = scrollHost.virtualListIdentities[virtualScrollContainerID],
+      state.materializedRange.contains(row.index)
+    {
+      return true
+    }
+    let containerID = SemanticNodeID(virtualScrollContainerID.rawValue)
+    guard let container = builtTree.node(for: containerID) else { return true }
+    return container.setSize == 0 || (container.setSize == nil && container.children.isEmpty)
+  }
 }
 
 // MARK: - Inspection & Agent APIs

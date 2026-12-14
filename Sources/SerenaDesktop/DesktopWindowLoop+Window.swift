@@ -17,7 +17,7 @@ internal struct DesktopAppReadiness: Sendable {
 }
 
 internal struct DesktopShellControls: Sendable {
-  let textInputAnchor: TextInputAnchor?
+  let textInput: TextInputSessionState
   let activeCursorStyle: CursorStyle
   let windowDragRegions: [LayoutRect]
   let desiredContentSize: SIMD2<Float>?
@@ -109,7 +109,7 @@ internal final class DesktopWindowAppState {
       maxSize: descriptor.maxSize
     )
     return DesktopShellControls(
-      textInputAnchor: appHost.activeTextInputAnchor,
+      textInput: appHost.activeTextInputSession,
       activeCursorStyle: appHost.activeCursorStyle,
       windowDragRegions: appHost.windowDragRegions(),
       desiredContentSize: desired,
@@ -477,7 +477,7 @@ extension DesktopWindowLoop {
     }
     let controls = await context.appState.queryShellControls(for: context.descriptor)
     context.shellControls.publishAppControls(
-      textInputAnchor: controls.textInputAnchor,
+      textInput: controls.textInput,
       cursorStyle: controls.activeCursorStyle,
       dragRegions: controls.windowDragRegions,
       desiredContentSize: controls.desiredContentSize,
@@ -486,7 +486,7 @@ extension DesktopWindowLoop {
       semanticTree: committedTree,
       suppressWake: true
     )
-    if controls.textInputAnchor != nil, let frameStatus {
+    if controls.textInput.anchor != nil, let frameStatus {
       await context.shellControls.publishPresentedTextInput(
         in: context.appState.renderPipeline, status: frameStatus, suppressWake: true
       )

@@ -7,6 +7,18 @@ private import SerenaText
 
 // MARK: - Per-Host Scroll State & Runtime Coordinator
 
+internal struct VirtualRowIdentity {
+  let index: Int
+  let key: AnyHashable?
+}
+
+internal struct VirtualListIdentityState {
+  let count: Int
+  let materializedRange: Range<Int>
+  let rowKeyProvider: (@AppActor (Int) -> AnyHashable)?
+  let mountedRowsByNodeID: [NodeID: VirtualRowIdentity]
+}
+
 @AppActor
 internal final class ScrollHostBucket {
   internal var hostID: ObjectIdentifier { ObjectIdentifier(self) }
@@ -22,8 +34,25 @@ internal final class ScrollHostBucket {
   internal var observerChainStack: [[StructuralPath]] = []
   internal var activeMomentumScrollNodeID: NodeID?
   internal var lastVirtualSyncTargetByNodeID: [NodeID: Double] = [:]
+  internal var virtualListIdentities: [NodeID: VirtualListIdentityState] = [:]
 
   internal init() {}
+
+  internal func recordVirtualListIdentity(
+    id: NodeID, count: Int, range: Range<Int>,
+    keyProvider: (@AppActor (Int) -> AnyHashable)?, children: [LoweredNode]
+  ) {
+    var mounted: [NodeID: VirtualRowIdentity] = [:]
+    mounted.reserveCapacity(children.count)
+    for child in children {
+      guard let index = child.semantic.setIndex else { continue }
+      mounted[child.descriptor.id] = VirtualRowIdentity(index: index, key: keyProvider?(index))
+    }
+    virtualListIdentities[id] = VirtualListIdentityState(
+      count: count, materializedRange: range,
+      rowKeyProvider: keyProvider, mountedRowsByNodeID: mounted
+    )
+  }
 }
 
 @AppActor

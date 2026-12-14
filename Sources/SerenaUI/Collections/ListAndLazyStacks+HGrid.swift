@@ -18,6 +18,7 @@ public struct LazyHGrid<ItemContent: View>: PrimitiveView, ViewLowerable {
     let overscan: Int
     let itemBuilder: @AppActor (Int) -> ItemContent
     var idResolver: (@AppActor (AnyHashable) -> Int?)?
+    var rowKeyProvider: (@AppActor (Int) -> AnyHashable)? = nil
   }
 
   internal enum Storage {
@@ -122,7 +123,8 @@ public struct LazyHGrid<ItemContent: View>: PrimitiveView, ViewLowerable {
         rowSpacing: rowS,
         overscan: 2,
         itemBuilder: { content(data[data.index(data.startIndex, offsetBy: $0)]) },
-        idResolver: LazyStackHelpers.makeCollectionIDResolver(data: data, id: id)
+        idResolver: LazyStackHelpers.makeCollectionIDResolver(data: data, id: id),
+        rowKeyProvider: LazyStackHelpers.makeCollectionKeyProvider(data: data, id: id)
       )
     )
   }

@@ -15,7 +15,7 @@ package struct TextInputArea: Sendable, Equatable {
 package struct TextInputAnchor: Sendable, Equatable {
   package let commitID: UInt64
   let textNodeID: NodeID
-  let fieldNodeID: NodeID
+  package let fieldNodeID: NodeID
   let localRect: LayoutRect
   let cursorX: Float
 

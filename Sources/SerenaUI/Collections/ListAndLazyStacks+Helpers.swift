@@ -15,6 +15,7 @@ internal struct LazyLinearConfig<ItemContent: View> {
   let overscan: Int
   let itemBuilder: @AppActor (Int) -> ItemContent
   var idResolver: (@AppActor (AnyHashable) -> Int?)?
+  var rowKeyProvider: (@AppActor (Int) -> AnyHashable)?
 
   init(
     _ isHorizontal: Bool,
@@ -277,7 +278,9 @@ internal enum LazyStackHelpers {
     let hi = min(max(lo, active.materializedRange.upperBound), cfg.count)
     let children = session.withIsolatedScrollChildEnvironment { s in
       (lo..<hi).map { index -> LoweredNode in
-        let p = nodePath.child(tag: h ? 0x25 : 0x23, value: UInt64(bitPattern: Int64(index)))
+        let p = Self.itemPath(
+          nodePath, tag: h ? 0x25 : 0x23, idx: index, key: cfg.rowKeyProvider?(index)
+        )
         let lowered = s.withContainerDepth {
           $0.lowerView(cfg.itemBuilder(index), path: p, overlayPatch: nil)
         }
@@ -290,6 +293,12 @@ internal enum LazyStackHelpers {
         let sz: (Dimension?, Dimension?) = h ? (.points(ext), nil) : (nil, .points(ext))
         return Self.position(lowered, insets, sz, (index, active.count, .generic), p, s)
       }
+    }
+    if session.isCommit {
+      session.scrollHost.recordVirtualListIdentity(
+        id: id, count: cfg.count, range: lo..<hi, keyProvider: cfg.rowKeyProvider,
+        children: children
+      )
     }
     let fin = FinishSpec(controller: active, isHorizontal: h, onScroll: nil)
     return [Self.finish(nodePath, patch, children, fin, session)]
@@ -339,7 +348,7 @@ extension LazyStackHelpers {
         for c in 0..<colCount {
           let idx = r * colCount + c
           guard idx < total else { break }
-          let p = nodePath.child(tag: 0x24, value: UInt64(bitPattern: Int64(idx)))
+          let p = Self.itemPath(nodePath, tag: 0x24, idx: idx, key: spec.rowKeyProvider?(idx))
           let lowered = s.withContainerDepth {
             $0.lowerView(spec.itemBuilder(idx), path: p, overlayPatch: nil)
           }
@@ -348,6 +357,12 @@ extension LazyStackHelpers {
           children.append(Self.position(lowered, insets, sz, (idx, total, .cell), p, s))
         }
       }
+    }
+    if session.isCommit {
+      let range = min(loRow * colCount, total)..<min(hiRow * colCount, total)
+      session.scrollHost.recordVirtualListIdentity(
+        id: id, count: total, range: range, keyProvider: spec.rowKeyProvider, children: children
+      )
     }
     let fin = FinishSpec(controller: rows, isHorizontal: false, onScroll: nil)
     return [Self.finish(nodePath, patch, children, fin, session)]
@@ -396,7 +411,7 @@ extension LazyStackHelpers {
         for r in 0..<rowCount {
           let idx = c * rowCount + r
           guard idx < total else { break }
-          let p = nodePath.child(tag: 0x27, value: UInt64(bitPattern: Int64(idx)))
+          let p = Self.itemPath(nodePath, tag: 0x27, idx: idx, key: spec.rowKeyProvider?(idx))
           let lowered = s.withContainerDepth {
             $0.lowerView(spec.itemBuilder(idx), path: p, overlayPatch: nil)
           }
@@ -405,6 +420,12 @@ extension LazyStackHelpers {
           children.append(Self.position(lowered, insets, sz, (idx, total, .cell), p, s))
         }
       }
+    }
+    if session.isCommit {
+      let range = min(loCol * rowCount, total)..<min(hiCol * rowCount, total)
+      session.scrollHost.recordVirtualListIdentity(
+        id: id, count: total, range: range, keyProvider: spec.rowKeyProvider, children: children
+      )
     }
     let fin = FinishSpec(controller: cols, isHorizontal: true, onScroll: nil)
     return [Self.finish(nodePath, patch, children, fin, session)]
@@ -475,6 +496,7 @@ extension LazyStackHelpers {
         bucket.retainedControllers.removeValue(forKey: id)
         bucket.selectionCursors.removeValue(forKey: id)
         bucket.autoMeasureLists.removeValue(forKey: id)
+        bucket.virtualListIdentities.removeValue(forKey: id)
         ScrollRuntimeCoordinator.unregister(in: bucket, id: id)
       }
       registry?.unregisterResolver(key: id)
@@ -511,8 +533,7 @@ extension LazyStackHelpers {
   }
 
   internal static func makeCollectionIDResolver<Data: RandomAccessCollection, ID: Hashable>(
-    data: Data,
-    id: KeyPath<Data.Element, ID>
+    data: Data, id: KeyPath<Data.Element, ID>
   ) -> @AppActor (AnyHashable) -> Int? {
     { target in
       guard let typed = target.base as? ID else { return nil }

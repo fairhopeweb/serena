@@ -64,12 +64,17 @@ extension CommitTableIndex {
     textSelection: TextSelectionCoordinator
   ) {
     let priorFocus = focusState.focusedNodeID
+    let priorScope = focusState.activeScopeID
     let outgoingEdit = textEditBinding(for: priorFocus)
-    offscreenFocus = nil
     if semanticTreeNeedsRebuild {
       materializeSemanticTree(session: session, subtreeCache: subtreeCache)
     }
     _ = FocusStateMachine.step(state: &focusState, sequence: &focusSequence, event: event)
+    if focusState.focusedNodeID != priorFocus || focusState.activeScopeID != priorScope
+      || offscreenFocus?.nodeID != focusState.focusedNodeID
+    {
+      offscreenFocus = nil
+    }
     storedSemanticTree.focusedID = focusState.focusedNodeID
     if focusState.focusedNodeID != priorFocus {
       syncFocusStoresFromHostFocus()
@@ -204,28 +209,33 @@ extension CommitTableIndex {
   ) -> PreCommitFocusSnapshot? {
     if let existing = offscreenFocus, focusState.focusedNodeID == existing.nodeID {
       return PreCommitFocusSnapshot(
-        nodeID: existing.nodeID,
-        virtualScrollContainerID: existing.virtualScrollContainerID,
-        focusTarget: existing.focusTarget,
-        action: existing.action,
-        statePath: existing.statePath,
-        storeIDs: existing.storeIDs
+        nodeID: existing.nodeID, virtualScrollContainerID: existing.virtualScrollContainerID,
+        rowNodeID: existing.rowNodeID, rowIdentity: existing.rowIdentity,
+        isReadOnly: existing.isReadOnly, focusTarget: existing.focusTarget, action: existing.action,
+        statePath: existing.statePath, focusRegistrations: existing.focusRegistrations
       )
     }
-    guard hadScrollDirty,
-      let focused = focusState.focusedNodeID,
-      let containerID = owningVirtualScrollContainer(
+    guard hadScrollDirty, focusState.activeScopeID == nil, let focused = focusState.focusedNodeID,
+      isEffectivelyInteractive(focused, session: session, subtreeCache: subtreeCache),
+      let owner = owningVirtualScrollContainer(
         for: focused, session: session, subtreeCache: subtreeCache
       )
     else { return nil }
     let rawID = NodeID(focused.rawValue)
+    let action = actionsByNodeID[rawID]
+    guard action?.disabled != true else { return nil }
+    let tree = semanticTree(session: session, subtreeCache: subtreeCache)
+    let rowIdentity =
+      subtreeCache.scrollHost.virtualListIdentities[owner.containerID]?.mountedRowsByNodeID[
+        NodeID(owner.rowNodeID.rawValue)
+      ]
     return PreCommitFocusSnapshot(
-      nodeID: focused,
-      virtualScrollContainerID: containerID,
-      focusTarget: focusState.focus,
-      action: actionsByNodeID[rawID],
+      nodeID: focused, virtualScrollContainerID: owner.containerID, rowNodeID: owner.rowNodeID,
+      rowIdentity: rowIdentity,
+      isReadOnly: tree.node(for: focused)?.states.contains(.readOnly) == true,
+      focusTarget: focusState.focus, action: action,
       statePath: subtreeCache.textFieldStatePathsByNodeID[rawID],
-      storeIDs: Set((focusRegistrationsByNodeID[rawID] ?? []).map(\.storeID))
+      focusRegistrations: focusRegistrationsByNodeID[rawID] ?? []
     )
   }
 
@@ -328,14 +338,18 @@ extension CommitTableIndex {
     for semanticID: SemanticNodeID,
     session: AppSession,
     subtreeCache: SubtreeCacheStore
-  ) -> NodeID? {
+  ) -> (containerID: NodeID, rowNodeID: SemanticNodeID)? {
     let tree = semanticTree(session: session, subtreeCache: subtreeCache)
+    var child = semanticID
     var cursor = tree.parent(of: semanticID)
     var steps = 0
     let limit = max(tree.nodes.count, 1)
     while let ancestor = cursor, steps < limit {
       let ancestorNodeID = NodeID(ancestor.rawValue)
-      if actionsByNodeID[ancestorNodeID]?.onVirtualScroll != nil { return ancestorNodeID }
+      if actionsByNodeID[ancestorNodeID]?.onVirtualScroll != nil {
+        return (containerID: ancestorNodeID, rowNodeID: child)
+      }
+      child = ancestor
       cursor = tree.parent(of: ancestor)
       steps += 1
     }
@@ -343,10 +357,12 @@ extension CommitTableIndex {
   }
 
   private func isVirtualScrollContainerLive(
-    _ containerID: NodeID,
-    liveNodeIDs: Set<NodeID>
+    _ containerID: NodeID, liveNodeIDs: Set<NodeID>
   ) -> Bool {
-    liveNodeIDs.contains(containerID) && actionsByNodeID[containerID]?.onVirtualScroll != nil
+    guard liveNodeIDs.contains(containerID), let record = actionsByNodeID[containerID] else {
+      return false
+    }
+    return !record.disabled && record.onVirtualScroll != nil
   }
 
   private func pruneOffscreenFocusResources(
@@ -371,19 +387,37 @@ extension CommitTableIndex {
     protectedPathWasVisited: Bool,
     subtreeCache: SubtreeCacheStore
   ) -> Bool {
+    let wasOffscreen = offscreenFocus != nil
     guard let snapshot else {
       offscreenFocus = nil
+      return false
+    }
+    let containerID = SemanticNodeID(snapshot.virtualScrollContainerID.rawValue)
+    let containerInteractive =
+      isVirtualScrollContainerLive(snapshot.virtualScrollContainerID, liveNodeIDs: liveNodeIDs)
+      && builtTree.isInteractive(containerID)
+    if !containerInteractive || !snapshot.hasValidRowIdentity(in: subtreeCache.scrollHost) {
+      offscreenFocus = nil
+      if focusState.activeScopeID == nil
+        && (wasOffscreen || focusState.focusedNodeID == snapshot.nodeID)
+      {
+        focusState.focus = .unfocused
+      }
+      pruneOffscreenFocusResources(
+        snapshot: snapshot, liveNodeIDs: liveNodeIDs,
+        protectedPathWasVisited: protectedPathWasVisited, subtreeCache: subtreeCache
+      )
       return false
     }
     if builtTree.node(for: snapshot.nodeID) != nil {
       offscreenFocus = nil
       return false
     }
-    let containerAlive = isVirtualScrollContainerLive(
-      snapshot.virtualScrollContainerID, liveNodeIDs: liveNodeIDs
-    )
-    guard focusState.activeScopeID == nil && containerAlive else {
+    guard focusState.activeScopeID == nil,
+      !snapshot.isRowRemoved(in: builtTree, scrollHost: subtreeCache.scrollHost)
+    else {
       offscreenFocus = nil
+      if wasOffscreen && focusState.activeScopeID == nil { focusState.focus = .unfocused }
       pruneOffscreenFocusResources(
         snapshot: snapshot, liveNodeIDs: liveNodeIDs,
         protectedPathWasVisited: protectedPathWasVisited, subtreeCache: subtreeCache
@@ -392,12 +426,11 @@ extension CommitTableIndex {
     }
     focusState.focus = snapshot.focusTarget
     offscreenFocus = OffscreenFocusRecord(
-      nodeID: snapshot.nodeID,
-      virtualScrollContainerID: snapshot.virtualScrollContainerID,
-      focusTarget: snapshot.focusTarget,
-      statePath: snapshot.statePath,
-      action: snapshot.action,
-      storeIDs: snapshot.storeIDs
+      nodeID: snapshot.nodeID, virtualScrollContainerID: snapshot.virtualScrollContainerID,
+      rowNodeID: snapshot.rowNodeID, rowIdentity: snapshot.rowIdentity,
+      isReadOnly: snapshot.isReadOnly, focusTarget: snapshot.focusTarget,
+      statePath: snapshot.statePath, action: snapshot.action,
+      focusRegistrations: snapshot.focusRegistrations
     )
     return true
   }
@@ -418,6 +451,15 @@ extension CommitTableIndex {
       }
       applyPendingProgrammaticFocus(for: storeID)
       store.markProgrammaticWriteSynced()
+    }
+    if let existing = offscreenFocus, focusState.focusedNodeID == existing.nodeID {
+      for reg in existing.focusRegistrations where reg.store.hasPendingProgrammaticWrite {
+        guard processedPending.insert(reg.storeID).inserted else { continue }
+        if !reg.matchesCurrentProgrammaticValue() {
+          _ = FocusStateMachine.step(state: &focusState, sequence: &focusSequence, event: .blur)
+        }
+        reg.store.markProgrammaticWriteSynced()
+      }
     }
     if let existingOffscreen = offscreenFocus,
       focusState.focusedNodeID != existingOffscreen.nodeID
@@ -448,16 +490,19 @@ extension CommitTableIndex {
       )
       return
     }
-    if let focused = focusState.focusedNodeID {
-      let matchesMounted =
-        focusRegistrationsByNodeID[NodeID(focused.rawValue)]?.contains(
-          where: { $0.storeID == storeID }
-        ) ?? false
-      let matchesOffscreen =
-        offscreenFocus?.nodeID == focused && offscreenFocus?.storeIDs.contains(storeID) == true
-      if matchesMounted || matchesOffscreen {
+    guard let focused = focusState.focusedNodeID else { return }
+    if let offscreen = offscreenFocus, offscreen.nodeID == focused {
+      let regs = offscreen.focusRegistrations.filter { $0.storeID == storeID }
+      if regs.contains(where: { $0.matchesCurrentProgrammaticValue() }) { return }
+      if !regs.isEmpty {
         _ = FocusStateMachine.step(state: &focusState, sequence: &focusSequence, event: .blur)
       }
+      return
+    }
+    if focusRegistrationsByNodeID[NodeID(focused.rawValue)]?.contains(
+      where: { $0.storeID == storeID }
+    ) == true {
+      _ = FocusStateMachine.step(state: &focusState, sequence: &focusSequence, event: .blur)
     }
   }
 

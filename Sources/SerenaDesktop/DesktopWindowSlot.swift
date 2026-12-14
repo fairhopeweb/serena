@@ -12,6 +12,7 @@ internal struct DesktopWindowSlot {
   private(set) var isTextInputActive = false
   private var lastAppliedRevision: UInt64 = 0
   private var lastTextInputArea: TextInputArea?
+  private var hasWindowTextInputArea = false
   private var lastCursorStyle: CursorStyle = .default
   private var lastDragRegions: [LayoutRect] = []
   private var lastRequestedContentSize: SIMD2<Float>?
@@ -88,10 +89,12 @@ internal struct DesktopWindowSlot {
     let window = context.host
     if snapshot.textInputActive {
       let area = snapshot.textInputArea
-      if lastTextInputArea != area {
-        // Withdraw the candidate area while clipped without ending marked-text composition.
+      if lastTextInputArea != area || (!isTextInputActive && area == nil && hasWindowTextInputArea)
+      {
+        // Withdraw the candidate area while clipped or unmounted without ending composition.
         window.setTextInputArea(rect: area?.rect ?? .zero, cursorOffset: area?.cursorOffset ?? 0)
         lastTextInputArea = area
+        hasWindowTextInputArea = area != nil
       }
       if !isTextInputActive {
         window.startTextInput()

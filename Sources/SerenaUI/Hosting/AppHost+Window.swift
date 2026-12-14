@@ -5,6 +5,22 @@ package import SerenaLayout
 package import SerenaRender
 package import SerenaRuntime
 
+/// Native text input session state distinguishing IME eligibility from mounted anchor geometry.
+package enum TextInputSessionState: Sendable, Equatable {
+  case inactive
+  case active(anchor: TextInputAnchor?)
+
+  package var isActive: Bool {
+    if case .active = self { return true }
+    return false
+  }
+
+  package var anchor: TextInputAnchor? {
+    if case .active(let anchor) = self { return anchor }
+    return nil
+  }
+}
+
 extension SerenaAppHost {
   /// Registers a thread-safe wake callback invoked whenever tracked `@Observable` properties
   /// mutate or host state changes (`setTheme`, `invalidateAllSubtrees`, `dispatch`, or
@@ -111,17 +127,37 @@ extension SerenaAppHost {
     return thresholds
   }
 
+  package var activeTextInputSession: TextInputSessionState {
+    guard let id = tables.focusState.focusedNodeID else { return .inactive }
+    if tables.isEffectivelyInteractive(id, session: session, subtreeCache: subtreeCache) {
+      guard let node = semanticTree.node(for: id), !node.states.contains(.readOnly),
+        let record = tables.actionsByNodeID[NodeID(id.rawValue)], !record.disabled,
+        let field = record.textFieldBinding
+      else { return .inactive }
+      let anchor = TextSelectionCoordinator.inputAnchor(
+        for: field, fieldNodeID: NodeID(id.rawValue),
+        textNodeID: record.textContentNodeID ?? NodeID(id.rawValue), session: session
+      )
+      return .active(anchor: anchor)
+    }
+    guard semanticTree.node(for: id) == nil,
+      tables.focusState.activeScopeID == nil,
+      let preserved = tables.offscreenFocus,
+      preserved.nodeID == id,
+      !preserved.isReadOnly,
+      let record = preserved.action, !record.disabled, record.textFieldBinding != nil,
+      let container = tables.actionsByNodeID[preserved.virtualScrollContainerID],
+      !container.disabled, container.onVirtualScroll != nil,
+      tables.isEffectivelyInteractive(
+        SemanticNodeID(preserved.virtualScrollContainerID.rawValue),
+        session: session, subtreeCache: subtreeCache
+      )
+    else { return .inactive }
+    return .active(anchor: nil)
+  }
+
   package var activeTextInputAnchor: TextInputAnchor? {
-    guard let id = tables.focusState.focusedNodeID,
-      tables.isEffectivelyInteractive(id, session: session, subtreeCache: subtreeCache),
-      let node = semanticTree.node(for: id), !node.states.contains(.readOnly),
-      let record = tables.actionsByNodeID[NodeID(id.rawValue)], !record.disabled,
-      let field = record.textFieldBinding
-    else { return nil }
-    return TextSelectionCoordinator.inputAnchor(
-      for: field, fieldNodeID: NodeID(id.rawValue),
-      textNodeID: record.textContentNodeID ?? NodeID(id.rawValue), session: session
-    )
+    activeTextInputSession.anchor
   }
 
   package func windowDragRegions() -> [LayoutRect] {

@@ -414,6 +414,10 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
       } else {
         bucket.autoMeasureLists.removeValue(forKey: listID)
       }
+      bucket.recordVirtualListIdentity(
+        id: listID, count: spec.count, range: lo..<hi,
+        keyProvider: spec.rowKeyProvider, children: nodes
+      )
     }
     return nodes
   }

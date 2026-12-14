@@ -110,7 +110,7 @@ internal struct KeyboardRouter {
   }
 
   private func isReadOnly(_ target: Target) -> Bool {
-    guard !target.isOffscreen else { return false }
+    guard !target.isOffscreen else { return tables.offscreenFocus?.isReadOnly == true }
     let tree = tables.semanticTree(session: session, subtreeCache: subtreeCache)
     return tree.node(for: target.id)?.states.contains(.readOnly) == true
   }
