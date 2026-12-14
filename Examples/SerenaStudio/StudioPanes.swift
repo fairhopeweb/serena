@@ -241,7 +241,7 @@ extension StudioPanes {
           .foregroundStyle(theme.palette.foreground)
           .cornerRadius(theme.radii.sm)
           .id("studio-events-mid-button")
-        Button("Tail") { model.jumpEvents(toRow: StudioModel.totalEventRows - 10) }
+        Button("Tail") { model.jumpEvents(toRow: StudioModel.totalEventRows - 1) }
           .padding(horizontal: theme.spacing.sm, vertical: 4)
           .fontSize(12)
           .background(theme.palette.accent)
@@ -326,17 +326,24 @@ extension StudioPanes {
       return Self.eventsTable(model: model, theme: theme)
     }
   }
+}
+
+extension StudioPanes {
+  private static let eventColumnWidths: (seq: Float, sub: Float, state: Float, dur: Float) = (
+    seq: 62, sub: 52, state: 60, dur: 58
+  )
 
   @AppActor
   private static func eventsTable(model: StudioModel, theme: Theme) -> StyledView {
     let currentSort = model.eventSort
-    let bodyHeight = StudioModel.eventViewportHeight - StudioModel.eventHeaderHeight - 1
 
     return VStack(alignment: .leading, spacing: 0) {
       Self.eventsHeaderRow(model: model, sort: currentSort, theme: theme)
       Divider()
+        .flexShrink(0)
       List(
         count: StudioModel.totalEventRows,
+        controller: model.eventsList,
         estimatedRowHeight: Double(StudioModel.eventRowHeight),
         overscan: 6,
         scrollOffset: model.eventScrollOffset,
@@ -344,7 +351,9 @@ extension StudioPanes {
       ) { rowIndex in
         Self.eventRow(rowIndex: rowIndex, model: model, sort: currentSort, theme: theme)
       }
-      .frame(width: .percent(1.0), height: .points(bodyHeight))
+      .fillCrossAxis()
+      .flexGrow(1)
+      .flexShrink(1)
     }
     .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
@@ -359,44 +368,62 @@ extension StudioPanes {
     sort: StudioTableSort,
     theme: Theme
   ) -> StyledView {
-    let arrow: (String) -> String = { col in
-      guard sort.columnID == col else { return "" }
-      return sort.direction == .ascending ? " ^" : " v"
+    @AppActor
+    func sortCol(
+      _ columnID: String,
+      _ title: String,
+      _ a11yTitle: String,
+      _ width: Float,
+      _ alignment: HorizontalAlignment
+    ) -> StyledView {
+      let isActive = sort.columnID == columnID
+      let indicator = isActive ? (sort.direction == .ascending ? " ^" : " v") : ""
+      let sortState =
+        if isActive {
+          sort.direction == .ascending ? ", sorted ascending" : ", sorted descending"
+        } else {
+          ""
+        }
+      return Button {
+        model.toggleEventSort(columnID: columnID)
+      } label: {
+        HStack(alignment: .center, spacing: 0, contentAlignment: alignment) {
+          Text("\(title)\(indicator)")
+            .lineLimit(1)
+            .font(theme.typography.caption)
+            .fontWeight(.bold)
+            .foregroundStyle(isActive ? theme.palette.accent : theme.palette.foregroundMuted)
+        }
+        .frame(width: .percent(1.0), height: .percent(1.0))
+      }
+      .buttonStyle(.plain)
+      .frame(width: width, height: StudioModel.eventHeaderHeight - 4)
+      .flexShrink(0)
+      .cornerRadius(theme.radii.xs)
+      .contentShape(Rectangle())
+      .accessibilityLabel("Sort by \(a11yTitle)\(sortState)")
+      .id("studio-events.col.\(columnID)")
     }
+
+    let widths = Self.eventColumnWidths
     return HStack(alignment: .center, spacing: theme.spacing.xs) {
-      Button("#\(arrow("seq"))") { model.toggleEventSort(columnID: "seq") }
-        .font(theme.typography.caption)
-        .fontWeight(.bold)
-        .foregroundStyle(theme.palette.foregroundMuted)
-        .frame(width: 62, alignment: .trailing)
-        .id("studio-events.col.seq")
-      Button("SUB\(arrow("sub"))") { model.toggleEventSort(columnID: "sub") }
-        .font(theme.typography.caption)
-        .fontWeight(.bold)
-        .foregroundStyle(theme.palette.foregroundMuted)
-        .frame(width: 52, alignment: .center)
-        .id("studio-events.col.sub")
-      Button("STATE\(arrow("state"))") { model.toggleEventSort(columnID: "state") }
-        .font(theme.typography.caption)
-        .fontWeight(.bold)
-        .foregroundStyle(theme.palette.foregroundMuted)
-        .frame(width: 60, alignment: .center)
-        .id("studio-events.col.state")
+      sortCol("seq", "#", "Sequence", widths.seq, .trailing)
+      sortCol("sub", "SUB", "Subsystem", widths.sub, .center)
+      sortCol("state", "STATE", "State", widths.state, .center)
       Text("EVENT")
         .lineLimit(1)
         .font(theme.typography.caption)
         .fontWeight(.bold)
         .foregroundStyle(theme.palette.foregroundMuted)
+        .frame(width: .points(0))
         .flexGrow(1)
-      Button("TIME\(arrow("dur"))") { model.toggleEventSort(columnID: "dur") }
-        .font(theme.typography.caption)
-        .fontWeight(.bold)
-        .foregroundStyle(theme.palette.foregroundMuted)
-        .frame(width: 58, alignment: .trailing)
-        .id("studio-events.col.dur")
+        .flexShrink(1)
+        .id("studio-events.col.event")
+      sortCol("dur", "TIME", "Time", widths.dur, .trailing)
     }
     .padding(horizontal: theme.spacing.sm)
     .frame(width: .percent(1.0), height: .points(StudioModel.eventHeaderHeight))
+    .flexShrink(0)
     .background(theme.palette.surfaceSubtle)
     .id("studio-events.header")
   }
@@ -409,7 +436,7 @@ extension StudioPanes {
     theme: Theme
   ) -> StyledView {
     let entry = StudioModel.eventEntry(at: rowIndex, sort: sort)
-    let isSelected = model.selectedEventRow == rowIndex
+    let isSelected = model.selectedEventSequence == entry.sequence
     let stateColor =
       entry.state == "PASS" || entry.state == "200"
       ? theme.palette.success
@@ -429,36 +456,42 @@ extension StudioPanes {
         .font(theme.typography.mono)
         .fontSize(11)
         .foregroundStyle(theme.palette.foregroundMuted)
-        .frame(width: 62, alignment: .trailing)
+        .frame(width: Self.eventColumnWidths.seq, alignment: .trailing)
+        .flexShrink(0)
       Text(entry.subsystem)
         .lineLimit(1)
         .font(theme.typography.caption)
         .fontWeight(.bold)
         .foregroundStyle(theme.palette.accent)
-        .frame(width: 52, alignment: .center)
+        .frame(width: Self.eventColumnWidths.sub, alignment: .center)
+        .flexShrink(0)
       Text(entry.state)
         .lineLimit(1)
         .font(theme.typography.caption)
         .fontWeight(.semiBold)
         .foregroundStyle(stateColor)
-        .frame(width: 60, alignment: .center)
+        .frame(width: Self.eventColumnWidths.state, alignment: .center)
+        .flexShrink(0)
       Text(entry.message)
         .lineLimit(1)
         .font(theme.typography.callout)
         .fontSize(12)
         .foregroundStyle(theme.palette.foreground)
+        .frame(width: .points(0))
         .flexGrow(1)
+        .flexShrink(1)
       Text(entry.duration)
         .lineLimit(1)
         .font(theme.typography.mono)
         .fontSize(11)
         .foregroundStyle(theme.palette.foregroundSubtle)
-        .frame(width: 58, alignment: .trailing)
+        .frame(width: Self.eventColumnWidths.dur, alignment: .trailing)
+        .flexShrink(0)
     }
     .padding(horizontal: theme.spacing.sm)
     .frame(width: .percent(1.0), height: .points(StudioModel.eventRowHeight))
     .background(rowBG)
-    .onPress { model.selectedEventRow = rowIndex }
+    .onPress { model.selectedEventSequence = entry.sequence }
     .id("studio-events.row.\(rowIndex)")
   }
 

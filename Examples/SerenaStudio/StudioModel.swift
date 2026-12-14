@@ -72,7 +72,6 @@ final class StudioModel {
   nonisolated static let totalEventRows = 50_000
   static let eventRowHeight: Float = 26
   static let eventHeaderHeight: Float = 32
-  static let eventViewportHeight: Float = 412
   static let codeLineHeight: Float = 20
   static let codeViewportHeight: Float = 412
   static let diffViewportHeight: Float = 388
@@ -85,8 +84,9 @@ final class StudioModel {
   var isCommandPaletteOpen: Bool
   var highlightedCommandID: String?
   var toasts: [StudioToastItem]
+  let eventsList: ListController
   var eventScrollOffset: Double
-  var selectedEventRow: Int?
+  var selectedEventSequence: Int?
   var eventSort: StudioTableSort
   var codeScrollOffset: Double
   var diffScrollOffset: Double
@@ -125,9 +125,18 @@ final class StudioModel {
     self.isCommandPaletteOpen = isCommandPaletteOpen
     self.highlightedCommandID = "cmd-toggle-diff"
     self.toasts = toasts
-    self.eventScrollOffset = max(0.0, eventScrollOffset)
-    self.selectedEventRow = 4
-    self.eventSort = StudioTableSort(columnID: "seq", direction: .descending)
+    let initialEventOffset = max(0.0, eventScrollOffset)
+    self.eventScrollOffset = initialEventOffset
+    self.eventsList = ListController(
+      count: Self.totalEventRows,
+      estimatedRowHeight: Double(Self.eventRowHeight),
+      viewportExtent: 640.0,
+      overscan: 6,
+      initialScrollOffset: initialEventOffset
+    )
+    let defaultSort = StudioTableSort(columnID: "seq", direction: .descending)
+    self.eventSort = defaultSort
+    self.selectedEventSequence = Self.eventEntry(at: 4, sort: defaultSort).sequence
     self.codeScrollOffset = 0.0
     self.diffScrollOffset = 0.0
     self.markdownChunkCount = max(1, min(markdownChunkCount, StudioFixtures.markdownChunks.count))
@@ -273,7 +282,8 @@ final class StudioModel {
   /// First visible row index in the 50,000-row virtualized events table.
   var firstVisibleEventRow: Int {
     let maxRow = max(0, Self.totalEventRows - 1)
-    let row = Int((eventScrollOffset / Double(Self.eventRowHeight)).rounded(.down))
+    let clampedOffset = min(eventScrollOffset, eventsList.maxScrollOffset)
+    let row = Int((clampedOffset / Double(Self.eventRowHeight)).rounded(.down))
     return min(max(row, 0), maxRow)
   }
 
@@ -281,12 +291,9 @@ final class StudioModel {
   var activeScrollProgress: Float {
     switch activeTab {
     case .events:
-      let maxOffset = max(
-        1.0,
-        Double(Self.totalEventRows) * Double(Self.eventRowHeight)
-          - Double(Self.eventViewportHeight - Self.eventHeaderHeight - 1)
-      )
-      return Float(min(max(eventScrollOffset / maxOffset, 0.0), 1.0))
+      let maxOffset = max(1.0, eventsList.maxScrollOffset)
+      let clampedOffset = min(eventScrollOffset, maxOffset)
+      return Float(min(max(clampedOffset / maxOffset, 0.0), 1.0))
     case .code:
       let total = Double(selectedFile.sourceLines.count) * Double(Self.codeLineHeight)
       let maxOffset = max(1.0, total - Double(Self.codeViewportHeight))
@@ -402,10 +409,8 @@ extension StudioModel {
 
   func scrollEvents(by deltaY: Float) {
     guard deltaY.isFinite else { return }
-    let bodyHeight = Double(Self.eventViewportHeight - Self.eventHeaderHeight - 1)
     let contentHeight = Double(Self.totalEventRows) * Double(Self.eventRowHeight)
-    let maxOffset = max(0.0, contentHeight - bodyHeight)
-    eventScrollOffset = min(max(eventScrollOffset + Double(deltaY), 0.0), maxOffset)
+    eventScrollOffset = min(max(eventsList.scrollOffset + Double(deltaY), 0.0), contentHeight)
   }
 
   func jumpEvents(toRow row: Int) {
@@ -454,11 +459,11 @@ extension StudioModel {
     toasts.removeAll { $0.id == id }
   }
 
-  /// Deterministic O(1) event entry for any row in `0..<50_000`.
+  /// Deterministic O(1) event entry for any row in `0..<50_000`, honoring `sort.columnID` and
+  /// `sort.direction` without materializing or sorting the 50,000-row table.
   nonisolated static func eventEntry(at rowIndex: Int, sort: StudioTableSort) -> StudioEventEntry {
     let clamped = min(max(rowIndex, 0), Self.totalEventRows - 1)
-    let sequence =
-      sort.direction == .descending ? (Self.totalEventRows - clamped) : (clamped + 1)
+    let sequence = Self.eventSequence(at: clamped, sort: sort)
     let templates: [(String, String, String)] = [
       ("GPU", "PASS", "WebGPU uber-shader batch submitted"),
       ("NIO", "200", "GET /health loopback probe verified"),
@@ -477,5 +482,49 @@ extension StudioModel {
       message: template.2,
       duration: "\(msWhole).\(msTenth)ms"
     )
+  }
+
+  private nonisolated static func eventSequence(at clamped: Int, sort: StudioTableSort) -> Int {
+    let ascIndex =
+      sort.direction == .descending ? (Self.totalEventRows - 1 - clamped) : clamped
+    let fifth = Self.totalEventRows / 5
+    let tenth = Self.totalEventRows / 10
+    switch sort.columnID {
+    case "sub":
+      let r =
+        switch ascIndex / fifth {
+        case 0: 4
+        case 1: 2
+        case 2: 0
+        case 3: 1
+        default: 3
+        }
+      return (r == 0 ? 5 : r) + 5 * (ascIndex % fifth)
+    case "state":
+      if ascIndex < fifth { return 1 + 5 * ascIndex }
+      if ascIndex < 2 * fifth { return 3 + 5 * (ascIndex - fifth) }
+      if ascIndex < 4 * fifth {
+        let k = ascIndex - 2 * fifth
+        return 5 * (k / 2) + 4 + (k % 2)
+      }
+      return 2 + 5 * (ascIndex - 4 * fifth)
+    case "dur":
+      let m =
+        switch ascIndex / tenth {
+        case 0: 0
+        case 1: 5
+        case 2: 6
+        case 3: 1
+        case 4: 2
+        case 5: 7
+        case 6: 3
+        case 7: 8
+        case 8: 9
+        default: 4
+        }
+      return (m == 0 ? 10 : m) + 10 * (ascIndex % tenth)
+    default:
+      return ascIndex + 1
+    }
   }
 }
