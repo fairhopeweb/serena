@@ -32,6 +32,7 @@ extension LoweringSession {
       updated.focusEffectDisabledOverride = overlay.focusEffectDisabled
     }
     if !environment.isEnabled {
+      updated.environmentDisabled = true
       Self.enforceEnvironmentDisabled(on: &updated)
     }
     applyDefaultFocusRing(to: &updated)
@@ -296,12 +297,13 @@ extension LoweringSession {
       record.disabled = updated.semantic.states.contains(.disabled)
       record.key = updated.semantic.key ?? updated.descriptor.key
       let hasActiveBehavior =
-        record.onPress != nil || record.multiTap != nil || record.onHover != nil
-        || record.onTextChange != nil || record.onPointer != nil || record.onKeyDown != nil
-        || record.onIncrement != nil || record.onDecrement != nil || record.scrollEnabled
-        || record.textFieldBinding != nil || record.onVirtualScroll != nil
-        || !record.gestures.isEmpty || record.keyboardShortcut != nil
-        || record.draggable != nil || record.dropDestination != nil || record.reorderItem != nil
+        record.onPress != nil || record.onSelect != nil || record.multiTap != nil
+        || record.onHover != nil || record.onTextChange != nil || record.onPointer != nil
+        || record.onKeyDown != nil || record.onIncrement != nil || record.onDecrement != nil
+        || record.scrollEnabled || record.textFieldBinding != nil
+        || record.onVirtualScroll != nil || !record.gestures.isEmpty
+        || record.keyboardShortcut != nil || record.draggable != nil
+        || record.dropDestination != nil || record.reorderItem != nil
         || record.isWindowDragRegion || record.cursorStyle != nil
       updated.action = hasActiveBehavior ? record : nil
     }
@@ -313,9 +315,9 @@ extension LoweringSession {
     let action = updated.action
     let isInteractive =
       updated.semantic.states.contains(.focusable) || !updated.focusRegistrations.isEmpty
-      || action?.onPress != nil || action?.multiTap != nil || action?.onHover != nil
-      || action?.onTextChange != nil || action?.onPointer != nil || action?.onKeyDown != nil
-      || action?.onIncrement != nil || action?.onDecrement != nil
+      || action?.onPress != nil || action?.onSelect != nil || action?.multiTap != nil
+      || action?.onHover != nil || action?.onTextChange != nil || action?.onPointer != nil
+      || action?.onKeyDown != nil || action?.onIncrement != nil || action?.onDecrement != nil
       || action?.textFieldBinding != nil || !(action?.gestures.isEmpty ?? true)
       || action?.keyboardShortcut != nil || action?.draggable != nil
       || action?.dropDestination != nil || action?.reorderItem != nil
@@ -335,6 +337,7 @@ extension LoweringSession {
     let isDisabled = node.semantic.states.contains(.disabled)
     let isFocusable = node.semantic.states.contains(.focusable)
     let hasPress = node.action?.onPress != nil || node.action?.multiTap != nil
+    let hasSelect = node.action?.onSelect != nil
     let isTextEditable =
       node.action?.textFieldBinding != nil
       || node.semantic.role == .textField
@@ -343,7 +346,8 @@ extension LoweringSession {
 
     var actions: [SemanticAction] = []
     if !isDisabled {
-      if hasPress { actions.append(.press) }
+      if hasPress || hasSelect { actions.append(.press) }
+      if hasSelect { actions.append(.select) }
       if isFocusable {
         actions.append(.focus)
         actions.append(.blur)

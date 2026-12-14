@@ -17,6 +17,7 @@ internal struct DeclarativeListSelectionBridge {
   let matchesSelectable: @AppActor (AnyHashable?, String?) -> Bool
   let handlePointer:
     @AppActor (PointerEvent, Int, [DeclarativeSelectableRow], NodeID, ScrollHostBucket) -> Void
+  let handleSelect: @AppActor (Int, [DeclarativeSelectableRow], NodeID, ScrollHostBucket) -> Void
   let handleKeyDown:
     @AppActor (KeyEvent, [DeclarativeSelectableRow], NodeID, ScrollHostBucket) -> Bool
 
@@ -29,6 +30,15 @@ internal struct DeclarativeListSelectionBridge {
       if Selection.self == String.self, let key { return key as? Selection }
       return nil
     }
+    let selectPrimary:
+      @AppActor (Int, [DeclarativeSelectableRow], NodeID, ScrollHostBucket) -> Void = {
+        rowIdx, rows, listID, bucket in
+        guard rowIdx >= 0 && rowIdx < rows.count,
+          let candidate = resolve(rows[rowIdx].tag, rows[rowIdx].key)
+        else { return }
+        bucket.selectionCursors[listID] = (rowIdx, rowIdx)
+        binding.wrappedValue = candidate
+      }
     return Self(
       isMulti: false,
       isSelected: { tag, key in
@@ -39,13 +49,10 @@ internal struct DeclarativeListSelectionBridge {
         resolve(tag, key) != nil
       },
       handlePointer: { event, rowIdx, rows, listID, bucket in
-        guard event.phase == .down, (event.button ?? .primary) == .primary,
-          rowIdx >= 0 && rowIdx < rows.count,
-          let candidate = resolve(rows[rowIdx].tag, rows[rowIdx].key)
-        else { return }
-        bucket.selectionCursors[listID] = (rowIdx, rowIdx)
-        binding.wrappedValue = candidate
+        guard event.phase == .down, (event.button ?? .primary) == .primary else { return }
+        selectPrimary(rowIdx, rows, listID, bucket)
       },
+      handleSelect: selectPrimary,
       handleKeyDown: { event, rows, listID, bucket in
         Self.handleSelectionKey(
           event: event,
@@ -70,6 +77,15 @@ internal struct DeclarativeListSelectionBridge {
       if Selection.self == String.self, let key { return key as? Selection }
       return nil
     }
+    let selectPrimary:
+      @AppActor (Int, [DeclarativeSelectableRow], NodeID, ScrollHostBucket) -> Void = {
+        rowIdx, rows, listID, bucket in
+        guard rowIdx >= 0 && rowIdx < rows.count,
+          let candidate = resolve(rows[rowIdx].tag, rows[rowIdx].key)
+        else { return }
+        bucket.selectionCursors[listID] = (rowIdx, rowIdx)
+        binding.wrappedValue = [candidate]
+      }
     return Self(
       isMulti: true,
       isSelected: { tag, key in
@@ -100,15 +116,16 @@ internal struct DeclarativeListSelectionBridge {
           )
           return
         }
-        bucket.selectionCursors[listID] = (rowIdx, rowIdx)
         if isCmd {
+          bucket.selectionCursors[listID] = (rowIdx, rowIdx)
           var next = binding.wrappedValue
           if next.contains(candidate) { next.remove(candidate) } else { next.insert(candidate) }
           binding.wrappedValue = next
         } else {
-          binding.wrappedValue = [candidate]
+          selectPrimary(rowIdx, rows, listID, bucket)
         }
       },
+      handleSelect: selectPrimary,
       handleKeyDown: { event, rows, listID, bucket in
         Self.handleSelectionKey(
           event: event,
@@ -125,18 +142,30 @@ internal struct DeclarativeListSelectionBridge {
   }
 
   @AppActor
+  internal static func isRowInteractive(_ node: LoweredNode) -> Bool {
+    !node.environmentDisabled
+      && !node.semantic.states.contains(.disabled)
+      && node.action?.disabled != true
+      && !node.semantic.states.contains(.hidden)
+      && node.descriptor.style.display != .none
+      && !node.descriptor.visual.isVisuallyHidden
+      && node.descriptor.visual.allowsHitTesting
+  }
+
+  @AppActor
   internal func decorateRow(
     _ node: inout LoweredNode,
     selectableIndex: Int?,
     allSelectableRows: [DeclarativeSelectableRow],
     listID: NodeID,
+    listDisabled: Bool,
     bucket: ScrollHostBucket,
     listStyle: ListStyle,
     theme: Theme
   ) {
     let tag = node.selectionTag
     let key = node.descriptor.key
-    guard let selectableIndex, tag != nil || key != nil else { return }
+    guard tag != nil || key != nil, matchesSelectable(tag, key) else { return }
     if isSelected(tag, key) {
       node.semantic.states.insert(.selected)
       if node.descriptor.visual.background == .clear {
@@ -146,20 +175,43 @@ internal struct DeclarativeListSelectionBridge {
         node.descriptor.visual.cornerRadius = theme.radii.md
       }
     }
-    let handler = handlePointer
+    let rowDisabled = listDisabled || node.environmentDisabled
+    guard !rowDisabled, let selectableIndex, Self.isRowInteractive(node) else {
+      if rowDisabled {
+        node.semantic.states.insert(.disabled)
+        node.semantic.states.remove(.focusable)
+        node.action?.disabled = true
+        LoweringSession.synchronizeSupportedActions(for: &node)
+      }
+      return
+    }
+    let pointerHandler = handlePointer
+    let selectHandler = handleSelect
     let d = node.descriptor
-    let dis = node.semantic.states.contains(.disabled)
     var rec =
       node.action
-      ?? ActionRecord(nodeID: d.id, key: d.key, disabled: dis, scrollEnabled: d.scrollEnabled)
-    let prev = rec.onPointer
+      ?? ActionRecord(
+        nodeID: d.id,
+        key: node.semantic.key ?? d.key,
+        disabled: false,
+        scrollEnabled: d.scrollEnabled
+      )
+    let prevPointer = rec.onPointer
     rec.onPointer = { [weak bucket] event, target in
       if let bucket {
-        handler(event, selectableIndex, allSelectableRows, listID, bucket)
+        pointerHandler(event, selectableIndex, allSelectableRows, listID, bucket)
       }
-      prev?(event, target)
+      prevPointer?(event, target)
+    }
+    let prevSelect = rec.onSelect
+    rec.onSelect = { [weak bucket] in
+      if let bucket {
+        selectHandler(selectableIndex, allSelectableRows, listID, bucket)
+      }
+      prevSelect?()
     }
     node.action = rec
+    LoweringSession.synchronizeSupportedActions(for: &node)
   }
 
   @AppActor

@@ -185,7 +185,9 @@ internal final class CommitTableIndex {
         )
       }
       if !action.disabled, let shortcut = action.keyboardShortcut,
-        let handler = action.onPress ?? CachedSubtreeTables.firstDescendantPressAction(in: node)
+        let handler =
+          action.primaryActivationHandler
+          ?? CachedSubtreeTables.firstDescendantPressAction(in: node)
       {
         gestureHost.orderedKeyboardShortcuts.append((nodeID: id, shortcut: shortcut))
         gestureHost.shortcutActionByNodeID[id] = handler

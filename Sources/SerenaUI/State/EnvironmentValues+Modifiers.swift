@@ -432,12 +432,18 @@ package struct EnvironmentScopeView<
     let writtenKeys = scopedEnv.setTrackingKeys(keyPath, to: value)
     let (kp, val) = (keyPath, value)
     let childPath = path.child(tag: 0x0C, value: 1)
-    return session.withScopedEnvironment(
+    var lowered = session.withScopedEnvironment(
       scopedEnv,
       shadowedKeys: writtenKeys,
       apply: { $0[keyPath: kp] = val },
       body: { $0.lowerView(content, path: childPath, overlayPatch: wrappedOverlay) }
     )
+    if !scopedEnv.rawIsEnabled {
+      for idx in lowered.indices {
+        lowered[idx].environmentDisabled = true
+      }
+    }
+    return lowered
   }
 }
 

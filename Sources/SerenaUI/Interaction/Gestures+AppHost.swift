@@ -69,6 +69,7 @@ package final class ActionInteractionExtras {
   package var cursorStyle: CursorStyle?
   internal var onScrollSwipe: (@AppActor (ScrollEvent, LayoutRect) -> Bool)?
   internal var onSwipePointer: (@AppActor (PointerEvent, LayoutRect) -> Bool)?
+  internal var onSelect: (@AppActor () -> Void)?
 
   package init(
     gestures: [GestureAttachment] = [],
@@ -97,7 +98,7 @@ package final class ActionInteractionExtras {
   }
 
   package func copy() -> ActionInteractionExtras {
-    ActionInteractionExtras(
+    let clone = ActionInteractionExtras(
       gestures: gestures,
       keyboardShortcut: keyboardShortcut,
       draggable: draggable,
@@ -110,6 +111,8 @@ package final class ActionInteractionExtras {
       onScrollSwipe: onScrollSwipe,
       onSwipePointer: onSwipePointer
     )
+    clone.onSelect = onSelect
+    return clone
   }
 }
 

@@ -161,11 +161,7 @@ internal struct KeyboardRouter {
       if let inlineAction = tables.inlineLinkActionsBySemanticID[focusedID] {
         inlineAction()
       } else if let record = tables.actionsByNodeID[NodeID(focusedID.rawValue)], !record.disabled {
-        if let onPress = record.onPress {
-          onPress()
-        } else if record.textLinkRanges.count == 1, let link = record.textLinkRanges.first {
-          link.onOpen?(link.url)
-        }
+        record.primaryActivationHandler?()
       }
     case .arrowUp: stepFocus(.move(.up))
     case .arrowDown: stepFocus(.move(.down))

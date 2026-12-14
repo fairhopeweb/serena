@@ -12,6 +12,7 @@ internal struct LoweredNode {
   private static let flagExplicitlyUnfocusable: UInt8 = 1 << 0
   private static let flagFocusEffectSet: UInt8 = 1 << 1
   private static let flagFocusEffectDisabled: UInt8 = 1 << 2
+  private static let flagEnvironmentDisabled: UInt8 = 1 << 3
 
   var descriptor: NodeDescriptor {
     didSet { if subtreeCacheID != 0 { subtreeCacheID = 0 } }
@@ -71,6 +72,17 @@ internal struct LoweredNode {
         packedFlags |= Self.flagExplicitlyUnfocusable
       } else {
         packedFlags &= ~Self.flagExplicitlyUnfocusable
+      }
+    }
+  }
+
+  var environmentDisabled: Bool {
+    get { (packedFlags & Self.flagEnvironmentDisabled) != 0 }
+    set {
+      if newValue {
+        packedFlags |= Self.flagEnvironmentDisabled
+      } else {
+        packedFlags &= ~Self.flagEnvironmentDisabled
       }
     }
   }
@@ -365,7 +377,9 @@ internal final class CachedSubtreeTables {
           )
         }
         if !action.disabled, let shortcut = action.keyboardShortcut,
-          let handler = action.onPress ?? CachedSubtreeTables.firstDescendantPressAction(in: node)
+          let handler =
+            action.primaryActivationHandler
+            ?? CachedSubtreeTables.firstDescendantPressAction(in: node)
         {
           keyboardShortcuts.append((nodeID: id, shortcut: shortcut, handler: handler))
         }

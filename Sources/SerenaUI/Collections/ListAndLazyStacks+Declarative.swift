@@ -49,8 +49,9 @@ internal enum DeclarativeListHelpers {
       }
     }
     var selectableRows: [DeclarativeSelectableRow] = []
+    let listDisabled = merged.disabled || !session.environment.isEnabled
     var kids = styleDeclarativeListRows(
-      rawKids, selection: selection, listID: id, bucket: bucket,
+      rawKids, selection: selection, listID: id, listDisabled: listDisabled, bucket: bucket,
       listStyle: listStyle, containerPath: np, selectableRows: &selectableRows, session: &session
     )
     ScrollLayoutHelpers.preventScrollAxisShrink(in: &kids, axisLock: effectiveAxis)
@@ -168,6 +169,7 @@ internal enum DeclarativeListHelpers {
     _ rawKids: [LoweredNode],
     selection: DeclarativeListSelectionBridge?,
     listID: NodeID,
+    listDisabled: Bool,
     bucket: ScrollHostBucket,
     listStyle: ListStyle,
     containerPath: StructuralPath,
@@ -182,7 +184,8 @@ internal enum DeclarativeListHelpers {
     }
     let rowTotal = rawKids.reduce(0) { $0 + (isRow($1) ? 1 : 0) }
     let selectableIndexByRaw = Self.collectSelectableRows(
-      from: rawKids, isRow: isRow, selection: selection, into: &selectableRows
+      from: rawKids, isRow: isRow, selection: selection, listDisabled: listDisabled,
+      into: &selectableRows
     )
     let defaultDivVisible = listStyle != .sidebar
     let defaultDivColor = theme.palette.border.scaledOpacity(by: 0.4)
@@ -212,8 +215,8 @@ internal enum DeclarativeListHelpers {
         )
         selection?.decorateRow(
           &child, selectableIndex: selectableIndexByRaw[rawIdx],
-          allSelectableRows: selectableRows, listID: listID, bucket: bucket,
-          listStyle: listStyle, theme: theme
+          allSelectableRows: selectableRows, listID: listID, listDisabled: listDisabled,
+          bucket: bucket, listStyle: listStyle, theme: theme
         )
         let decorated = ListRowChromeHelpers.applyRowBackgroundIfNeeded(
           child,
@@ -238,12 +241,13 @@ internal enum DeclarativeListHelpers {
     from rawKids: [LoweredNode],
     isRow: (LoweredNode) -> Bool,
     selection: DeclarativeListSelectionBridge?,
+    listDisabled: Bool,
     into selectableRows: inout [DeclarativeSelectableRow]
   ) -> [Int: Int] {
     var indexByRaw: [Int: Int] = [:]
-    guard let selection else { return indexByRaw }
+    guard let selection, !listDisabled else { return indexByRaw }
     for (idx, child) in rawKids.enumerated() where isRow(child) {
-      if !child.semantic.states.contains(.disabled),
+      if DeclarativeListSelectionBridge.isRowInteractive(child),
         selection.matchesSelectable(child.selectionTag, child.descriptor.key)
       {
         indexByRaw[idx] = selectableRows.count

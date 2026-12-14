@@ -12,6 +12,8 @@ from Xlib.protocol.event import ClientMessage
 
 INBOX, DRAFT = "Serena Mail", "Compose Message"
 COMPOSE, TOGGLE, SIDEBAR = "Compose message", "Toggle sidebar", "Hide labels"
+MAILBOXES, MAIL_INBOX, ARCHIVE = "Mailboxes", "Inbox", "Archive"
+THREADS = {MAIL_INBOX: "Inbox, 8 threads", ARCHIVE: "Archive, 1 threads"}
 
 
 def require(condition, reason):
@@ -82,48 +84,98 @@ def children(node):
         yield child
 
 
+def find(root, roles):
+    pending, found = [root], {}
+    for _ in range(1024):
+        if not pending:
+            return found
+        node = pending.pop()
+        name = node.name
+        if name in roles and node.getRole() == roles[name]:
+            require(name not in found, f"duplicate {node.getRoleName()}: {name}")
+            found[name] = node
+        pending.extend(children(node))
+    raise RuntimeError("unbounded Mail accessibility tree")
+
+
+def click(node, role):
+    require(node.getRole() == role, f"unexpected role for {node.name}: {node.getRoleName()}")
+    action = node.queryAction()
+    require(action.nActions and action.getName(0) == "click", f"no click: {node.name}")
+    print(f"AT-SPI {node.getRoleName()} {node.name}: click")
+    require(action.doAction(0), "AT-SPI rejected default action")
+
+
+def frames_of(mail, x, desktop, composer, spi, GLib):
+    context = GLib.MainContext.default()
+    for _ in range(32):
+        if not context.iteration(False):
+            break
+    native = windows(x, mail.pid)
+    apps = [app for app in children(desktop) if app.get_process_id() == mail.pid]
+    detail = f"X11={list(native)}; AT-SPI apps for pid {mail.pid}={len(apps)}"
+    if not apps:
+        return None, detail
+    require(len(apps) == 1, detail)
+    frames = list(children(apps[0]))
+    titles = [frame.name for frame in frames]
+    detail += f" frames={titles}"
+    expected = [INBOX, DRAFT] if composer else [INBOX]
+    if sorted(titles) != sorted(expected) or sorted(native) != sorted(expected):
+        return None, detail
+    require(all(f.getRole() == spi.ROLE_FRAME for f in frames), f"not frames: {titles}")
+    return (native, {frame.name: frame for frame in frames}), detail
+
+
+def exercise_mailboxes(mail, x, desktop, initial, spi, GLib, transient):
+    list_roles = {n: spi.ROLE_LIST for n in (MAILBOXES, *THREADS.values())}
+    item_roles = {n: spi.ROLE_LIST_ITEM for n in (MAIL_INBOX, ARCHIVE)}
+
+    def observe(selected):
+        found, detail = frames_of(mail, x, desktop, False, spi, GLib)
+        if not found:
+            return None, detail
+        native, frames = found
+        lists = find(frames[INBOX], list_roles)
+        detail += f" lists={list(lists)}"
+        if MAILBOXES not in lists:
+            return None, detail
+        items = find(lists[MAILBOXES], item_roles)
+        states = {n: (s.contains(spi.STATE_SELECTABLE), s.contains(spi.STATE_SELECTED))
+                  for n, item in items.items() for s in (item.getState(),)}
+        detail += f" mailboxes={states}"
+        want = {n: (True, n == selected) for n in (MAIL_INBOX, ARCHIVE)}
+        if lists.keys() != {MAILBOXES, THREADS[selected]} or states != want:
+            return None, detail
+        return (native, items), detail
+
+    items = None
+    for target in (MAIL_INBOX, ARCHIVE, MAIL_INBOX):
+        if items is not None:
+            click(items[target], spi.ROLE_LIST_ITEM)
+        current, items = wait(mail, f"mailbox={target} threads={THREADS[target]!r}",
+                              lambda: observe(target), transient)
+        require(current == initial, "window changed during mailbox selection")
+
+
 def exercise(mail, x, desktop):
     import pyatspi as spi
     from gi.repository import GLib
 
-    def controls(frame):
-        pending, found = [frame], {}
-        for _ in range(1024):
-            if not pending:
-                return found
-            node = pending.pop()
-            name = node.name
-            if name in (COMPOSE, TOGGLE, SIDEBAR, "Subject", "Message body"):
-                # Ignore static field labels and the composer's like-named root group.
-                field = name in ("Subject", "Message body")
-                expected = spi.ROLE_ENTRY if field else spi.ROLE_PUSH_BUTTON
-                if node.getRole() == expected:
-                    require(name not in found, f"duplicate control: {name}")
-                    found[name] = node
-            pending.extend(children(node))
-        raise RuntimeError("unbounded Mail accessibility tree")
+    transient = (GLib.Error, error.BadWindow, IndexError)
+    # Ignore static field labels, like-named root groups, and same-name buttons/images.
+    control_roles = {
+        COMPOSE: spi.ROLE_PUSH_BUTTON, TOGGLE: spi.ROLE_PUSH_BUTTON, SIDEBAR: spi.ROLE_PUSH_BUTTON,
+        "Subject": spi.ROLE_ENTRY, "Message body": spi.ROLE_ENTRY,
+    }
 
     def snapshot(composer, sidebar):
-        context = GLib.MainContext.default()
-        for _ in range(32):
-            if not context.iteration(False):
-                break
-        native = windows(x, mail.pid)
-        apps = [app for app in children(desktop) if app.get_process_id() == mail.pid]
-        detail = f"X11={list(native)}; AT-SPI apps for pid {mail.pid}={len(apps)}"
-        if not apps:
+        found, detail = frames_of(mail, x, desktop, composer, spi, GLib)
+        if not found:
             return None, detail
-        require(len(apps) == 1, detail)
-        frames = list(children(apps[0]))
-        titles = [frame.name for frame in frames]
-        detail += f" frames={titles}"
-        expected = [INBOX, DRAFT] if composer else [INBOX]
-        if sorted(titles) != sorted(expected) or sorted(native) != sorted(expected):
-            return None, detail
-        require(all(f.getRole() == spi.ROLE_FRAME for f in frames), f"not frames: {titles}")
-        trees = {frame.name: controls(frame) for frame in frames}
-        inbox = trees[INBOX]
-        draft = trees.get(DRAFT, {})
+        native, frames = found
+        trees = {name: find(frame, control_roles) for name, frame in frames.items()}
+        inbox, draft = trees[INBOX], trees.get(DRAFT, {})
         detail += f" inbox={list(inbox)} draft={list(draft)}"
         if not {COMPOSE, TOGGLE} <= inbox.keys() or (SIDEBAR in inbox) != sidebar:
             return None, detail
@@ -133,25 +185,19 @@ def exercise(mail, x, desktop):
         return (native, inbox), detail
 
     def check(composer, sidebar=True):
-        return wait(
-            mail, f"composer={composer} sidebar={sidebar}",
-            lambda: snapshot(composer, sidebar), (GLib.Error, error.BadWindow, IndexError),
-        )
-
-    def click(button):
-        require(button.getRole() == spi.ROLE_PUSH_BUTTON, f"not a button: {button.name}")
-        action = button.queryAction()
-        require(action.nActions and action.getName(0) == "click", f"no click: {button.name}")
-        print(f"AT-SPI {button.getRoleName()} {button.name}: click")
-        require(action.doAction(0), "AT-SPI rejected default action")
+        return wait(mail, f"composer={composer} sidebar={sidebar}",
+                    lambda: snapshot(composer, sidebar), transient)
 
     initial, inbox = check(False)
+    exercise_mailboxes(mail, x, desktop, initial, spi, GLib, transient)
+    current, inbox = check(False)
+    require(current == initial, "window changed after mailbox selection")
     for cycle in range(2):
-        click(inbox[COMPOSE])
+        click(inbox[COMPOSE], spi.ROLE_PUSH_BUTTON)
         opened, inbox = check(True)
         require(opened[INBOX] == initial[INBOX], "inbox replaced")
         for visible in (False, True):
-            click(inbox[TOGGLE])
+            click(inbox[TOGGLE], spi.ROLE_PUSH_BUTTON)
             current, inbox = check(True, visible)
             require(current == opened, "window changed during sidebar action")
         if cycle == 0:

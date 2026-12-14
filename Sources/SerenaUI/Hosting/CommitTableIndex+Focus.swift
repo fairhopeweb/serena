@@ -115,7 +115,8 @@ extension CommitTableIndex {
     switch action {
     case .press, .select:
       return dispatchPressOrSelectAction(
-        nodeID: nodeID, semanticID: semanticID, notifyWake: notifyWake
+        nodeID: nodeID, semanticID: semanticID, preferSelect: action == .select,
+        notifyWake: notifyWake
       )
     case .focus:
       stepFocus(
@@ -174,31 +175,22 @@ extension CommitTableIndex {
   private func dispatchPressOrSelectAction(
     nodeID: NodeID,
     semanticID: SemanticNodeID,
+    preferSelect: Bool,
     notifyWake: () -> Void
   ) -> Bool {
-    if let inlineAction = inlineLinkActionsBySemanticID[semanticID] {
-      inlineAction()
-      notifyWake()
-      return true
-    }
-    guard let record = actionsByNodeID[nodeID], !record.disabled else { return false }
-    if let onPress = record.onPress {
-      onPress()
-      notifyWake()
-      return true
-    }
-    if record.textLinkRanges.count == 1 {
-      let link = record.textLinkRanges[0]
-      link.onOpen?(link.url)
-      notifyWake()
-      return true
-    }
-    if let multiTap = record.multiTap {
-      multiTap.action()
-      notifyWake()
-      return true
-    }
-    return false
+    let record = actionsByNodeID[nodeID].flatMap { $0.disabled ? nil : $0 }
+    let handler: (@AppActor () -> Void)? =
+      if preferSelect, let onSelect = record?.onSelect {
+        onSelect
+      } else if let inlineAction = inlineLinkActionsBySemanticID[semanticID] {
+        inlineAction
+      } else {
+        record?.primaryActivationHandler
+      }
+    guard let handler else { return false }
+    handler()
+    notifyWake()
+    return true
   }
 }
 

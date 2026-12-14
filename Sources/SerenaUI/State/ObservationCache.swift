@@ -447,6 +447,20 @@ package struct ActionRecord {
     set { ensureExtras().onSwipePointer = newValue }
   }
 
+  internal var onSelect: (@AppActor () -> Void)? {
+    get { interactionExtras?.onSelect }
+    set { ensureExtras().onSelect = newValue }
+  }
+
+  internal var primaryActivationHandler: (@AppActor () -> Void)? {
+    if let onPress { return onPress }
+    if textLinkRanges.count == 1, let link = textLinkRanges.first {
+      return { link.onOpen?(link.url) }
+    }
+    if let multiTap { return multiTap.action }
+    return onSelect
+  }
+
   private mutating func ensureExtras() -> ActionInteractionExtras {
     if interactionExtras == nil {
       let created = ActionInteractionExtras()
