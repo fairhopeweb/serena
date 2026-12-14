@@ -220,7 +220,10 @@ extension WebGPURenderer {
     switch spanPlan {
     case .singleUber(let fullRange):
       let pipe = try pipelines.uberPipeline(
-        variant: effectiveVariant, blendMode: blendMode, pinnedKind: nil)
+        variant: effectiveVariant, blendMode: blendMode, pinnedKind: nil,
+        classicRectShadowRun: (useClassicRectShadowFastPath && isMainTarget)
+          ? frame.instances.span.extracting(fullRange) : Span()
+      )
       issueInstancedDraw(pass: pass, pipeline: pipe, range: fullRange)
     case .pinnedRuns(let runs):
       for run in runs {

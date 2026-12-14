@@ -31,6 +31,12 @@ extension TiledRasterizer {
     }
   }
 
+  #if os(Windows)
+    internal static let opaqueRectRowFastPathEnabled = true
+  #else
+    internal static let opaqueRectRowFastPathEnabled = false
+  #endif
+
   static func rasterizePrimitiveOp<Target: TileTarget>(
     inst: GPUInstance,
     kind: PrimitiveKind,
@@ -41,10 +47,43 @@ extension TiledRasterizer {
     globals: GlobalsUniform,
     resources: AtlasResources,
     target: inout Target,
-    stack: inout [LocalScratch]
+    stack: inout [LocalScratch],
+    opaqueRectFastPath: Bool = TiledRasterizer.opaqueRectRowFastPathEnabled
   ) {
+    let canFastFill =
+      opaqueRectFastPath && Target.self == RGBA8StripTarget.self && stack.isEmpty
+      && kind == .rect && origin == .zero && region.x0 >= 0 && region.x0 + 1 < region.x1
+      && inst.params.x.isFinite && inst.params.x <= 0.0
+      && inst.params.z.isFinite && inst.params.z >= 0.0 && inst.params.z <= 0.5
+      && inst.fill.x.isFinite && inst.fill.y.isFinite
+      && inst.fill.z.isFinite && inst.fill.w == 1.0
+      && inst.radii.x.isFinite && inst.radii.x >= 0.0
+      && inst.radii == SIMD4(repeating: inst.radii.x)
+      && clip.fadeWidths == .zero && clip.offsets == .zero
+      && clip.stopFlags == .zero && clip.radii == nil
+    var cachedOpaque: RGBA8Pixel?
     for y in region.y0..<region.y1 {
       let wy = Float(y) + 0.5 + origin.y
+      // Uniform circular radii and hard axis-aligned clip are convex in x at fixed y, so
+      // full opaque coverage at both row endpoints proves exact full coverage across the span.
+      if canFastFill {
+        let p0 = SIMD2(Float(region.x0) + 0.5, wy)
+        let p1 = SIMD2(Float(region.x1 - 1) + 0.5, wy)
+        if UberSDF.evaluateUnclipped(
+          instance: inst, kind: .rect, at: p0, globals: globals, resources: resources
+        ) == inst.fill
+          && clip.alpha(at: p0) == 1.0
+          && UberSDF.evaluateUnclipped(
+            instance: inst, kind: .rect, at: p1, globals: globals, resources: resources
+          ) == inst.fill
+          && clip.alpha(at: p1) == 1.0
+          && target.fillOpaqueRow(
+            y: y, x0: region.x0, x1: region.x1, source: inst.fill, cached: &cachedOpaque
+          )
+        {
+          continue
+        }
+      }
       for x in region.x0..<region.x1 {
         let p = SIMD2(Float(x) + 0.5 + origin.x, wy)
         let color = UberSDF.evaluateUnclipped(

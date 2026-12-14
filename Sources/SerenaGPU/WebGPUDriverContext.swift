@@ -76,6 +76,7 @@ internal final class WebGPUContext: Sendable {
   let device: DeviceHandle
   let queue: QueueHandle
   let adapterInfo: WebGPUAdapterInfo
+  let isD3D12Backend: Bool
   let maxTextureDimension2D: Int
   let supportsDualSourceBlending: Bool
   let supportsTimestampQueries: Bool
@@ -100,7 +101,7 @@ internal final class WebGPUContext: Sendable {
     self.device = handles.device
     self.queue = handles.queue
 
-    let queriedName = Self.queryAdapterName(
+    let queriedAdapter = Self.queryAdapterInfo(
       box: box, procs: procs, adapter: handles.adapter, fallback: baseInfo.name
     )
     let maxDim = Self.queryMaxTextureDimension2D(
@@ -109,6 +110,7 @@ internal final class WebGPUContext: Sendable {
     let timestampQueries = Self.querySupportsTimestampQueries(
       box: box, procs: procs, adapter: handles.adapter
     )
+    self.isD3D12Backend = queriedAdapter.isD3D12
     self.maxTextureDimension2D = maxDim
     self.supportsDualSourceBlending = withExtendedLifetime(box) {
       unsafe procs.deviceHasFeature(handles.device.opaque, WGPUFeatureName_DualSourceBlending) != 0
@@ -116,7 +118,7 @@ internal final class WebGPUContext: Sendable {
     self.supportsTimestampQueries = timestampQueries
     self.adapterInfo = WebGPUAdapterInfo(
       backendKind: baseInfo.backendKind,
-      name: queriedName,
+      name: queriedAdapter.name,
       libraryPath: baseInfo.libraryPath,
       supportsDualSourceBlending: self.supportsDualSourceBlending,
       supportsUnifiedMemoryDirectWrite: WebGPUDynamicLoader.isUnifiedMemoryHost,

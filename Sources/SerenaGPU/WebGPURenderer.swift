@@ -22,6 +22,7 @@ internal final class WebGPURenderer {
   let resources: WebGPUResourcePool
   let uniformArena: FrameUniformArena
   var validateSwapchainFrames = false
+  var useClassicRectShadowFastPath: Bool
   var effectRegistry: EffectRegistry?
   var failedCustomEffectKeys: Set<String> = []
   var failedCustomEffectCount: Int { failedCustomEffectKeys.count }
@@ -36,6 +37,7 @@ internal final class WebGPURenderer {
 
   init(context: WebGPUContext) throws(SerenaGPUError) {
     self.context = context
+    self.useClassicRectShadowFastPath = context.isD3D12Backend
     self.pipelines = try WebGPUPipelineCache(context: context)
     self.resources = try WebGPUResourcePool(context: context)
     self.uniformArena = try FrameUniformArena(context: context, owner: resources.owner)

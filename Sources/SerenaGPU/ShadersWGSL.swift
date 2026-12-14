@@ -24,8 +24,8 @@ package enum ShadersWGSL {
   /// Fragment entry header renamed when composing the dual-source LCD variant.
   package static let fragmentEntryDecl = "@fragment\nfn fs(i: Out) -> @location(0) vec4<f32> {"
 
-  /// Shared soft-edge fade, rounded, and Apple continuous squircle clip math (`clip.wgsl`).
-  package static let clipWGSL = #"""
+  /// Shared rounded and Apple continuous squircle SDF math (`sd_continuous`, `sd_rounded`).
+  static let roundedSDFWGSL = #"""
     const CONTINUOUS_K: f32 = 1.52866483;
 
     fn sd_continuous(p: vec2<f32>, half: vec2<f32>, r: f32) -> f32 {
@@ -56,7 +56,12 @@ package enum ShadersWGSL {
       let q = abs(p) - half + vec2<f32>(r);
       return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0))) - r;
     }
+    """#
 
+  /// Shared soft-edge fade, rounded, and Apple continuous squircle clip math (`clip.wgsl`).
+  package static let clipWGSL = "\(roundedSDFWGSL)\n\n\(clipFadeWGSL)"
+
+  private static let clipFadeWGSL = #"""
     fn ramp(d: f32, fade: f32) -> f32 {
       if (fade == 0.0) {
         return clamp(d + 0.5, 0.0, 1.0);
@@ -325,6 +330,13 @@ package enum ShaderComposer {
   /// Classic uber-quad WGSL (`clipWGSL` + `uberBaseWGSL`, bindings 0..3, no outline store).
   package static func classicWGSL() -> String {
     "\(ShadersWGSL.clipWGSL)\n\(ShadersWGSL.uberBaseWGSL)"
+  }
+
+  /// Compact classic WGSL for eligible mixed `.rect`/`.shadow` runs (no textures, no fade,
+  /// simple axis-aligned clip).
+  internal static func classicRectShadowWGSL() -> String {
+    "\(ShadersWGSL.roundedSDFWGSL)\n\(ShadersWGSL.uberVertexWGSL)\n"
+      + "\(ShadersWGSL.uberMathWGSL)\n\(ShadersWGSL.classicRectShadowFragmentWGSL)"
   }
 
   /// Windfoil uber-quad WGSL (`clipWGSL` + `uberBaseWGSL` with outline branch + `outlineWGSL`).

@@ -3,9 +3,20 @@ package import SerenaRender
 internal protocol TileTarget {
   mutating func blendPixel(x: Int, y: Int, source: SIMD4<Float>)
   mutating func blendDstIn(x: Int, y: Int, alpha: Float)
+  mutating func fillOpaqueRow(
+    y: Int, x0: Int, x1: Int, source: SIMD4<Float>, cached: inout RGBA8Pixel?
+  ) -> Bool
 }
 
-private struct RGBA8StripTarget: TileTarget {
+extension TileTarget {
+  mutating func fillOpaqueRow(
+    y: Int, x0: Int, x1: Int, source: SIMD4<Float>, cached: inout RGBA8Pixel?
+  ) -> Bool {
+    false
+  }
+}
+
+internal struct RGBA8StripTarget: TileTarget {
   var framebuffer: RGBA8Framebuffer
   let stripOriginY: Int
   let srgbTarget: Bool
@@ -16,6 +27,24 @@ private struct RGBA8StripTarget: TileTarget {
 
   mutating func blendDstIn(x: Int, y: Int, alpha: Float) {
     framebuffer.blendDstIn(x: x, y: y - stripOriginY, alpha: alpha, srgbTarget: srgbTarget)
+  }
+
+  mutating func fillOpaqueRow(
+    y: Int, x0: Int, x1: Int, source: SIMD4<Float>, cached: inout RGBA8Pixel?
+  ) -> Bool {
+    let rowY = y - stripOriginY
+    guard rowY >= 0 && rowY < framebuffer.height && x0 >= 0 && x1 <= framebuffer.width && x0 < x1
+    else {
+      return false
+    }
+    let pixel =
+      cached
+      ?? (srgbTarget ? RGBA8Framebuffer.encodeSRGB(source) : RGBA8Framebuffer.quantizeRaw(source))
+    cached = pixel
+    for x in x0..<x1 {
+      framebuffer.setPixel(x: x, y: rowY, pixel)
+    }
+    return true
   }
 }
 

@@ -14,6 +14,7 @@ internal struct UberPipelineKey: Hashable, Sendable {
   let blendMode: WebGPUBlendMode
   let pinnedKind: PrimitiveKind?
   let formatRaw: UInt32
+  var classicRectShadow: Bool = false
 }
 
 /// `@safe` cache of WebGPU bind group layouts, pipeline layouts, shader modules, samplers, and
@@ -44,8 +45,8 @@ internal final class WebGPUPipelineCache {
   let effectLayout: PipelineLayoutHandle
 
   // Cached modules and pipelines
-  private var shaderModules: [String: ShaderModuleHandle] = [:]
-  private var uberPipelines: [UberPipelineKey: RenderPipelineHandle] = [:]
+  private(set) var shaderModules: [String: ShaderModuleHandle] = [:]
+  private(set) var uberPipelines: [UberPipelineKey: RenderPipelineHandle] = [:]
   private var backdropDownPipeline: RenderPipelineHandle?
   private var backdropUpPipeline: RenderPipelineHandle?
   private var backdropCompositePipeline: RenderPipelineHandle?
@@ -214,6 +215,9 @@ extension WebGPUPipelineCache {
     if context.supportsDualSourceBlending {
       shaders.append(("lcdDualSource", ShaderComposer.lcdDualSourceWGSL()))
     }
+    if context.isD3D12Backend {
+      shaders.append(("classicRectShadow", ShaderComposer.classicRectShadowWGSL()))
+    }
     var validated: [String] = []
     validated.reserveCapacity(shaders.count)
     for (name, code) in shaders {
@@ -238,39 +242,84 @@ extension WebGPUPipelineCache {
     }
   }
 
+  static func isClassicRectShadowRun(_ instances: Span<GPUInstance>) -> Bool {
+    guard !instances.isEmpty else { return false }
+    for idx in 0..<instances.count {
+      let inst = instances[idx]
+      let kind = inst.params.y
+      if (kind != PrimitiveKind.rect.shaderValue && kind != PrimitiveKind.shadow.shaderValue)
+        || inst.fade != .zero
+      {
+        return false
+      }
+    }
+    return true
+  }
+
   func uberPipeline(
     variant: ActiveUberVariant,
     blendMode: WebGPUBlendMode,
     pinnedKind: PrimitiveKind?,
-    targetFormat: WGPUTextureFormat = WGPUTextureFormat_RGBA16Float
+    targetFormat: WGPUTextureFormat = WGPUTextureFormat_RGBA16Float,
+    classicRectShadowRun: Span<GPUInstance> = Span()
   ) throws(SerenaGPUError) -> RenderPipelineHandle {
     let effectiveVariant: ActiveUberVariant =
       (variant == .lcdDualSource && blendMode != .dualSourceLCD) ? .windfoil : variant
     let effectivePinned =
       (effectiveVariant == .windfoil && blendMode == .sourceOver) ? pinnedKind : nil
-    let key = UberPipelineKey(
+    let baseKey = UberPipelineKey(
       variant: effectiveVariant,
       blendMode: blendMode,
       pinnedKind: effectivePinned,
       formatRaw: UInt32(truncatingIfNeeded: targetFormat.rawValue)
     )
-    if let existing = uberPipelines[key] {
+    // Full cached pipeline takes precedence; avoids compact builds after general or fallback.
+    if let existing = uberPipelines[baseKey] {
       return existing
     }
-    let module = try uberShaderModule(variant: effectiveVariant, pinnedKind: effectivePinned)
-    let layout = effectiveVariant == .classic ? uberClassicLayout : uberWindfoilLayout
-    let pipeline = try unsafe buildInstancedPipeline(
-      label: "serena.pipe.uber.\(effectiveVariant).\(blendMode)",
+    var key = baseKey
+    if effectiveVariant == .classic,
+      blendMode == .sourceOver,
+      Self.isClassicRectShadowRun(classicRectShadowRun)
+    {
+      key.classicRectShadow = true
+      if let existing = uberPipelines[key] {
+        return existing
+      }
+    }
+    let pipeline: RenderPipelineHandle
+    if key.classicRectShadow {
+      do {
+        pipeline = try buildUberPipeline(key: key, targetFormat: targetFormat)
+      } catch {
+        key = baseKey
+        pipeline = try buildUberPipeline(key: key, targetFormat: targetFormat)
+      }
+    } else {
+      pipeline = try buildUberPipeline(key: key, targetFormat: targetFormat)
+    }
+    uberPipelines[key] = pipeline
+    return pipeline
+  }
+
+  private func buildUberPipeline(
+    key: UberPipelineKey,
+    targetFormat: WGPUTextureFormat
+  ) throws(SerenaGPUError) -> RenderPipelineHandle {
+    let module = try uberShaderModule(
+      variant: key.variant, pinnedKind: key.pinnedKind, classicRectShadow: key.classicRectShadow)
+    let layout = key.variant == .classic ? uberClassicLayout : uberWindfoilLayout
+    let tag = key.classicRectShadow ? "classicRectShadow" : "\(key.variant)"
+    return try unsafe buildInstancedPipeline(
+      label: "serena.pipe.uber.\(tag).\(key.blendMode)",
       layout: layout,
       module: module,
       vertexEntry: "vs",
       fragmentEntry: "fs",
       attributes: unsafe Self.uberInstanceAttributes(),
       targetFormat: targetFormat,
-      blendMode: blendMode
+      blendMode: key.blendMode
     )
-    uberPipelines[key] = pipeline
-    return pipeline
   }
 
   func backdropDown() throws(SerenaGPUError) -> RenderPipelineHandle {
@@ -418,8 +467,13 @@ extension WebGPUPipelineCache {
 
   private func uberShaderModule(
     variant: ActiveUberVariant,
-    pinnedKind: PrimitiveKind?
+    pinnedKind: PrimitiveKind?,
+    classicRectShadow: Bool
   ) throws(SerenaGPUError) -> ShaderModuleHandle {
+    if classicRectShadow {
+      return try shaderModule(
+        key: "classicRectShadow", wgsl: ShaderComposer.classicRectShadowWGSL())
+    }
     if variant == .windfoil, let kind = pinnedKind,
       let code = ShaderComposer.pinnedKindWGSL(for: kind)
     {

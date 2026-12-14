@@ -1,6 +1,34 @@
 extension ShadersWGSL {
   /// Uber-quad fragment entry implementing all renderable `PrimitiveKind` branches.
-  static let uberFragmentWGSL = #"""
+  static let uberFragmentWGSL =
+    "\(uberFragmentHeadWGSL)\n\(rectShadowFragmentWGSL) \(uberFragmentTailWGSL)"
+
+  /// Compact classic fragment entry reusing the shared `.rect`/`.shadow` branches with simple
+  /// axis-aligned clip and no fade or texture reads.
+  static let classicRectShadowFragmentWGSL = """
+    @fragment
+    fn fs(i: Out) -> @location(0) vec4<f32> {
+      let kind = i.params.y;
+      let screen = i.pos.xy + projection.xy;
+      let half = i.rect.zw * 0.5;
+      let center = i.rect.xy + half;
+      var col = vec4<f32>(0.0);
+    \(rectShadowFragmentWGSL)
+      let hard = clamp(
+        vec4<f32>(screen - i.clip.xy, i.clip.zw - screen) + vec4<f32>(0.5),
+        vec4<f32>(0.0),
+        vec4<f32>(1.0),
+      );
+      let source = col * (hard.x * hard.y * hard.z * hard.w);
+      let flat_fill = kind == 0.0 && i.params.x == 0.0 && i.fill.a > 0.0 && i.fill.a < 1.0;
+      if (g.flags.y > 0.5 && projection.z == 0.0 && flat_fill) {
+        return round(clamp(source, vec4<f32>(0.0), vec4<f32>(1.0)) * 255.0) / 255.0;
+      }
+      return source;
+    }
+    """
+
+  private static let uberFragmentHeadWGSL = #"""
     const PINNED_KIND: f32 = -1.0;
 
     fn fragment_kind(i: Out) -> f32 {
@@ -63,6 +91,9 @@ extension ShadersWGSL {
       let half = i.rect.zw * 0.5;
       let center = i.rect.xy + half;
       var col = vec4<f32>(0.0);
+    """#
+
+  static let rectShadowFragmentWGSL = #"""
       if (kind < 0.5) {
         let d = sd_rounded(screen - center, half, i.radii);
         let soft = max(i.params.z, 0.5);
@@ -101,7 +132,11 @@ extension ShadersWGSL {
           let hd = sd_rounded(screen - (i.rect.xy + i.uv.xy + hole), hole, vec4<f32>(i.radii.w));
           col = col * clamp(0.5 + hd, 0.0, 1.0);
         }
-      } else if (kind > 6.5) {
+      }
+    """#
+
+  private static let uberFragmentTailWGSL = #"""
+    else if (kind > 6.5) {
         let d = sd_rounded(screen - center, half, i.radii);
         if (kind > 10.5) {
           let soft = max(i.params.z, 0.5);

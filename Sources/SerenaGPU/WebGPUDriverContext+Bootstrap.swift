@@ -225,24 +225,26 @@ extension WebGPUContext {
     return (nil, snap.message.isEmpty ? "status=\(snap.status.rawValue)" : snap.message)
   }
 
-  internal static func queryAdapterName(
+  internal static func queryAdapterInfo(
     box: WebGPULibraryBox,
     procs: WebGPUNativeProcs,
     adapter: AdapterHandle,
     fallback: String
-  ) -> String {
+  ) -> (name: String, isD3D12: Bool) {
     withExtendedLifetime(box) {
       var info = unsafe WGPUAdapterInfo()
       guard unsafe procs.adapterGetInfo(adapter.opaque, &info) == WGPUStatus_Success else {
-        return fallback
+        return (fallback, false)
       }
       defer { unsafe procs.adapterInfoFreeMembers(info) }
+      let backend = unsafe info.backendType
+      let isD3D12 = backend == WGPUBackendType_D3D12
       let deviceName = unsafe WGPUStringBridge.toSwiftString(info.device)
       let desc = unsafe WGPUStringBridge.toSwiftString(info.description)
-      let backendLabel = Self.backendTypeName(unsafe info.backendType)
-      if !deviceName.isEmpty { return "\(deviceName) (\(backendLabel))" }
-      if !desc.isEmpty { return "\(desc) (\(backendLabel))" }
-      return "\(fallback) (\(backendLabel))"
+      let backendLabel = Self.backendTypeName(backend)
+      if !deviceName.isEmpty { return ("\(deviceName) (\(backendLabel))", isD3D12) }
+      if !desc.isEmpty { return ("\(desc) (\(backendLabel))", isD3D12) }
+      return ("\(fallback) (\(backendLabel))", isD3D12)
     }
   }
 
