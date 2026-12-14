@@ -429,4 +429,32 @@ struct IMEFocusReconciliationTests {
     _ = await host.commit(at: 0.6)
     #expect(host.focusedNodeID == nil && host.activeTextInputSession == .inactive)
   }
+
+  @Test("PreCommitFocusSnapshot.isRowRemoved honors container setSize and children truth table")
+  func isRowRemovedContainerTruthTable() {
+    let containerID = NodeID(10)
+    let semanticContainerID = SemanticNodeID(containerID.rawValue)
+    let childID = SemanticNodeID(40)
+    let snapshot = PreCommitFocusSnapshot(
+      nodeID: SemanticNodeID(30), virtualScrollContainerID: containerID,
+      rowNodeID: SemanticNodeID(20), rowIdentity: nil, isReadOnly: false,
+      focusTarget: .focused(nodeID: SemanticNodeID(30), scopeID: nil), action: nil,
+      statePath: nil, focusRegistrations: []
+    )
+    let scrollHost = ScrollHostBucket()
+    let child = SemanticNode(id: childID, role: .listItem)
+    let cases: [(setSize: Int?, hasChildren: Bool, expected: Bool)] = [
+      (0, false, true), (0, true, true), (1, false, false),
+      (1, true, false), (nil, false, true), (nil, true, false),
+    ]
+    for entry in cases {
+      let container = SemanticNode(
+        id: semanticContainerID, role: .list, setSize: entry.setSize,
+        children: entry.hasChildren ? [childID] : []
+      )
+      let nodes = entry.hasChildren ? [container, child] : [container]
+      let tree = SemanticTree(rootID: semanticContainerID, nodeList: nodes)
+      #expect(snapshot.isRowRemoved(in: tree, scrollHost: scrollHost) == entry.expected)
+    }
+  }
 }

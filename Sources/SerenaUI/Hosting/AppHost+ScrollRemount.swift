@@ -64,7 +64,10 @@ internal struct PreCommitFocusSnapshot {
     }
     let containerID = SemanticNodeID(virtualScrollContainerID.rawValue)
     guard let container = builtTree.node(for: containerID) else { return true }
-    return container.setSize == 0 || (container.setSize == nil && container.children.isEmpty)
+    if let size = container.setSize {
+      return size == 0
+    }
+    return container.children.isEmpty
   }
 }
 
