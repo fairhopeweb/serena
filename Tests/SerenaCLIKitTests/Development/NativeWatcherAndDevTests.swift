@@ -236,30 +236,42 @@ struct NativeWatcherAndDevTests {
       case stillTracked(iteration: Int, count: Int)
       case descriptorMismatch(iteration: Int, before: Int, after: Int)
     }
-    #if canImport(Darwin) || os(Linux)
-      let before = try Phase45WatcherFS.openFileDescriptorCount()
-    #endif
-    for iteration in 1...20 {
+    func runBurst(iteration: Int, baseline: Int?) throws {
       let burst = NativeFileWatcher(roots: [root], debounceMs: 10)
       #if canImport(Darwin) || os(Linux)
         let armed = try Phase45WatcherFS.openFileDescriptorCount()
         let watched = burst.watchedDescriptorCount
-        guard !burst.isPollingFallbackActive, watched > 0, armed > before else {
+        let floor = baseline ?? 0
+        guard !burst.isPollingFallbackActive, watched > 0, armed > floor else {
           throw Failure.notArmed(
             iteration: iteration, backend: burst.backend.rawValue, watched: watched,
-            before: before, armed: armed)
+            before: floor, armed: armed)
         }
       #endif
       burst.stop()
       #if canImport(Darwin) || os(Linux)
-        let after = try Phase45WatcherFS.openFileDescriptorCount()
-        guard after == before else {
-          throw Failure.descriptorMismatch(iteration: iteration, before: before, after: after)
+        if let baseline {
+          let after = try Phase45WatcherFS.openFileDescriptorCount()
+          guard after == baseline else {
+            throw Failure.descriptorMismatch(iteration: iteration, before: baseline, after: after)
+          }
         }
       #endif
-      guard burst.openOSDescriptorCount == 0 else {
-        throw Failure.stillTracked(iteration: iteration, count: burst.openOSDescriptorCount)
+      let open = burst.openOSDescriptorCount
+      guard burst.watchedDescriptorCount == 0, open == 0 else {
+        throw Failure.stillTracked(
+          iteration: iteration, count: max(burst.watchedDescriptorCount, open))
       }
+    }
+    // Warm up lazy runtime descriptors with one full watcher lifecycle before the baseline.
+    try runBurst(iteration: 0, baseline: nil)
+    #if canImport(Darwin) || os(Linux)
+      let before = try Phase45WatcherFS.openFileDescriptorCount()
+    #else
+      let before: Int? = nil
+    #endif
+    for iteration in 1...20 {
+      try runBurst(iteration: iteration, baseline: before)
     }
   }
 
