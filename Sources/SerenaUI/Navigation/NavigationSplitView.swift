@@ -89,9 +89,10 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>:
     let theme = session.environment.theme
     let viewportWidth = session.environment.viewportSize.x
     let splitStyle = session.environment.navigationSplitViewStyle
-    let layoutDirection = session.environment.layoutDirection
     let nodePath = session.resolvePath(path, key: overlayPatch?.id)
-    let state = retainState(at: nodePath.child(tag: 0x61, value: 0), in: &session)
+    let state = session.retainStateObject(at: nodePath.child(tag: 0x61, value: 0)) {
+      SplitViewColumnState()
+    }
 
     let activeVisibility = columnVisibility?.wrappedValue ?? state.internalVisibility
     let layout = resolvedColumnVisibility(
@@ -131,7 +132,7 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>:
       lowerColumnsRow(
         showSidebar: layout.showSidebar, showContent: isThreeColumn && layout.showContent,
         viewportWidth: viewportWidth, state: state, theme: theme,
-        layoutDirection: layoutDirection, nodePath: nodePath, in: &session
+        nodePath: nodePath, in: &session
       )
     )
 
@@ -183,20 +184,19 @@ extension NavigationSplitView {
     viewportWidth: Float,
     state: SplitViewColumnState,
     theme: Theme,
-    layoutDirection: LayoutDirection,
     nodePath: StructuralPath,
     in session: inout LoweringSession
   ) -> LoweredNode {
     let sbLowered = lowerOptionalColumn(
       sidebar, isVisible: showSidebar, fallbackIdeal: sidebarWidth,
       defaultMin: Self.defaultSidebarMin, defaultMax: Self.defaultSidebarMax,
-      draggedWidth: state.draggedSidebarWidth, path: nodePath.child(tag: 0x61, value: 2),
+      draggedWidth: state.sidebar.size, path: nodePath.child(tag: 0x61, value: 2),
       in: &session
     )
     let ctLowered = lowerOptionalColumn(
       content, isVisible: showContent, fallbackIdeal: contentWidth,
       defaultMin: Self.defaultContentMin, defaultMax: Self.defaultContentMax,
-      draggedWidth: state.draggedContentWidth, path: nodePath.child(tag: 0x61, value: 5),
+      draggedWidth: state.content.size, path: nodePath.child(tag: 0x61, value: 5),
       in: &session
     )
     let metrics = SplitColumnViewportMath.resolve(
@@ -214,7 +214,7 @@ extension NavigationSplitView {
           dragMax: metrics.sidebarDragMax, background: theme.palette.surfaceSubtle,
           baseTag: 2, isSidebar: true
         ),
-        state: state, theme: theme, layoutDirection: layoutDirection,
+        state: state,
         nodePath: nodePath, into: &rowChildren, in: session
       )
     }
@@ -227,7 +227,7 @@ extension NavigationSplitView {
           dragMax: metrics.contentDragMax, background: theme.palette.surface,
           baseTag: 5, isSidebar: false
         ),
-        state: state, theme: theme, layoutDirection: layoutDirection,
+        state: state,
         nodePath: nodePath, into: &rowChildren, in: session
       )
     }
@@ -272,8 +272,6 @@ extension NavigationSplitView {
     paneChildren: [LoweredNode],
     config: ResizableColumnConfig,
     state: SplitViewColumnState,
-    theme: Theme,
-    layoutDirection: LayoutDirection,
     nodePath: StructuralPath,
     into rowChildren: inout [LoweredNode],
     in session: LoweringSession
@@ -288,46 +286,13 @@ extension NavigationSplitView {
         in: session
       )
     )
-    let isSidebar = config.isSidebar
     rowChildren.append(
-      SplitColumnDivider.lower(
-        id: config.dividerID,
-        currentWidth: config.renderedWidth,
-        minWidth: config.dragMin,
-        maxWidth: config.dragMax,
-        layoutDirection: layoutDirection,
-        onDragStart: { startX, originW in
-          guard startX.isFinite && originW.isFinite else { return }
-          if isSidebar {
-            guard state.sidebarDragStartX == nil else { return }
-            state.sidebarDragStartX = startX
-            state.sidebarDragOriginWidth = originW
-          } else {
-            guard state.contentDragStartX == nil else { return }
-            state.contentDragStartX = startX
-            state.contentDragOriginWidth = originW
-          }
-        },
-        onDragMove: { currentX, minW, maxW, dir in
-          let startX = isSidebar ? state.sidebarDragStartX : state.contentDragStartX
-          guard let startX, currentX.isFinite, minW.isFinite, maxW.isFinite else { return }
-          let originW = isSidebar ? state.sidebarDragOriginWidth : state.contentDragOriginWidth
-          let rawDelta = dir == .rightToLeft ? (startX - currentX) : (currentX - startX)
-          guard rawDelta.isFinite && abs(rawDelta) > 0 else { return }
-          let next = min(max(originW + rawDelta, minW), maxW)
-          if isSidebar {
-            if state.draggedSidebarWidth != next { state.draggedSidebarWidth = next }
-          } else {
-            if state.draggedContentWidth != next { state.draggedContentWidth = next }
-          }
-        },
-        onDragEnd: {
-          if isSidebar { state.sidebarDragStartX = nil } else { state.contentDragStartX = nil }
-        },
-        theme: theme,
+      SplitDivider.lower(
+        id: config.dividerID, axis: .horizontal,
+        state: config.isSidebar ? state.sidebar : state.content,
+        size: config.renderedWidth, limits: config.dragMin...config.dragMax,
         path: nodePath.child(tag: 0x61, value: config.baseTag + 2),
-        provenance: provenance,
-        in: session
+        provenance: provenance, in: session
       )
     )
   }
@@ -425,30 +390,6 @@ extension NavigationSplitView {
 }
 
 extension NavigationSplitView {
-  @AppActor
-  private func retainState(
-    at statePath: StructuralPath,
-    in session: inout LoweringSession
-  ) -> SplitViewColumnState {
-    if !session.isCommit {
-      return session.cache.viewStateStore.existingEntry(
-        as: SplitViewColumnState.self, at: statePath, slot: 0
-      ) ?? SplitViewColumnState()
-    }
-    session.visitedStatePaths.insert(statePath)
-    if !session.collectedStatePathsStack.isEmpty {
-      session.collectedStatePathsStack[session.collectedStatePathsStack.count - 1].append(statePath)
-    }
-    if let existing = session.cache.viewStateStore.existingEntry(
-      as: SplitViewColumnState.self, at: statePath, slot: 0
-    ) {
-      return existing
-    }
-    let created = SplitViewColumnState()
-    session.cache.viewStateStore.storeEntry(created, at: statePath, slot: 0)
-    return created
-  }
-
   @AppActor
   private func splitHeaderBar(
     showSidebar: Bool,

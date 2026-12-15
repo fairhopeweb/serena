@@ -86,6 +86,12 @@ internal final class CommitTableIndex {
     var stack: [(node: LoweredNode, isMask: Bool)] = [(rootNode, false)]
     while let current = stack.popLast() {
       let node = current.node
+      if let page = node.extras?.inactivePage {
+        directLiveNodeIDs.append(contentsOf: page.liveIDs)
+        for entry in page.lifecycles { lifecycle.record(nodeID: entry.nodeID, spec: entry.spec) }
+        if !current.isMask { nativeSurfaceState.mountedSurfaces.append(contentsOf: page.surfaces) }
+        continue
+      }
       let token = node.subtreeCacheID
       if !current.isMask && token != 0, let tables = subtreeCache.tablesByToken[token] {
         if currentTokenSet.insert(token).inserted {
@@ -186,9 +192,7 @@ internal final class CommitTableIndex {
         treeHasFocusableOrModal = true
       }
       if let reorderItem = action.reorderItem {
-        gestureHost.reorderItemsByContainerID[reorderItem.containerID, default: []].append(
-          (nodeID: id, index: reorderItem.index)
-        )
+        gestureHost.reorderItemsByContainerID[reorderItem.containerID, default: []].append(id)
       }
       if !action.disabled, let shortcut = action.keyboardShortcut,
         let handler =
@@ -258,9 +262,7 @@ internal final class CommitTableIndex {
       gestureHost.reorderContainersByID[entry.containerID] = entry.spec
     }
     for entry in tables.reorderItems {
-      gestureHost.reorderItemsByContainerID[entry.containerID, default: []].append(
-        (nodeID: entry.nodeID, index: entry.index)
-      )
+      gestureHost.reorderItemsByContainerID[entry.containerID, default: []].append(entry.nodeID)
     }
     for entry in tables.keyboardShortcuts {
       gestureHost.orderedKeyboardShortcuts.append((nodeID: entry.nodeID, shortcut: entry.shortcut))

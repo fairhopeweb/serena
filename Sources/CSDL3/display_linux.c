@@ -7,6 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+typedef void (*SignalHandler)(void *, const char *, const char *, const char *, const char *,
+                              void *, void *);
+
 /* Optional GIO. Isolate the settings subscriptions on a private thread-default main
  * context so neither SDL nor an embedded toolkit has to dispatch these signals. */
 typedef struct {
@@ -28,6 +31,18 @@ typedef struct {
   int (*g_main_context_iteration)(void *, int);
   void (*g_main_context_wakeup)(void *);
   void (*g_main_context_unref)(void *);
+  void *(*g_cancellable_new)(void);
+  void (*g_cancellable_cancel)(void *);
+  void *(*g_dbus_connection_new_for_address_sync)(const char *, unsigned, void *, void *, void **);
+  unsigned (*g_dbus_connection_signal_subscribe)(
+      void *, const char *, const char *, const char *, const char *, const char *, unsigned,
+      SignalHandler, void *, void (*)(void *));
+  void (*g_dbus_connection_signal_unsubscribe)(void *, unsigned);
+  const char *(*g_variant_get_type_string)(void *);
+  void *(*g_variant_get_child_value)(void *, size_t);
+  int (*g_variant_get_boolean)(void *);
+  int (*g_variant_lookup)(void *, const char *, const char *, ...);
+  void (*g_variant_unref)(void *);
 } SettingsFunctions;
 
 static SettingsFunctions gio;
@@ -56,6 +71,16 @@ static void load_settings(void) {
   LOAD(g_main_context_iteration);
   LOAD(g_main_context_wakeup);
   LOAD(g_main_context_unref);
+  LOAD(g_cancellable_new);
+  LOAD(g_cancellable_cancel);
+  LOAD(g_dbus_connection_new_for_address_sync);
+  LOAD(g_dbus_connection_signal_subscribe);
+  LOAD(g_dbus_connection_signal_unsubscribe);
+  LOAD(g_variant_get_type_string);
+  LOAD(g_variant_get_child_value);
+  LOAD(g_variant_get_boolean);
+  LOAD(g_variant_lookup);
+  LOAD(g_variant_unref);
 #undef LOAD
   available = true;
 }
@@ -69,6 +94,9 @@ typedef struct {
 typedef struct {
   Group ui, accessibility, apps;
   void *context;
+  void *cancellable;
+  bool displayOff;
+  unsigned subscriptions; /* listener-thread context owns registration and destruction */
   pthread_t thread;
   atomic_bool stopped;
   uintptr_t token;
@@ -107,7 +135,8 @@ static SerenaDisplayOptions snapshot(Observer *o) {
   return (SerenaDisplayOptions){
     !flag(o->ui, "enable-animations", true),
     contrast || flag(o->accessibility, "reduce-transparency", false),
-    contrast, flag(o->apps, "screen-reader-enabled", false), accent(o->ui)
+    contrast, flag(o->apps, "screen-reader-enabled", false), accent(o->ui),
+    SERENA_DISPLAY_OPTIONS_CHANGED
   };
 }
 
@@ -142,11 +171,87 @@ static void unsubscribe(Group g) {
 
 static void destroy(Observer *o);
 
+typedef struct {
+  void *bus;
+  unsigned subscription;
+} PowerSource;
+
+static void power_signal(void *connection, const char *sender, const char *path,
+                         const char *interface, const char *signal, void *parameters, void *user) {
+  (void)connection;
+  (void)sender;
+  (void)path;
+  (void)interface;
+  Observer *o = user;
+  if (atomic_load(&o->stopped)) return;
+  const char *type = gio.g_variant_get_type_string(parameters);
+  if (!strcmp(signal, "PrepareForSleep") && !strcmp(type, "(b)")) {
+    void *sleep = gio.g_variant_get_child_value(parameters, 0);
+    bool resumed = !gio.g_variant_get_boolean(sleep);
+    gio.g_variant_unref(sleep);
+    if (resumed) o->changed(o->token, (SerenaDisplayOptions){.event = SERENA_SYSTEM_WAKE});
+  } else if (!strcmp(signal, "PropertiesChanged") && !strcmp(type, "(sa{sv}as)")) {
+    void *properties = gio.g_variant_get_child_value(parameters, 1);
+    int32_t mode;
+    if (gio.g_variant_lookup(properties, "PowerSaveMode", "i", &mode)) {
+      /* Mutter reports 0 for on, 1 through 3 for standby, suspend or off, and -1 for unknown. */
+      bool resumed = o->displayOff && mode == 0;
+      o->displayOff = mode >= 1 && mode <= 3;
+      if (resumed) o->changed(o->token, (SerenaDisplayOptions){.event = SERENA_DISPLAYS_DID_WAKE});
+    }
+    gio.g_variant_unref(properties);
+  }
+}
+
+static void subscription_destroyed(void *user) {
+  Observer *o = user;
+  --o->subscriptions;
+}
+
+static PowerSource power_source(Observer *o, const char *address, const char *sender,
+                                const char *interface, const char *signal, const char *path,
+                                const char *arg0) {
+  PowerSource source = {0};
+  if (!address || !*address || atomic_load(&o->stopped)) return source;
+  enum { AUTHENTICATION_CLIENT = 1, MESSAGE_BUS_CONNECTION = 8 };
+  source.bus = gio.g_dbus_connection_new_for_address_sync(
+      address, AUTHENTICATION_CLIENT | MESSAGE_BUS_CONNECTION, NULL, o->cancellable, NULL);
+  if (source.bus) {
+    source.subscription = gio.g_dbus_connection_signal_subscribe(
+        source.bus, sender, interface, signal, path, arg0, 0, power_signal, o,
+        subscription_destroyed);
+    if (source.subscription) ++o->subscriptions;
+  }
+  return source;
+}
+
+static void unsubscribe_source(PowerSource source) {
+  if (source.subscription) {
+    gio.g_dbus_connection_signal_unsubscribe(source.bus, source.subscription);
+  }
+}
+
 static void *dispatch(void *user) {
   Observer *o = user;
   gio.g_main_context_push_thread_default(o->context);
   if (o->report_initial && !atomic_load(&o->stopped)) o->changed(o->token, o->previous);
+  const char *systemBus = getenv("DBUS_SYSTEM_BUS_ADDRESS");
+  if (!systemBus) systemBus = "unix:path=/run/dbus/system_bus_socket";
+  PowerSource system = power_source(
+      o, systemBus, "org.freedesktop.login1", "org.freedesktop.login1.Manager",
+      "PrepareForSleep", "/org/freedesktop/login1", NULL);
+  PowerSource display = power_source(
+      o, getenv("DBUS_SESSION_BUS_ADDRESS"), "org.gnome.Mutter.DisplayConfig",
+      "org.freedesktop.DBus.Properties", "PropertiesChanged", "/org/gnome/Mutter/DisplayConfig",
+      "org.gnome.Mutter.DisplayConfig");
   while (!atomic_load(&o->stopped)) gio.g_main_context_iteration(o->context, 1);
+  /* GIO may still own queued signal deliveries after unsubscribe. No callbacks reach
+   * Swift once stopped, but keep this thread-default context alive for both destroy notifiers. */
+  unsubscribe_source(display);
+  unsubscribe_source(system);
+  while (o->subscriptions) gio.g_main_context_iteration(o->context, 1);
+  if (display.bus) gio.g_object_unref(display.bus);
+  if (system.bus) gio.g_object_unref(system.bus);
   gio.g_main_context_pop_thread_default(o->context);
   if (o->dispose_on_exit) destroy(o);
   return NULL;
@@ -156,6 +261,7 @@ static void destroy(Observer *o) {
   unsubscribe(o->ui);
   unsubscribe(o->accessibility);
   unsubscribe(o->apps);
+  gio.g_object_unref(o->cancellable);
   gio.g_main_context_unref(o->context);
   free(o);
 }
@@ -166,7 +272,6 @@ SerenaDisplayConnection serena_display_observe(uintptr_t token, int report_initi
   pthread_once(&load_once, load_settings);
   if (!available) return connection;
   void *source = gio.g_settings_schema_source_get_default();
-  if (!source) return connection;
   Observer *o = calloc(1, sizeof(*o));
   if (!o) return connection;
   atomic_init(&o->stopped, false);
@@ -174,14 +279,16 @@ SerenaDisplayConnection serena_display_observe(uintptr_t token, int report_initi
   o->changed = callback;
   o->report_initial = report_initial;
   o->context = gio.g_main_context_new();
+  o->cancellable = gio.g_cancellable_new();
   gio.g_main_context_push_thread_default(o->context);
-  o->ui = subscribe(o, source, "org.gnome.desktop.interface");
-  o->accessibility = subscribe(o, source, "org.gnome.desktop.a11y.interface");
-  o->apps = subscribe(o, source, "org.gnome.desktop.a11y.applications");
+  if (source) {
+    o->ui = subscribe(o, source, "org.gnome.desktop.interface");
+    o->accessibility = subscribe(o, source, "org.gnome.desktop.a11y.interface");
+    o->apps = subscribe(o, source, "org.gnome.desktop.a11y.applications");
+  }
   connection.initial = o->previous = snapshot(o);
   gio.g_main_context_pop_thread_default(o->context);
-  if ((!o->ui.handler && !o->accessibility.handler && !o->apps.handler) ||
-      pthread_create(&o->thread, NULL, dispatch, o) != 0) {
+  if (pthread_create(&o->thread, NULL, dispatch, o) != 0) {
     destroy(o);
     return connection;
   }
@@ -193,6 +300,7 @@ void serena_display_stop(uintptr_t handle) {
   Observer *o = (Observer *)handle;
   if (!o) return;
   atomic_store(&o->stopped, true);
+  gio.g_cancellable_cancel(o->cancellable);
   gio.g_main_context_wakeup(o->context);
   /* A callback may release its own observer. Unsubscribe only after the current
    * GSettings dispatch has unwound and its thread-default context is popped. */

@@ -95,7 +95,7 @@ internal struct MacCocoaDaemonWakeHandle: WindowWakeHandle, Sendable {
 /// Session-scoped daemon, system-tray, global-shortcut, and panel-controller
 /// services attached to `DesktopWindowLoop.SessionState`.
 internal final class DesktopDaemonRuntime: Sendable {
-  private let runsAsDaemon: Bool
+  let runsAsDaemon: Bool
   var isDaemonMode: Bool {
     runsAsDaemon && (menuBarExtras.isEmpty || trayCenter.hasInstalledItems)
   }
@@ -108,7 +108,9 @@ internal final class DesktopDaemonRuntime: Sendable {
   let togglePanelAction: TogglePanelAction
   let shellServices: DesktopShellServicesRuntime
   let announcements: AccessibilityAnnouncement.Mailbox?
-  private let accessoryApplied = Mutex(false)
+  private let keepAlive: Bool
+  var keepsRunning: Bool { isDaemonMode || keepAlive }
+  let applicationRequests: DesktopApplicationRequests
 
   init(
     catalog: SceneCatalog,
@@ -118,6 +120,8 @@ internal final class DesktopDaemonRuntime: Sendable {
     existingShellServices: DesktopShellServicesRuntime? = nil
   ) {
     self.runsAsDaemon = catalog.runsAsDaemon
+    self.keepAlive = catalog.keepAliveWhenAllWindowsClosed && !catalog.isDaemonMode
+    self.applicationRequests = DesktopApplicationRequests(wake: activeWakeProxy)
     self.announcements =
       options.enableAccessibility && !hasCustomWindowFactory
       ? AccessibilityAnnouncement.Mailbox { activeWakeProxy.wake() } : nil
@@ -136,7 +140,8 @@ internal final class DesktopDaemonRuntime: Sendable {
         commandMenus: catalog.commandMenus,
         useLiveOSDrivers: useLiveOS,
         explicitMetadata: options.appMetadata ?? catalog.appMetadata,
-        explicitStorageProvider: options.appStorageProvider
+        explicitStorageProvider: options.appStorageProvider,
+        credentialStorePolicy: options.credentialStorePolicy, launcherPolicy: options.launcherPolicy
       )
     let trayDriver = options.trayDriverFactory?() ?? SystemTrayDriverFactory.makeDefault()
     let shortcutDriver =
@@ -160,7 +165,7 @@ internal final class DesktopDaemonRuntime: Sendable {
   func installMenuBarExtras(
     activeWakeProxy: ActiveWakeProxy,
     controller: DesktopAppController,
-    hasCocoaDriver: Bool
+    hasSettings: Bool = false
   ) {
     let pQueue = panelQueue
     var failedInstallCount = 0
@@ -203,12 +208,7 @@ internal final class DesktopDaemonRuntime: Sendable {
         metadata: ["failedCount": String(failedInstallCount)]
       )
     }
-    if isDaemonMode && (hasCocoaDriver || useMacCocoaRunLoop) {
-      if DesktopAppRunLoop.setAccessoryPolicy(true) {
-        accessoryApplied.withLock { $0 = true }
-      }
-    }
-    shellServices.installDeclaredCommands { activeWakeProxy.wake() }
+    shellServices.installDeclaredCommands(hasSettings: hasSettings) { activeWakeProxy.wake() }
     _ = shortcutCenter.pollEvents(now: 0.0)
   }
 
@@ -217,14 +217,6 @@ internal final class DesktopDaemonRuntime: Sendable {
     shellServices.shutdown()
     trayCenter.shutdown()
     shortcutCenter.shutdown()
-    let restoreDock = accessoryApplied.withLock { flag -> Bool in
-      let old = flag
-      flag = false
-      return old
-    }
-    if restoreDock {
-      _ = DesktopAppRunLoop.setAccessoryPolicy(false)
-    }
   }
 }
 
@@ -238,6 +230,7 @@ extension DesktopWindowLoop {
     _ = daemon.trayCenter.pollEvents()
     _ = daemon.shortcutCenter.pollEvents(now: session.elapsedSeconds())
     daemon.shellServices.pollEvents()
+    daemon.shellServices.menus.pump(slots: slots) { session.openSettings() }
     if let mailbox = daemon.announcements {
       for item in mailbox.drain() {
         Self.postAnnouncement(item, slots: slots)
@@ -279,6 +272,8 @@ extension DesktopWindowLoop {
           )
         }
       }
+    case .setAlpha(let id, let alpha, let animated):
+      Self.findPanelSlot(id: id, in: slots)?.context.host.setOverlayAlpha(alpha, animated: animated)
     case .setInputRegions(let id, let regions):
       if let slot = Self.findPanelSlot(id: id, in: slots) {
         slot.context.host.setInputRegions(regions)
@@ -325,14 +320,13 @@ extension DesktopWindowLoop {
     session: SessionState
   ) -> String? {
     if let existing = Self.findPanelSlot(id: id, in: slots) {
-      existing.context.host.setVisible(visible)
-      existing.context.updateRenderVisibility(.visibilityChanged(visible))
-      existing.context.refreshAccessibilityWindow()
-      session.daemon.panelQueue.setVisibility(visible, for: existing.context.descriptor.id)
-      if visible {
-        existing.context.host.requestRedraw()
-        existing.context.renderChannel.requestPresent()
+      if case .child(let owner) = existing.context.descriptor.ownership {
+        let parent = slots.first { $0.context.windowID == owner && !$0.context.shouldStop }
+        guard !visible || parent != nil else { return nil }
+        existing.context.host.setParentWindow(visible ? parent?.context.host : nil)
       }
+      existing.context.host.setVisible(visible)
+      existing.context.syncVisibility(session.daemon.panelQueue)
       return nil
     }
     return visible ? id : nil

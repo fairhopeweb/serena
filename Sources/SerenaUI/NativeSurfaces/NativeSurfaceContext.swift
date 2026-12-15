@@ -60,12 +60,12 @@ public struct NativeSurfaceContext: Sendable {
 
   /// Asks the driver to make the child the window's first responder on OS Thread 0.
   public func requestFocus() {
-    mount?.enqueue { driver, handle in driver.setFocused(true, for: handle) }
+    mount?.requestFocus(true)
   }
 
   /// Returns focus to the window if the child still owns it.
   public func resignFocus() {
-    mount?.enqueue { driver, handle in driver.setFocused(false, for: handle) }
+    mount?.requestFocus(false)
   }
 }
 
@@ -94,6 +94,10 @@ internal final class NativeSurfaceMount: Sendable {
     _ operation: @escaping @Sendable (any NativeSurfaceDriver, EmbeddedSurfaceHandle) -> Void
   ) {
     reconciler()?.enqueue(id: id, attempt: attempt, operation)
+  }
+
+  func requestFocus(_ focused: Bool) {
+    reconciler()?.requestFocus(id: id, attempt: attempt, focused: focused)
   }
 
   var isCurrent: Bool { reconciler()?.isCurrent(id: id, attempt: attempt) == true }

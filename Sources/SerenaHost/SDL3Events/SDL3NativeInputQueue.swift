@@ -14,7 +14,7 @@ internal final class SDL3NativeInputQueue: Sendable {
 
   func capture(_ input: MacInputSample, wake: SDL3WakeHandle.SharedState) -> Bool {
     switch input {
-    case .pointer, .shortcut, .childFocused, .childResigned: break
+    case .pointer, .shortcut, .panelFocus, .childFocused, .childResigned: break
     default: return false
     }
     let ticket = storage.withLock { current in

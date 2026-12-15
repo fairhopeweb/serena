@@ -109,6 +109,8 @@ extension DesktopWindowLoop {
     let nativeSurfaceReconciler = Self.surfaceHost(for: host, session: session)
     let drops = installNativeTransfers(host)
     let preferNativeWebGPU = session.options.preferNativeWebGPU
+    let application = DesktopWindowApplication(
+      session: session, descriptor: descriptor, controls: shellControls)
     let openWindowAction = session.openWindowAction
     let panelController = session.daemon.panelController
     let togglePanelAction = session.daemon.togglePanelAction
@@ -120,6 +122,7 @@ extension DesktopWindowLoop {
     pacer.updateEnvironment(isFocused: ws.isFocused, now: session.elapsedSeconds())
     let displayRefreshHz = pacer.maximumRefreshHz
     let shellServices = session.daemon.shellServices
+    shellServices.feedback.observeTaskbar(on: host)
     let hooks = session.hooks
     let monitor = SystemDisplayMonitor.install(driver: host.videoDriverName) {
       appChannel.pushEvents([$0])
@@ -129,6 +132,9 @@ extension DesktopWindowLoop {
       driverFactory: session.accessKitDriverFactory,
       appChannel: appChannel
     )
+    let windowBridge = DesktopWindowBridge(
+      geometry: host.windowGeometry(), wake: session.activeWakeProxy,
+      onResignKey: descriptor.onResignKey)
     let clipboard = host.clipboard
     Task(priority: .userInitiated) {
       let (appState, isHardware) = await Self.startWindowAppState(
@@ -136,7 +142,8 @@ extension DesktopWindowLoop {
         scale: ws.scaleFactor, preferNativeWebGPU: preferNativeWebGPU, clipboard: clipboard,
         drops: drops, displayOptions: monitor?.initial ?? .init(),
         systemTheme: monitor.map { $0.theme ?? ws.theme }, wake: session.activeWakeProxy,
-        openWindowAction: openWindowAction, panelController: panelController,
+        application: application, openWindowAction: openWindowAction, windowBridge: windowBridge,
+        panelController: panelController,
         togglePanelAction: togglePanelAction, globalShortcuts: globalShortcuts,
         displayRefreshHz: displayRefreshHz, shellServices: shellServices,
         nativeSurfaceReconciler: nativeSurfaceReconciler,
@@ -235,6 +242,7 @@ extension DesktopLifecycle {
     let host = context.host
     var events = stagedEvents.removeValue(forKey: context.windowID) ?? []
     events += activeSlots.isEmpty ? host.pollEvents() : DesktopWindowLoop.drainPeerEvents(host)
+    observeQuit(host)
     var startup: [HostEvent] = []
     for event in events {
       switch event {
@@ -248,6 +256,13 @@ extension DesktopLifecycle {
     return startup
   }
 
+  private func observeQuit(_ host: any LiveWindowHost) {
+    guard !controller.isStopRequested, (host as? SDL3WindowHost)?.isQuitRequested == true else {
+      return
+    }
+    controller.requestStop()
+  }
+
   func waitForEvents(_ primary: PumpTarget?) {
     var timeout: Int32 = -1
     if let session, machine.state.isLive || startup != nil, !controller.isStopRequested {
@@ -258,6 +273,7 @@ extension DesktopLifecycle {
       timeout = remaining
       if machine.state.isLive
         && (DesktopWindowLoop.hasBufferedEvents(in: activeSlots)
+          || activeSlots.contains { $0.context.appState.windowBridge.hasPending }
           || (!activeSlots.isEmpty && session.daemon.shellServices.hasPendingOpenURLs)
           || (machine.state == .available(.active)
             && (session.openWindowQueue.hasPending || session.daemon.panelQueue.hasPending)))
@@ -266,6 +282,11 @@ extension DesktopLifecycle {
       }
     }
     if commands.hasPending { timeout = 0 }
+    if timeout < 0 || timeout > 8,
+      activeSlots.contains(where: { $0.context.host.hasActiveOverlayFade })
+    {
+      timeout = 8
+    }
     if machine.state == .available(.active), timeout != 0 {
       session?.statsStore.incrementIdleWaits()
     }
@@ -282,6 +303,7 @@ extension DesktopLifecycle {
     }
 
     let events = primary.host.waitEvents(timeoutMilliseconds: timeout)
+    observeQuit(primary.host)
     guard machine.state.isLive, let first = activeSlots.first,
       first.context.windowID == primary.windowID
     else {

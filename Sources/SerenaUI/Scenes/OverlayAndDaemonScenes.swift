@@ -73,6 +73,8 @@ public struct OverlayPanel<Content: View>: PrimitiveScene, SceneLowerable {
   public let contentSizing: ContentSizing
   public let initiallyVisible: Bool
   public let transparent: Bool
+  public internal(set) var ownership: OverlayOwnership?
+  public internal(set) var onResignKey: (@AppActor () -> Void)?
   internal let provenance: SourceProvenance
   internal let content: @AppActor () -> Content
 
@@ -86,6 +88,8 @@ public struct OverlayPanel<Content: View>: PrimitiveScene, SceneLowerable {
     contentSizing: ContentSizing = .none,
     initiallyVisible: Bool = false,
     transparent: Bool = true,
+    ownerWindowID: String? = nil,
+    onResignKey: (@AppActor () -> Void)? = nil,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column,
@@ -104,6 +108,8 @@ public struct OverlayPanel<Content: View>: PrimitiveScene, SceneLowerable {
     self.contentSizing = contentSizing
     self.initiallyVisible = initiallyVisible
     self.transparent = transparent
+    self.ownership = ownerWindowID.map { .independent(ownerWindowID: $0) }
+    self.onResignKey = onResignKey
     self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
     self.content = content
   }
@@ -144,6 +150,9 @@ public struct OverlayPanel<Content: View>: PrimitiveScene, SceneLowerable {
       contentSizing: context.contentSizing ?? contentSizing,
       initiallyVisible: context.initiallyVisible ?? initiallyVisible,
       isOverlayPanel: true,
+      chrome: context.chrome,
+      ownership: ownership,
+      onResignKey: onResignKey,
       frameAutosaveName: context.frameAutosaveName,
       makeRoot: { AnyView(builder()) },
       applyEnvironment: context.makeApplyEnvironment()

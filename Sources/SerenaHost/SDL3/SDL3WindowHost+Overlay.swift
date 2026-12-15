@@ -10,82 +10,74 @@ import Synchronization
 extension SDL3WindowHost {
   /// Atomically updates logical window position and size.
   package func setFrame(_ frame: LayoutRect) {
-    let sanitized = WindowFrame(frame)
-    let w = max(sanitized.width, 1.0)
-    let h = max(sanitized.height, 1.0)
-    let shouldWake = state.withLock { current -> Bool in
-      guard
-        current.windowState.isOpen,
-        !current.closeRequested,
-        let driver = current.driver,
-        let window = current.window
-      else {
-        return false
-      }
-      var appliedMac = false
-      #if os(macOS)
-        if let nsWindow = current.nsWindow {
-          appliedMac = MacOverlayPanel.setFrame(
-            LayoutRect(x: sanitized.x, y: sanitized.y, width: w, height: h),
-            on: nsWindow
-          )
+    setFrame(frame, animated: false)
+  }
+
+  // Native sizing and key-window transitions synchronously notify observers. Lease the
+  // handles instead of holding the state mutex across those reentrant platform calls.
+  package func setFrame(_ frame: LayoutRect, animated: Bool) {
+    guard let lease = beginEventPump() else { return }
+    defer { endEventPump() }
+    var target = WindowFrame(frame).layoutRect
+    target.width = min(max(target.width, 1), 16_384)
+    target.height = min(max(target.height, 1), 16_384)
+    var appliedMac = false
+    #if os(macOS)
+      if let nsWindow = lease.nsWindow {
+        appliedMac = MacOverlayPanel.setFrame(target, animated: animated, on: nsWindow)
+        if appliedMac, let content = MacWindowChrome.contentSize(of: nsWindow) {
+          target.width = content.x
+          target.height = content.y
         }
-      #endif
-      if !appliedMac {
-        _ = driver.setWindowPosition(
-          for: window,
-          x: Self.clampToInt32(sanitized.x),
-          y: Self.clampToInt32(sanitized.y)
-        )
-        _ = driver.setWindowSize(
-          for: window,
-          width: max(Self.clampToInt32(w), 1),
-          height: max(Self.clampToInt32(h), 1)
-        )
       }
-      let sizeChanged = current.windowState.width != w || current.windowState.height != h
-      current.windowState.frameOrigin = SIMD2(sanitized.x, sanitized.y)
-      current.windowState.width = w
-      current.windowState.height = h
-      if sizeChanged {
-        current.windowState.needsRedraw = true
-        current.syntheticQueue.append(.resize(width: w, height: h))
-      }
-      return sizeChanged
+    #endif
+    if !appliedMac {
+      _ = lease.driver.setWindowPosition(
+        for: lease.window, x: Self.clampToInt32(target.x), y: Self.clampToInt32(target.y))
+      _ = lease.driver.setWindowSize(
+        for: lease.window, width: Self.clampToInt32(target.width),
+        height: Self.clampToInt32(target.height))
     }
-    if shouldWake {
-      wakeShared.wake()
+    let shouldWake = state.withLock { current in
+      guard !current.closeRequested else { return false }
+      current.windowState.frameOrigin = target.origin
+      guard current.windowState.viewport != target.size else { return false }
+      current.windowState.width = target.width
+      current.windowState.height = target.height
+      current.windowState.needsRedraw = true
+      current.syntheticQueue.append(.resize(width: target.width, height: target.height))
+      return true
     }
+    if shouldWake { wakeShared.wake() }
   }
 
   /// Shows or hides the window without destroying its swapchain surface.
   package func setVisible(_ visible: Bool) {
-    let shouldWake = state.withLock { current -> Bool in
-      guard
-        current.windowState.isOpen,
-        !current.closeRequested,
-        let driver = current.driver,
-        let window = current.window
-      else {
-        return false
+    guard let lease = beginEventPump() else { return }
+    defer { endEventPump() }
+    var appliedMac = false
+    #if os(macOS)
+      if let nsWindow = lease.nsWindow {
+        let overlay = windowState.overlaySpec
+        appliedMac = MacOverlayPanel.setVisible(
+          visible, nonActivating: overlay?.nonActivating ?? false,
+          canBecomeKey: overlay?.canBecomeKey ?? true, on: nsWindow
+        )
       }
-      var appliedMac = false
-      #if os(macOS)
-        let overlay = current.windowState.overlaySpec
-        if let nsWindow = current.nsWindow {
-          appliedMac = MacOverlayPanel.setVisible(
-            visible, nonActivating: overlay?.nonActivating ?? false,
-            canBecomeKey: overlay?.canBecomeKey ?? true, on: nsWindow
-          )
-        }
-      #endif
-      if !appliedMac {
-        if visible {
-          driver.showWindow(window)
-        } else {
-          driver.hideWindow(window)
-        }
+    #endif
+    if !appliedMac {
+      if visible {
+        lease.driver.showWindow(lease.window)
+      } else {
+        lease.driver.hideWindow(lease.window)
       }
+    }
+    publishVisibility(visible)
+  }
+
+  internal func publishVisibility(_ visible: Bool) {
+    let shouldWake = state.withLock { current in
+      guard !current.closeRequested else { return false }
       let changed = current.windowState.isVisible != visible
       current.windowState.isVisible = visible
       if visible {
@@ -134,6 +126,7 @@ extension SDL3WindowHost {
     let macUpdate = state.withLock {
       current -> (NativeSurfaceHandle, InputRegionRects, (any MacInputRegionHandle)?)? in
       guard current.windowState.isOpen, !current.closeRequested else { return nil }
+      current.fade.send(.cancel)
       current.windowState.overlaySpec = spec
       guard let nsWindow = current.nsWindow else { return nil }
       return (nsWindow, current.inputRegions, current.macInputRegionHandle)

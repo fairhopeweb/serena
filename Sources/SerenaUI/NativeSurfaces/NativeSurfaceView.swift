@@ -177,8 +177,8 @@ public struct NativeSurfaceView: PrimitiveView, ViewLowerable {
     self.onPlacementChange = onPlacementChange
     self.provenance = provenance
     self.source = .managedDelegate { statePath, session in
-      let controller = NativeSurfaceLifecycleHelpers.retainStateObject(
-        at: statePath, in: &session, create: makeController
+      let controller = session.retainStateObject(
+        at: statePath, create: makeController
       )
       var commitContext: ManagedNativeSurfaceCommitContext?
       if session.isCommit {
@@ -299,8 +299,8 @@ extension NativeSurfaceView {
       if let explicitID {
         id = explicitID
       } else {
-        let box = NativeSurfaceLifecycleHelpers.retainStateObject(
-          at: statePath, in: &session
+        let box = session.retainStateObject(
+          at: statePath
         ) { NativeSurfaceIdentityBox() }
         id = box.surfaceID
       }
@@ -319,8 +319,8 @@ extension NativeSurfaceView {
       )
 
     case .representable(let mount):
-      let controller = NativeSurfaceLifecycleHelpers.retainStateObject(
-        at: statePath, in: &session
+      let controller = session.retainStateObject(
+        at: statePath
       ) { RepresentableSurfaceController() }
       if session.isCommit {
         mount(

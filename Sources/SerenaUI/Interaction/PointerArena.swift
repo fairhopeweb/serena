@@ -215,6 +215,16 @@ internal final class PointerArena {
   internal var dragState: DragMachine.State = .idle
   internal var dragSequence = AttemptSequence()
   internal let gestureHost = GestureHostState()
+  // Keep the cancellation callback while captured. The committing page may disappear
+  // from the action table before the pointer is released.
+  private var cancelCapture: (@AppActor () -> Void)?
+
+  private func cancelIfCaptureLost() {
+    guard state.pointerCaptureNodeID == nil, let cancelCapture else { return }
+    self.cancelCapture = nil
+    cancelCapture()
+  }
+
   internal var activeScrollGestureNodeID: NodeID?
   internal var activeSwipeScrollNodeID: NodeID?
   internal var lastPointerPosition: SIMD2<Float>?
@@ -251,6 +261,7 @@ internal final class PointerArena {
       sequence: &sequence,
       event: event
     )
+    cancelIfCaptureLost()
     effects.forEachEffect { effect in
       switch effect {
       case .cancelSwipeNodes(let nodes):
@@ -300,6 +311,10 @@ internal final class PointerArena {
       break
     }
 
+    if let previous = state.pointerCaptureNodeID, previous != captureHit?.nodeID {
+      state.pointerCaptureNodeID = nil
+      cancelIfCaptureLost()
+    }
     stepMachine(
       .pointerDown(
         position: pointer.position,
@@ -321,6 +336,14 @@ internal final class PointerArena {
       }
     }
     if let captureHit, let onPointer = actions[captureHit.nodeID]?.onPointer {
+      if button == .primary {
+        let rect = captureHit.rect
+        cancelCapture = {
+          var cancelled = pointer
+          cancelled.phase = .cancelled
+          onPointer(cancelled, rect)
+        }
+      }
       onPointer(pointer, captureHit.rect)
     }
   }
@@ -366,7 +389,7 @@ internal final class PointerArena {
           timestamp: timestamp,
           onCancelTextSelection: { textSelection.cancelAllDrags() }
         )
-        gestureHost.cancelAll(actions: actions)
+        gestureHost.cancelAll()
         return true
       }
     }
@@ -426,14 +449,16 @@ internal final class PointerArena {
     session: AppSession
   ) {
     guard let captured = state.pointerCaptureNodeID else { return }
-    if releaseAfter {
-      state.pointerCaptureNodeID = nil
-    }
     guard let record = actions[captured], !record.disabled,
       let onPointer = record.onPointer
     else {
       state.pointerCaptureNodeID = nil
+      cancelIfCaptureLost()
       return
+    }
+    if releaseAfter {
+      state.pointerCaptureNodeID = nil
+      cancelCapture = nil
     }
     let rect =
       hits.first(where: { $0.nodeID == captured })?.rect
@@ -507,5 +532,6 @@ internal final class PointerArena {
         multiTapCapableIDs: multiTapCapable
       )
     )
+    cancelIfCaptureLost()
   }
 }

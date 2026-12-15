@@ -9,8 +9,13 @@
   // MARK: - Native Overlay Panel Subclasses
 
   @MainActor
-  private final class SerenaOverlayPanel: NSPanel {
+  internal final class SerenaOverlayPanel: NSPanel {
     var serenaCanBecomeKey: Bool = false
+    var constrainToScreen = true
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+      constrainToScreen ? super.constrainFrameRect(frameRect, to: screen) : frameRect
+    }
 
     override var canBecomeKey: Bool { serenaCanBecomeKey }
     override var canBecomeMain: Bool { false }
@@ -78,7 +83,7 @@
     /// Creates a native non-activating `NSPanel` subclass with a `CAMetalLayer`-backed view.
     package static func createNativePanel(
       frame: LayoutRect,
-      spec: OverlaySpec
+      spec: OverlaySpec, forSDL: Bool = false
     ) -> NativeSurfaceHandle? {
       guard frame.x.isFinite, frame.y.isFinite, frame.width.isFinite, frame.height.isFinite,
         frame.width >= 1.0, frame.height >= 1.0
@@ -106,16 +111,24 @@
           defer: false
         )
         panel.serenaCanBecomeKey = spec.canBecomeKey
+        panel.constrainToScreen = spec.constrainToScreen
+        if forSDL {
+          panel.center()
+        } else if !spec.constrainToScreen {
+          panel.setFrame(nsRect, display: false)
+        }
         panel.isReleasedWhenClosed = false
         let bounds = NSRect(x: 0, y: 0, width: CGFloat(frame.width), height: CGFloat(frame.height))
         let container = NSView(frame: bounds)
         container.wantsLayer = true
         container.autoresizingMask = [.width, .height]
-        let metalView = SerenaMetalHostView(frame: bounds)
-        metalView.identifier = metalHostViewID
-        metalView.wantsLayer = true
-        metalView.autoresizingMask = [.width, .height]
-        container.addSubview(metalView)
+        if !forSDL {
+          let metalView = SerenaMetalHostView(frame: bounds)
+          metalView.identifier = metalHostViewID
+          metalView.wantsLayer = true
+          metalView.autoresizingMask = [.width, .height]
+          container.addSubview(metalView)
+        }
         panel.contentView = container
         let handle = MacThread0Trampoline.passRetainedWindow(panel)
         _ = configureOverlay(spec, on: handle)
@@ -149,12 +162,16 @@
     package static func destroyNativePanel(_ window: NativeSurfaceHandle) {
       _ = MacThread0Trampoline.runIfMainThread {
         guard let win = MacThread0Trampoline.checkedNSWindow(from: window) else { return }
+        win.parent?.removeChildWindow(win)
         win.orderOut(nil)
         win.close()
         MacThread0Trampoline.releaseRetainedWindow(window)
       }
     }
 
+  }
+
+  extension MacOverlayPanel {
     /// Applies floating overlay & non-activating panel settings onto a macOS `NSWindow`.
     @discardableResult
     package static func configureOverlay(
@@ -166,10 +183,11 @@
         win.level = mapWindowLevel(spec.windowLevel)
         win.isOpaque = false
         win.backgroundColor = .clear
-        win.hasShadow = true
+        win.hasShadow = spec.hasShadow
+        win.alphaValue = CGFloat(spec.alpha)
         win.hidesOnDeactivate = false
         win.animationBehavior = .none
-        win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        win.collectionBehavior = behavior(spec.collectionBehavior)
         win.ignoresMouseEvents = spec.passThroughPointer
         if let panel = win as? NSPanel {
           panel.isFloatingPanel = true
@@ -182,6 +200,7 @@
         }
         if let serenaPanel = win as? SerenaOverlayPanel {
           serenaPanel.serenaCanBecomeKey = spec.canBecomeKey
+          serenaPanel.constrainToScreen = spec.constrainToScreen
         }
         if let cv = win.contentView {
           cv.wantsLayer = true
@@ -209,7 +228,9 @@
 
     /// Atomically updates position & size of `window` inside a disabled-action `CATransaction`.
     @discardableResult
-    package static func setFrame(_ frame: LayoutRect, on window: NativeSurfaceHandle) -> Bool {
+    package static func setFrame(
+      _ frame: LayoutRect, animated: Bool = false, on window: NativeSurfaceHandle
+    ) -> Bool {
       guard frame.x.isFinite, frame.y.isFinite, frame.width.isFinite, frame.height.isFinite,
         frame.width >= 1.0, frame.height >= 1.0
       else {
@@ -228,6 +249,10 @@
           width: CGFloat(frame.width),
           height: CGFloat(frame.height)
         )
+        if animated {
+          win.setFrame(rect, display: true, animate: true)
+          return true
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         win.setFrame(rect, display: false)

@@ -107,26 +107,28 @@ struct DesktopShellTests {
     #expect(flat[3].parentIndex == 0)
     #expect(flat[4].parentIndex == 3 && flat[4].isChecked)
 
-    let ctxSpec = NativeMenuSpec(items: [NativeMenuItem(id: "ctx.copy", title: "Copy")])
+    let ctxSpec = NativeMenuSpec(items: [NativeMenuItem(id: "file.open", title: "Copy")])
+    mock.selectNextContextItem(id: "file.open")
     let winHandle = NativeSurfaceHandle(bitPattern: 0x1000)
     #expect(
       center.showContextMenu(
         ctxSpec,
         in: winHandle,
         at: SIMD2(40, 80),
-        handlers: ["ctx.copy": { firedIDs.withLock { $0.append("ctx.copy") } }]
+        handlers: ["file.open": { firedIDs.withLock { $0.append("ctx.copy") } }]
       )
     )
     #expect(!center.showContextMenu(ctxSpec, in: winHandle, at: SIMD2(.nan, 10)))
     #expect(mock.contextMenuRequests.count == 1)
 
     mock.simulateItemSelected(id: "file.open")
-    mock.simulateItemSelected(id: "ctx.copy")
-    #expect(wakeCount.withLock { $0 } == 2)
+    #expect(wakeCount.withLock { $0 } == 1)
 
     let drained = center.pollEvents()
-    #expect(drained == [.itemSelected(id: "file.open"), .itemSelected(id: "ctx.copy")])
-    #expect(firedIDs.withLock { $0 } == ["file.open", "ctx.copy"])
+    #expect(drained == [.itemSelected(id: "file.open")])
+    #expect(firedIDs.withLock { $0 } == ["ctx.copy", "file.open"])
+    #expect(!center.showContextMenu(ctxSpec, in: winHandle, at: .zero))
+    #expect(firedIDs.withLock { $0 } == ["ctx.copy", "file.open"])
 
     center.shutdown()
     #expect(mock.shutdownCount == 1)

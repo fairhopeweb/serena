@@ -143,7 +143,7 @@ struct DesktopPacingAndTrayTests {
     )
     defer { daemon.shutdown() }
     daemon.installMenuBarExtras(
-      activeWakeProxy: proxy, controller: controller, hasCocoaDriver: false)
+      activeWakeProxy: proxy, controller: controller)
     #expect(daemon.isDaemonMode)
     for id in ["open", "open-launcher", "toggle", "toggle-launcher", "open-other", "preferences"] {
       driver.simulateMenuSelection(itemID: "tray", menuItemID: id)

@@ -46,6 +46,7 @@ extension SerenaAppHost {
       if textSelection.readOnlySelection != initialSelection { await reportTextSelection() }
       notifyWakeNeeded()
     case .key(let key):
+      if handleSettingsShortcut(key) { return }
       await keyboardRouter.handleKey(
         key, at: resolvedTime, clipboard: clipboard,
         serialize: serializeSelection, writeClipboard: { clipboard.write($0) },
@@ -53,7 +54,7 @@ extension SerenaAppHost {
           subtreeCache.tracker.markRootDirty()
           needsPresent = true
         },
-        dispatchEscape: { dispatchEscapeToActivePresentation() }
+        dispatchEscape: { handleWindowEscape(key, editing: $0) }
       )
       await reportTextSelection()
       notifyWakeNeeded()
@@ -90,6 +91,23 @@ extension SerenaAppHost {
     default:
       dispatchWindowOrEnvironmentEvent(event)
     }
+  }
+
+  private func handleSettingsShortcut(_ key: KeyEvent) -> Bool {
+    guard let onSettingsShortcut, key.isDown, !key.isRepeat,
+      KeyboardShortcut(.comma).matches(key)
+    else { return false }
+    onSettingsShortcut()
+    return true
+  }
+
+  private func handleWindowEscape(_ key: KeyEvent, editing: Bool) -> Bool {
+    if dispatchEscapeToActivePresentation() { return true }
+    guard let onSettingsEscape, !editing, !key.isRepeat, tables.focusState.activeScopeID == nil,
+      !activePresentationEscapeHandlers.contains(where: { $0.isActiveModalBarrier?() == true })
+    else { return false }
+    onSettingsEscape()
+    return true
   }
 
   private func dispatchNativeSurfaceInput(_ event: HostEvent) {
@@ -172,6 +190,11 @@ extension SerenaAppHost {
       handleScenePhaseChange(phase)
     case .openURL(let urlString):
       _ = dispatchOpenURL(urlString)
+    case .systemWake, .displaysDidWake:
+      guard !isCloseRequested else { return }
+      let kind: SystemWakeEvent = event == .systemWake ? .system : .displays
+      for handler in activeWakeHandlers { handler(kind) }
+      notifyWakeNeeded()
     case .nativeSurfaceFocused, .nativeSurfaceShortcut, .pointer, .key, .modifiersChanged,
       .scroll, .ime, .focusChange, .magnify, .fileDrop,
       .fileDragHover, .fileDragLeave:

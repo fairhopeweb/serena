@@ -135,6 +135,7 @@ internal final class LoweredNodeExtras {
   var alignmentGuides: AlignmentGuideSpec?
   var listRowStyle: ListRowStyleSpec?
   var nativeSurface: NativeSurfaceMountEntry?
+  var inactivePage: InactivePage?
 
   func copy() -> LoweredNodeExtras {
     let clone = LoweredNodeExtras()
@@ -153,6 +154,7 @@ internal final class LoweredNodeExtras {
     clone.alignmentGuides = alignmentGuides
     clone.listRowStyle = listRowStyle
     clone.nativeSurface = nativeSurface
+    clone.inactivePage = inactivePage
     return clone
   }
 }
@@ -179,14 +181,14 @@ internal final class GestureHostState {
     case dragging(
       sourceNodeID: NodeID,
       payload: AnyDragPayload,
-      targetedNodeIDs: Set<NodeID>
+      targets: [NodeID: DropDestinationSpec]
     )
   }
 
   internal enum ReorderDragSession {
     case idle
-    case armed(containerID: NodeID, sourceIndex: Int, startPos: SIMD2<Float>)
-    case dragging(containerID: NodeID, sourceIndex: Int, currentPos: SIMD2<Float>)
+    case armed(containerID: NodeID, item: AnySendableHashable, startPos: SIMD2<Float>)
+    case dragging(containerID: NodeID, item: AnySendableHashable)
   }
 
   internal var persistentRecognizers: [PersistentRecognizerKey: any AnyGestureRecognizer] = [:]
@@ -200,7 +202,7 @@ internal final class GestureHostState {
 
   internal var dragDropSession: DragDropSession = .idle
   internal var reorderContainersByID: [NodeID: ReorderContainerSpec] = [:]
-  internal var reorderItemsByContainerID: [NodeID: [(nodeID: NodeID, index: Int)]] = [:]
+  internal var reorderItemsByContainerID: [NodeID: [NodeID]] = [:]
   internal var reorderDragSession: ReorderDragSession = .idle
 
   internal var coordinateSpaceNodeIDs: [CoordinateSpace: NodeID] = [:]
@@ -249,41 +251,55 @@ internal final class GestureHostState {
       )
     }
     activeRecognizers = refreshedActive
-    switch dragDropSession {
-    case .idle:
-      break
-    case .armed(let src, _):
-      if !liveNodeIDs.contains(src) || actions[src]?.disabled == true
-        || actions[src]?.draggable == nil
-      {
-        dragDropSession = .idle
-      }
-    case .dragging(let src, let payload, var targeted):
-      if !liveNodeIDs.contains(src) {
-        for id in targeted { actions[id]?.dropDestination?.isTargeted?(false) }
-        dragDropSession = .idle
-      } else {
-        targeted = targeted.filter { liveNodeIDs.contains($0) }
-        dragDropSession = .dragging(sourceNodeID: src, payload: payload, targetedNodeIDs: targeted)
-      }
-    }
+    pruneDragDrop(liveNodeIDs, actions: actions)
     switch reorderDragSession {
     case .idle:
       break
-    case .armed(let cid, _, _), .dragging(let cid, _, _):
-      if reorderContainersByID[cid] == nil { reorderDragSession = .idle }
+    case .armed(let cid, let item, _), .dragging(let cid, let item):
+      let live = reorderItemsByContainerID[cid]?.contains {
+        actions[$0]?.reorderItem?.itemID == item
+      }
+      if reorderContainersByID[cid] == nil || live != true { reorderDragSession = .idle }
     }
   }
 
-  internal func cancelAll(actions: [NodeID: ActionRecord]) {
+  private func pruneDragDrop(_ liveNodeIDs: Set<NodeID>, actions: [NodeID: ActionRecord]) {
+    func hasSource(_ id: NodeID) -> Bool {
+      liveNodeIDs.contains(id) && actions[id]?.disabled == false && actions[id]?.draggable != nil
+    }
+    switch dragDropSession {
+    case .idle:
+      break
+    case .armed(let source, _):
+      if !hasSource(source) { dragDropSession = .idle }
+    case .dragging(let source, let payload, let targets):
+      let active = hasSource(source)
+      var retained: [NodeID: DropDestinationSpec] = [:]
+      for (id, old) in targets {
+        if active, liveNodeIDs.contains(id), let record = actions[id], !record.disabled,
+          let current = record.dropDestination, current.acceptsTypeID == payload.typeID
+        {
+          retained[id] = current
+        } else {
+          old.isTargeted?(false)
+        }
+      }
+      dragDropSession =
+        active
+        ? .dragging(sourceNodeID: source, payload: payload, targets: retained) : .idle
+    }
+  }
+
+  internal func cancelAll() {
     for entry in activeRecognizers { entry.recognizer.reset() }
     activeRecognizers.removeAll(keepingCapacity: true)
     suppressChildPress = false
-    if case .dragging(_, _, let targeted) = dragDropSession {
-      for id in targeted { actions[id]?.dropDestination?.isTargeted?(false) }
-    }
+    let previous = dragDropSession
     dragDropSession = .idle
     reorderDragSession = .idle
+    if case .dragging(_, _, let targets) = previous {
+      for target in targets.values { target.isTargeted?(false) }
+    }
   }
 }
 

@@ -70,8 +70,12 @@ internal struct MetalLibraryCacheKey: Hashable, Sendable {
   }
 
   static func fnv1a64(_ text: String) -> UInt64 {
+    fnv1a64(bytes: text.utf8)
+  }
+
+  static func fnv1a64(bytes: some Sequence<UInt8>) -> UInt64 {
     var hash: UInt64 = 14_695_981_039_346_656_037
-    for byte in text.utf8 {
+    for byte in bytes {
       hash ^= UInt64(byte)
       hash &*= 1_099_511_628_211
     }
@@ -93,7 +97,7 @@ internal final class MetalLibraryCache: Sendable {
 
   private struct State: Sendable {
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
-      var entries: [MetalLibraryCacheKey: any MTLLibrary] = [:]
+      var entries: [MetalLibraryCacheKey: Entry] = [:]
     #endif
     var insertionOrder: [MetalLibraryCacheKey] = []
     var hitCount = 0
@@ -131,6 +135,12 @@ internal final class MetalLibraryCache: Sendable {
   }
 
   #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    /// Preserve the compiler identity of the winning library across process cache hits.
+    struct Entry: Sendable {
+      let raw: any MTLLibrary
+      let archiveID: String
+    }
+
     func library(
       device: any MTLDevice,
       source: String,
@@ -142,7 +152,7 @@ internal final class MetalLibraryCache: Sendable {
         source: source,
         shaderName: shaderName,
         precomputedHash: precomputedHash, safeMath: safeMath
-      ).library
+      ).entry.raw
     }
 
     func libraryWithCacheStatus(
@@ -150,7 +160,7 @@ internal final class MetalLibraryCache: Sendable {
       source: String,
       shaderName: String = "unifiedMSL",
       precomputedHash: UInt64? = nil, safeMath: Bool = false
-    ) throws(SerenaGPUError) -> (library: any MTLLibrary, fromCache: Bool) {
+    ) throws(SerenaGPUError) -> (entry: Entry, fromCache: Bool) {
       let key = MetalLibraryCacheKey(
         registryID: device.registryID,
         source: source,
@@ -169,7 +179,7 @@ internal final class MetalLibraryCache: Sendable {
       device: any MTLDevice,
       source: String,
       precomputedHash: UInt64? = nil
-    ) -> (any MTLLibrary)? {
+    ) -> Entry? {
       let key = MetalLibraryCacheKey(
         registryID: device.registryID,
         source: source,
@@ -182,8 +192,8 @@ internal final class MetalLibraryCache: Sendable {
       device: any MTLDevice,
       source: String,
       precomputedHash: UInt64? = nil,
-      library: any MTLLibrary
-    ) -> any MTLLibrary {
+      library: Entry
+    ) -> Entry {
       let key = MetalLibraryCacheKey(
         registryID: device.registryID,
         source: source,
@@ -196,18 +206,22 @@ internal final class MetalLibraryCache: Sendable {
       device: any MTLDevice,
       source: String,
       shaderName: String, safeMath: Bool = false
-    ) throws(SerenaGPUError) -> any MTLLibrary {
+    ) throws(SerenaGPUError) -> Entry {
       let options = MTLCompileOptions()
       options.mathMode = safeMath ? .safe : .fast
       options.optimizationLevel = .default
       do {
-        return try device.makeLibrary(source: source, options: options)
+        let library = try device.makeLibrary(source: source, options: options)
+        let archiveID =
+          "msl-\(options.languageVersion.rawValue)-\(options.mathMode.rawValue)"
+          + "-\(options.optimizationLevel.rawValue)"
+        return Entry(raw: library, archiveID: archiveID)
       } catch {
         throw .shaderCompilationFailed(shader: shaderName, message: String(describing: error))
       }
     }
 
-    private func lookup(_ key: MetalLibraryCacheKey) -> (any MTLLibrary)? {
+    private func lookup(_ key: MetalLibraryCacheKey) -> Entry? {
       state.withLock { s in
         guard let existing = s.entries[key] else { return nil }
         s.hitCount &+= 1
@@ -217,15 +231,15 @@ internal final class MetalLibraryCache: Sendable {
 
     private func insertOrReuseWithHit(
       key: MetalLibraryCacheKey,
-      compiled: any MTLLibrary
-    ) -> (library: any MTLLibrary, hitExisting: Bool) {
-      let outcome: (winner: any MTLLibrary, hit: Bool, released: (any MTLLibrary)?) =
+      compiled: Entry
+    ) -> (library: Entry, hitExisting: Bool) {
+      let outcome: (winner: Entry, hit: Bool, released: Entry?) =
         state.withLock { s in
           if let existing = s.entries[key] {
             s.hitCount &+= 1
             return (existing, true, compiled)
           }
-          var evicted: (any MTLLibrary)?
+          var evicted: Entry?
           while s.entries.count >= capacity, !s.insertionOrder.isEmpty {
             let oldest = s.insertionOrder.removeFirst()
             if let removed = s.entries.removeValue(forKey: oldest) {
@@ -357,6 +371,7 @@ package final class MetalContext: Sendable {
       let archiveCache = MetalBinaryArchiveCache(
         device: device,
         mslHash: Self.unifiedMSLHash,
+        libraryID: loadedLib.entry.archiveID,
         archiveDirectory: archiveDirectory,
         disableBinaryArchive: disableBinaryArchive
       )
@@ -373,12 +388,12 @@ package final class MetalContext: Sendable {
       )
       self.device = device
       self.readbackQueue = commandQueue
-      self.library = loadedLib.library
+      self.library = loadedLib.entry.raw
       self.linearSampler = sampler
       self.binaryArchive = archiveCache
       self.pipelines = MetalPipelineCache(
         device: device,
-        library: loadedLib.library,
+        library: loadedLib.entry.raw,
         supportsDualSource: info.supportsDualSourceBlending,
         binaryArchive: archiveCache
       )

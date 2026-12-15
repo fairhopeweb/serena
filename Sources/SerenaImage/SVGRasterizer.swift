@@ -142,6 +142,26 @@ public enum SVGRasterizer {
     return try rasterizeTags(tags, targetSize: targetSize, options: options)
   }
 
+  static func thumbnail(
+    _ bytes: [UInt8], sizing: ImageSizing
+  ) throws(ImageError) -> DecodedBoundedImage {
+    guard bytes.count <= maxInputBytes else {
+      throw .corruptData("SVG input exceeds safety size limit")
+    }
+    var tags = try scanTags(bytes)
+    guard let index = tags.firstIndex(where: { !$0.isClosing && $0.name == "svg" }) else {
+      throw .invalidHeader("Missing <svg> root element")
+    }
+    let root = tags[index]
+    let (width, height, _) = try resolveViewport(attributes: root.attributes, targetSize: nil)
+    let size = sizing.size(width: width, height: height)
+    if root.attributes["viewbox"] == nil {
+      tags[index].attributes["viewbox"] = "0 0 \(width) \(height)"
+    }
+    let image = try rasterizeTags(tags, targetSize: size, options: .default)
+    return DecodedBoundedImage(scaled: image, width: width, height: height)
+  }
+
   internal static func rasterizeTags(
     _ tags: [XMLTag],
     targetSize: (width: Int, height: Int)?,

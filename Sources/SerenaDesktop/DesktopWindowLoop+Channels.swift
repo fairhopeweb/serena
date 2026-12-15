@@ -82,6 +82,7 @@ internal struct DesktopPresentRecordOutcome: Sendable {
 internal final class DesktopShellControlStore: Sendable {
   private struct Storage: Sendable {
     var snapshot = DesktopShellControlSnapshot()
+    var settingsEscape = false
     var presentation = StateMachineRunner<ScenePhaseMachine>(initialState: .init())
     var pendingSemanticTree: DesktopTextPresentation?
     var trackedEditors: DesktopTextPresentation?
@@ -107,6 +108,19 @@ internal final class DesktopShellControlStore: Sendable {
     )
     self.storage = Mutex(initial)
     self.wakeHandle = wakeHandle
+  }
+
+  func requestSettingsEscape() {
+    storage.withLock { $0.settingsEscape = true }
+    wakeHandle.wake()
+  }
+
+  func takeSettingsEscape() -> Bool {
+    storage.withLock {
+      let result = $0.settingsEscape
+      $0.settingsEscape = false
+      return result
+    }
   }
 
   internal var isCloseRequested: Bool {

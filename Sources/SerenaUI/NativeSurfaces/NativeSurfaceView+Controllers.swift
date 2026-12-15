@@ -321,30 +321,6 @@ internal enum NativeSurfaceLifecycleHelpers {
     }
   }
 
-  @AppActor
-  internal static func retainStateObject<T: AnyObject>(
-    at statePath: StructuralPath,
-    in session: inout LoweringSession,
-    create: () -> T
-  ) -> T {
-    if !session.isCommit {
-      return session.cache.viewStateStore.existingEntry(as: T.self, at: statePath, slot: 0)
-        ?? create()
-    }
-    session.visitedStatePaths.insert(statePath)
-    if !session.collectedStatePathsStack.isEmpty {
-      session.collectedStatePathsStack[session.collectedStatePathsStack.count - 1].append(statePath)
-    }
-    if let existing = session.cache.viewStateStore.existingEntry(
-      as: T.self, at: statePath, slot: 0
-    ) {
-      return existing
-    }
-    let created = create()
-    session.cache.viewStateStore.storeEntry(created, at: statePath, slot: 0)
-    return created
-  }
-
   /// Converts a validated `NativeSurfaceSnapshot` into a content-addressed `NodeImage` for GPU
   /// rendering inside the surface's placeholder rectangle.
   internal static func makeSnapshotNodeImage(from snapshot: NativeSurfaceSnapshot) -> NodeImage? {

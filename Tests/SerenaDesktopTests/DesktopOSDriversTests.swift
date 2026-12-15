@@ -5,6 +5,10 @@ import Testing
 
 @testable import SerenaDesktop
 
+#if os(Windows)
+  import SerenaHost
+#endif
+
 #if os(macOS)
   import SerenaMacShell
 #endif
@@ -45,6 +49,8 @@ struct DesktopOSDriversTests {
       #expect(credentials is MacKeychainStore)
     #elseif os(Linux)
       #expect(credentials is LinuxSecretStore)
+    #elseif os(Windows)
+      #expect(credentials is WindowsCredentialStore)
     #else
       #expect(credentials is UnsupportedCredentialStore)
     #endif

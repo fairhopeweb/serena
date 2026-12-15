@@ -213,6 +213,10 @@ private enum RegressionToolingFS {
 
 // MARK: - Review Blocker & Cleanup Regressions
 
+// A task-free launcher owns the process SDK queue on Linux and Windows. Only serialize
+// its dedicated native workers, leaving Swift executors available to their callbacks.
+private let toolingSession = Mutex(())
+
 /// A real synchronous caller outside Swift tasks, without blocking the cooperative pool.
 internal func runToolingOffCooperativePool<T: Sendable>(
   name: String = "test.tooling.sync",
@@ -220,7 +224,8 @@ internal func runToolingOffCooperativePool<T: Sendable>(
 ) async throws -> T {
   try await withCheckedThrowingContinuation { continuation in
     let worker = NativeWorker(name: name) {
-      continuation.resume(with: Result { try work() })
+      let result = toolingSession.withLock { _ in Result { try work() } }
+      continuation.resume(with: result)
     }
     guard let worker else {
       continuation.resume(throwing: DesktopAppError.invalidConfiguration("No test worker"))

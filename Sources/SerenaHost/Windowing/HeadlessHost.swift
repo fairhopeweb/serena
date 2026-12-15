@@ -313,7 +313,7 @@ package final class HeadlessHost: PlatformHost, Sendable {
       windowState.isInLiveResize = active
     case .nativeSurfaceFocused, .nativeSurfaceShortcut, .pointer, .key, .modifiersChanged,
       .scroll, .ime, .fileDragHover, .fileDragLeave,
-      .fileDrop, .magnify, .scenePhaseChange, .openURL:
+      .fileDrop, .magnify, .scenePhaseChange, .systemWake, .displaysDidWake, .openURL:
       break
     }
   }

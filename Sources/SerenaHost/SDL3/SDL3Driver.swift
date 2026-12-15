@@ -55,6 +55,11 @@ private final class SDL3SessionRegistry: Sendable {
         #if os(macOS)
           _ = Self.setHint("SDL_MAC_SCROLL_MOMENTUM", value: "1", procs: procs)
         #endif
+        // Window lifetime belongs to the session. Only an explicit application quit
+        // should produce the global SDL event.
+        _ = Self.setHint(
+          "SDL_QUIT_ON_LAST_WINDOW_CLOSE", value: "0",
+          priority: UInt32(SERENA_SDL_HINT_OVERRIDE), procs: procs)
         // Keep the actual layout symbol in keyboard events. SDL would otherwise rewrite
         // French number rows and non-Latin letters before shortcut matching.
         _ = Self.setHint(

@@ -2,6 +2,9 @@ import SerenaRender
 
 #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
   internal import Metal
+  #if canImport(Dispatch)
+    private import Dispatch
+  #endif
 #endif
 
 #if canImport(FoundationEssentials)
@@ -12,6 +15,7 @@ import SerenaRender
 
 /// Precompiled `.metallib` discovery, FNV-1a-64 sidecar validation, entry-point verification, and
 /// unified library resolution (with seamless runtime MSL fallback).
+@safe
 internal enum MetalLibraryLoader {
   internal static let requiredEntryPoints: [String] = [
     "uber_vs",
@@ -128,7 +132,7 @@ internal enum MetalLibraryLoader {
       cacheDirectory: URL?,
       bypassProcessCache: Bool
     ) throws(SerenaGPUError) -> (
-      library: any MTLLibrary, source: MetalLibrarySource, loadMs: Double
+      entry: MetalLibraryCache.Entry, source: MetalLibrarySource, loadMs: Double
     ) {
       let start = GPUClock.now()
       let hasExplicitMetallib = metallibPath != nil
@@ -149,7 +153,7 @@ internal enum MetalLibraryLoader {
       if let precompiled = loadValidatedMetallib(
         device: device, candidates: candidates, expectedHashHex: mslHashHex
       ) {
-        let resolved: any MTLLibrary
+        let resolved: MetalLibraryCache.Entry
         if !bypassProcessCache && !hasExplicitMetallib {
           resolved = MetalLibraryCache.shared.insertCached(
             device: device, source: source, precomputedHash: mslHash, library: precompiled
@@ -171,7 +175,7 @@ internal enum MetalLibraryLoader {
         device: device, source: source, shaderName: "unifiedMSL", precomputedHash: mslHash
       )
       return (
-        result.library,
+        result.entry,
         result.fromCache ? .processCache : .runtimeMSL,
         GPUClock.elapsedMs(since: start)
       )
@@ -181,7 +185,7 @@ internal enum MetalLibraryLoader {
       device: any MTLDevice,
       candidates: [(url: URL, requireSidecar: Bool)],
       expectedHashHex: String
-    ) -> (any MTLLibrary)? {
+    ) -> MetalLibraryCache.Entry? {
       let fm = FileManager.default
       for candidate in candidates {
         guard fm.fileExists(atPath: candidate.url.path) else { continue }
@@ -193,12 +197,14 @@ internal enum MetalLibraryLoader {
         } else if candidate.requireSidecar {
           continue
         }
-        guard let library = try? device.makeLibrary(URL: candidate.url) else {
-          continue
-        }
-        if hasRequiredEntryPoints(library) {
-          return library
-        }
+        // Hash and compile the same bytes even if another process replaces the file.
+        guard let data = try? Data(contentsOf: candidate.url) else { continue }
+        let bytes = unsafe data.withUnsafeBytes { unsafe DispatchData(bytes: $0) }
+        guard let library = try? device.makeLibrary(data: bytes), hasRequiredEntryPoints(library)
+        else { continue }
+        let hash = MetalLibraryCacheKey.fnv1a64(bytes: data)
+        let archiveID = "metallib-" + MetalBinaryArchiveCache.formatHex64(hash)
+        return MetalLibraryCache.Entry(raw: library, archiveID: archiveID)
       }
       return nil
     }

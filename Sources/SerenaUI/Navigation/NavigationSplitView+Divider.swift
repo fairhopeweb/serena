@@ -239,123 +239,90 @@ internal enum SplitColumnViewportMath {
 @Observable
 internal final class SplitViewColumnState {
   var internalVisibility: NavigationSplitViewVisibility = .automatic
-  var draggedSidebarWidth: Float?
-  var draggedContentWidth: Float?
-  @ObservationIgnored var sidebarDragStartX: Float?
-  @ObservationIgnored var sidebarDragOriginWidth: Float = 0
-  @ObservationIgnored var contentDragStartX: Float?
-  @ObservationIgnored var contentDragOriginWidth: Float = 0
+  let sidebar = SplitPaneState()
+  let content = SplitPaneState()
+}
 
-  func resetDrag() {
-    sidebarDragStartX = nil
-    contentDragStartX = nil
+/// The pointer origin and the rendered size at press time stay fixed across drag commits.
+@AppActor
+@Observable
+internal final class SplitPaneState {
+  var size: Float?
+  @ObservationIgnored private var origin: (position: Float, size: Float)?
+
+  func cancelDrag() { origin = nil }
+
+  func handle(
+    _ event: PointerEvent, axis: Axis, reversed: Bool, size: Float, limits: ClosedRange<Float>
+  ) {
+    let position = axis == .horizontal ? event.position.x : event.position.y
+    guard event.phase == .cancelled || (event.button ?? .primary) == .primary else { return }
+    switch event.phase {
+    case .down:
+      guard origin == nil, position.isFinite else { return }
+      origin = (position, size)
+    case .moved:
+      guard let origin else { return }
+      let delta = reversed ? origin.position - position : position - origin.position
+      guard delta.isFinite else { return }
+      self.size = min(max(origin.size + delta, limits.lowerBound), limits.upperBound)
+    case .up, .cancelled:
+      origin = nil
+    case .entered, .exited:
+      break
+    }
   }
 }
 
-/// Interactive 1 pt visual hairline centered inside an 8 pt invisible hit slop with
-/// `.cursor(.colResize)` and point-clamped drag tracking.
-internal enum SplitColumnDivider {
-  internal static let hitSlopWidth: Float = 8.0
-  internal static let hitSlopLeadingOffset: Float = -3.5
-
+/// A one-point separator centered inside an eight-point drag target.
+internal enum SplitDivider {
   @AppActor
   internal static func lower(
-    id: String,
-    currentWidth: Float,
-    minWidth: Float,
-    maxWidth: Float,
-    layoutDirection: LayoutDirection,
-    onDragStart: @escaping @AppActor (Float, Float) -> Void,
-    onDragMove: @escaping @AppActor (Float, Float, Float, LayoutDirection) -> Void,
-    onDragEnd: @escaping @AppActor () -> Void,
-    theme: Theme,
-    path: StructuralPath,
-    provenance: SourceProvenance,
-    in session: LoweringSession
+    id: String, axis: Axis, trailing: Bool = false,
+    state: SplitPaneState, size: Float, limits: ClosedRange<Float>,
+    path: StructuralPath, provenance: SourceProvenance, in session: LoweringSession
   ) -> LoweredNode {
-    var hairlinePatch = StylePatch(role: .generic)
-    hairlinePatch.layout.width = .points(1)
-    hairlinePatch.layout.height = .percent(1.0)
-    hairlinePatch.layout.flexShrink = 0
-    hairlinePatch.visual.background = theme.palette.border
-    hairlinePatch.visual.allowsHitTesting = false
-    hairlinePatch.assigned.formUnion([.width, .height, .flexShrink, .background, .allowsHitTesting])
-    let hairlineNode = session.makeLeafNode(
-      path: path.child(tag: 0x62, value: 0), patch: hairlinePatch,
-      text: nil, provenance: provenance
-    )
-    let isResizable = maxWidth.isFinite && minWidth.isFinite && maxWidth > minWidth + 0.5
-    var children = [hairlineNode]
-    if isResizable {
-      children.append(
-        makeHitSlopNode(
-          id: id, currentWidth: currentWidth, minWidth: minWidth, maxWidth: maxWidth,
-          layoutDirection: layoutDirection, onDragStart: onDragStart, onDragMove: onDragMove,
-          onDragEnd: onDragEnd, path: path.child(tag: 0x62, value: 1),
-          provenance: provenance, in: session
-        )
-      )
-    }
-    var wrapperPatch = StylePatch(role: .generic)
-    wrapperPatch.layout.display = .flex
-    wrapperPatch.layout.direction = .column
-    wrapperPatch.layout.width = .points(1)
-    wrapperPatch.layout.height = .percent(1.0)
-    wrapperPatch.layout.alignSelf = .stretch
-    wrapperPatch.layout.flexShrink = 0
-    wrapperPatch.visual.zIndex = 20
-    wrapperPatch.assigned.formUnion([
-      .display, .direction, .width, .height, .alignSelf, .flexShrink, .zIndex,
-    ])
-    return session.makeContainerNode(
-      path: path, patch: wrapperPatch, provenance: provenance, children: children
-    )
-  }
-
-  @AppActor
-  private static func makeHitSlopNode(
-    id: String,
-    currentWidth: Float,
-    minWidth: Float,
-    maxWidth: Float,
-    layoutDirection: LayoutDirection,
-    onDragStart: @escaping @AppActor (Float, Float) -> Void,
-    onDragMove: @escaping @AppActor (Float, Float, Float, LayoutDirection) -> Void,
-    onDragEnd: @escaping @AppActor () -> Void,
-    path: StructuralPath,
-    provenance: SourceProvenance,
-    in session: LoweringSession
-  ) -> LoweredNode {
-    var hitPatch = StylePatch(role: .separator)
-    hitPatch.id = id
-    hitPatch.label = "Resize Column"
-    hitPatch.layout.position = .absolute
-    hitPatch.layout.insets = PositionInsets(top: 0, bottom: 0, left: hitSlopLeadingOffset)
-    hitPatch.layout.width = .points(hitSlopWidth)
-    hitPatch.visual.contentShapeRect = true
-    hitPatch.visual.allowsHitTesting = true
-    hitPatch.cursorStyle = .colResize
-    hitPatch.focusable = false
-    hitPatch.onPointer = { event, _ in
-      switch event.phase {
-      case .down:
-        guard (event.button ?? .primary) == .primary, event.position.x.isFinite else { return }
-        onDragStart(event.position.x, currentWidth)
-      case .moved:
-        if let btn = event.button, btn != .primary { return }
-        guard event.position.x.isFinite else { return }
-        onDragMove(event.position.x, minWidth, maxWidth, layoutDirection)
-      case .up, .cancelled:
-        if event.phase == .up, let btn = event.button, btn != .primary { return }
-        onDragEnd()
-      case .entered, .exited:
-        break
+    let horizontal = axis == .horizontal
+    var wrapper = StylePatch(role: .generic)
+    wrapper.layout.display = .flex
+    wrapper.layout.width = horizontal ? .points(1) : .percent(1)
+    wrapper.layout.height = horizontal ? .percent(1) : .points(1)
+    wrapper.layout.alignSelf = .stretch
+    wrapper.layout.flexShrink = 0
+    wrapper.visual.zIndex = 20
+    wrapper.visual.background = session.environment.theme.palette.border
+    var children: [LoweredNode] = []
+    if limits.upperBound > limits.lowerBound {
+      var hit = StylePatch(role: .separator, label: horizontal ? "Resize Column" : "Resize Row")
+      hit.id = id
+      hit.layout.position = .absolute
+      if horizontal {
+        hit.layout.insets = PositionInsets(top: 0, bottom: 0, left: -3.5)
+        hit.layout.width = .points(8)
+      } else {
+        hit.layout.insets = PositionInsets(top: -3.5, right: 0, left: 0)
+        hit.layout.height = .points(8)
       }
+      hit.visual.contentShapeRect = true
+      hit.cursorStyle = horizontal ? .colResize : .rowResize
+      hit.focusable = false
+      let reversed =
+        horizontal && ((session.environment.layoutDirection == .rightToLeft) != trailing)
+      hit.onPointer = { event, _ in
+        state.handle(event, axis: axis, reversed: reversed, size: size, limits: limits)
+      }
+      hit.assigned.formUnion([
+        .id, .label, .position, .insets, .width, .height, .contentShapeRect,
+        .cursorStyle, .focusable, .onPointer,
+      ])
+      children.append(
+        session.makeLeafNode(path: path.child(0), patch: hit, text: nil, provenance: provenance)
+      )
+    } else if session.isCommit {
+      state.cancelDrag()
     }
-    hitPatch.assigned.formUnion([
-      .id, .label, .position, .insets, .width, .contentShapeRect, .allowsHitTesting,
-      .cursorStyle, .focusable, .onPointer,
-    ])
-    return session.makeLeafNode(path: path, patch: hitPatch, text: nil, provenance: provenance)
+    return session.makeContainerNode(
+      path: path, patch: wrapper, provenance: provenance, children: children
+    )
   }
 }

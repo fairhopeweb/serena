@@ -38,6 +38,8 @@ public final class SerenaAppHost<Root: View> {
     }
   }
   public internal(set) var isCloseRequested: Bool = false
+  package var onSettingsShortcut: (@AppActor () -> Void)?
+  package var onSettingsEscape: (@AppActor () -> Void)?
   /// Lifetime identity independent of scene names, native handles, and inspector connections.
   package private(set) lazy var inspectionWindowID = String(
     UInt128.random(in: .min ... .max), radix: 16
@@ -82,6 +84,7 @@ public final class SerenaAppHost<Root: View> {
 
   internal var activePresentationEscapeHandlers: [PresentationEscapeHandler] = []
   internal var activeOpenURLHandlers: [CollectedOpenURLHandler] = []
+  internal var activeWakeHandlers: [SystemWakeHandler] = []
   internal var pendingBringToFront: Bool = false
   internal var onWakeNeeded: (@Sendable () -> Void)?
   internal var lastTimestamp: Double = 0.0
@@ -326,7 +329,9 @@ extension SerenaAppHost {
     matchedEntries: [(nodeID: NodeID, spec: MatchedGeometrySpec)],
     matchedFollowerLinks: [NodeID: MatchedGeometryFollowerLink]
   ) {
-    geometry.indexTransforms(in: loweredRoot)
+    geometry.indexTransforms(
+      in: loweredRoot, reorderItems: pointerArena.gestureHost.reorderItemsByContainerID
+    )
     if !geometry.hasScrollAncestors {
       geometry.reconcileGeometry(
         liveNodeIDs: liveNodeIDs, session: session, subtreeCache: subtreeCache
@@ -341,6 +346,7 @@ extension SerenaAppHost {
     reconcilePresentationsAfterCommit(from: loweredResult)
     reconcileOSDragAfterCommit()
     reconcileOpenURLHandlersAfterCommit(from: loweredResult)
+    activeWakeHandlers = loweredResult.wakeHandlers
     reconcileNativeSurfacesAfterCommit(
       rootNode: loweredRoot, overlays: loweredResult.presentationOverlays
     )

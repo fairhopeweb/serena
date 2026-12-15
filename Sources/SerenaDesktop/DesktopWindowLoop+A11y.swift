@@ -279,8 +279,8 @@ extension DesktopWindowLoop {
       context.statsStore.incrementA11yUpdatesSubmitted()
     }
     #if os(Windows)
-      if context.options.enableAccessibility, context.options.visible,
-        context.descriptor.initiallyVisible
+      if context.options.visible, context.descriptor.initiallyVisible,
+        !context.host.windowState.isVisible
       {
         context.host.setVisible(true)
       }
@@ -299,7 +299,13 @@ extension DesktopWindowLoop {
   internal static func selectWindowDescriptors(
     from catalog: SceneCatalog
   ) throws -> [WindowSceneDescriptor] {
-    if !catalog.windows.isEmpty {
+    if catalog.hasSettings
+      && catalog.windows.contains(where: { $0.id == "settings" && !$0.isSettings })
+    {
+      throw DesktopAppError.invalidConfiguration(
+        "Settings and another window both use the settings scene ID")
+    }
+    if catalog.windows.contains(where: { !$0.isSettings }) {
       let autoOpen = catalog.windows.filter { $0.autoOpenOnLaunch && $0.makeRootForValue == nil }
       if !autoOpen.isEmpty {
         return autoOpen
@@ -315,6 +321,9 @@ extension DesktopWindowLoop {
     if let first = catalog.namedScenes.first {
       let resolvedName = first.name.isEmpty ? "Serena" : first.name
       let resolvedID = first.name.isEmpty ? "main" : first.name
+      if catalog.hasSettings && resolvedID == "settings" {
+        throw DesktopAppError.invalidConfiguration("Settings conflicts with the named launch scene")
+      }
       let synthesized = WindowSceneDescriptor(
         id: resolvedID,
         title: resolvedName,
@@ -377,6 +386,7 @@ extension DesktopWindowLoop {
   ) {
     let ctx = slot.context
     let ws = ctx.host.windowState
+    ctx.appState.windowBridge.refresh(ctx.host)
     ctx.a11yBridge?.updateWindow(ctx.host, window: ws)
     let previousHz = ctx.displayLinkPacer.maximumRefreshHz
     ctx.displayLinkPacer.updateEnvironment(isFocused: ws.isFocused, now: ctx.elapsedSeconds())

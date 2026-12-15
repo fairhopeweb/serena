@@ -72,7 +72,7 @@ Serena is pre-1.0 and has no compatibility obligations. Prefer clean architectur
    Keep Apple types out of public and package signatures. Guard Apple frameworks in `SerenaMetal`
    (Metal, QuartzCore, CoreGraphics, IOSurface), `SerenaMetalInterop` (Metal, IOSurface),
    `SerenaMacWindow` (AppKit, QuartzCore), `SerenaMacShell`
-   (AppKit, Carbon, Security, UniformTypeIdentifiers, UserNotifications), and opt-in
+   (AppKit, Carbon, Security, UniformTypeIdentifiers, UserNotifications, AudioToolbox), and opt-in
    `SerenaMacWebView` (AppKit, WebKit, Network). `ImportPolicyAuditTests` enforces import boundaries in
    `Sources/` and `Examples/`. No Objective-C sources, UIKit, CoreText, CoreAnimation, Combine,
    SwiftUI, ObjectiveC, AVFoundation, CoreMedia, or CoreVideo imports.

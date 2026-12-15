@@ -55,6 +55,15 @@ package protocol LiveWindowHost: PlatformHost {
     _ handler: (@Sendable (_ inLiveResize: Bool, _ width: Float?, _ height: Float?) -> Void)?
   )
   func setFrame(_ frame: LayoutRect)
+  func setFrame(_ frame: LayoutRect, animated: Bool)
+  var hasActiveOverlayFade: Bool { get }
+  func setOverlayAlpha(_ alpha: Float, animated: Bool)
+  func setParentWindow(_ parent: (any LiveWindowHost)?)
+  /// Publish a successful reveal through windowState.isVisible before returning.
+  func bringToFront(unhide: Bool, deminiaturize: Bool)
+  func endEditing()
+  func windowGeometry() -> WindowGeometry
+  var hasAttachedSheet: Bool { get }
   func setVisible(_ visible: Bool)
   func setInputRegions(_ regions: [LayoutRect])
   func setOverlaySpec(_ spec: OverlaySpec)
@@ -82,6 +91,28 @@ extension LiveWindowHost {
     _: (@Sendable (_ inLiveResize: Bool, _ width: Float?, _ height: Float?) -> Void)?
   ) {}
   package func setFrame(_: LayoutRect) {}
+  package func setFrame(_ frame: LayoutRect, animated _: Bool) { setFrame(frame) }
+  package var hasActiveOverlayFade: Bool { false }
+  package func setOverlayAlpha(_ alpha: Float, animated _: Bool) {
+    guard var spec = windowState.overlaySpec else { return }
+    spec.alpha = alpha
+    setOverlaySpec(spec)
+  }
+  package func setParentWindow(_: (any LiveWindowHost)?) {}
+  package func bringToFront(unhide: Bool, deminiaturize _: Bool) {
+    if !windowState.isVisible {
+      guard unhide else { return }
+      setVisible(true)
+    }
+    raise()
+  }
+  package func endEditing() {}
+  package func windowGeometry() -> WindowGeometry {
+    WindowGeometry(
+      frame: windowFrame(), isFullScreen: isFullScreen, isKeyWindow: windowState.isFocused,
+      hasAttachedSheet: hasAttachedSheet)
+  }
+  package var hasAttachedSheet: Bool { false }
   package func setVisible(_: Bool) {}
   package func setInputRegions(_: [LayoutRect]) {}
   package func setOverlaySpec(_: OverlaySpec) {}

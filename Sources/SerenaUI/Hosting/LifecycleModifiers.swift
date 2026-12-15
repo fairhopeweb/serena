@@ -431,7 +431,7 @@ extension SerenaAppHost {
   package var activeLifecycleTaskCount: Int { lifecycle.activeTaskCount }
 
   /// Cancels all active structured `.task` / `.task(id:)` handles managed by this host.
-  public func cancelAllLifecycleTasks() {
+  public nonisolated func cancelAllLifecycleTasks() {
     lifecycle.cancelAll()
   }
 }

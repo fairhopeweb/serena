@@ -39,7 +39,7 @@ struct ImportPolicyAuditTests {
     "SerenaMetalInterop": ["Metal", "IOSurface"],
     "SerenaMacWindow": ["AppKit", "QuartzCore"],
     "SerenaMacShell": [
-      "AppKit", "Carbon", "Security", "UniformTypeIdentifiers", "UserNotifications",
+      "AppKit", "Carbon", "Security", "UniformTypeIdentifiers", "UserNotifications", "AudioToolbox",
     ],
     "SerenaMacWebView": ["AppKit", "WebKit", "Network"],
   ]
@@ -50,7 +50,7 @@ struct ImportPolicyAuditTests {
 
   private static let restrictedAppleModules: Set<String> = [
     "AppKit", "Metal", "QuartzCore", "CoreGraphics", "WebKit", "Network", "IOSurface",
-    "Carbon", "Security", "UniformTypeIdentifiers", "UserNotifications",
+    "Carbon", "Security", "UniformTypeIdentifiers", "UserNotifications", "AudioToolbox",
   ]
 
   @Test("Zero Objective-C (.m) or macOS stub (*_stub.c) files remain in Sources/")
@@ -99,7 +99,7 @@ struct ImportPolicyAuditTests {
 
   private static let resourceExtensions: Set<String> = [
     "md", "markdown", "tutorial", "txt", "json", "jsonl", "plist", "bin", "ttf", "otf",
-    "png", "jpg", "jpeg", "webp", "gif", "svg", "ico", "icns", "pdf", "mp4",
+    "png", "jpg", "jpeg", "webp", "gif", "svg", "ico", "icns", "pdf", "mp4", "caf",
   ]
 
   private static func isAllowedFile(_ path: String) -> Bool {
@@ -137,6 +137,7 @@ struct ImportPolicyAuditTests {
   func importPolicyNegativeCases() {
     let cases: [(module: String, code: String, expectedFragment: String)] = [
       ("SerenaCore", "import CoreFoundation", "forbidden framework import"),
+      ("SerenaUI", "internal import AudioToolbox", "restricted"),
       ("SerenaMacWindow", "#if os(macOS)\ninternal import Cocoa\n#endif", "forbidden framework"),
       ("SerenaMacWindow", "#if os(macOS)\npublic import AppKit\n#endif", "non-public"),
       ("SerenaMacShell", "#if os(macOS)\npackage import Security\n#endif", "non-public"),

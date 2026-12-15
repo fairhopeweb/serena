@@ -131,7 +131,8 @@ struct DoctorTests {
       )
       """, to: manifest)
     // Both probes must invoke Swift from the package, where Swiftly selects .swift-version.
-    let dump = await DoctorProbe.run("swift", ["package", "dump-package"], in: root)
+    let dump = await DoctorProbe.run(
+      "swift", ["package", "dump-package"], in: root, timeout: .seconds(30))
     let package = try JSONValue.parse(#require(dump.output))
     #expect(package["name"]?.stringValue == "Demo")
     let checks = await Doctor.projectChecks(

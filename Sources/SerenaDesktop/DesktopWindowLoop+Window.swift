@@ -39,7 +39,9 @@ internal struct DesktopBatchOutcome: Sendable {
 @AppActor
 internal final class DesktopWindowAppState {
   internal let appHost: SerenaAppHost<AnyView>
+  internal nonisolated let windowBridge: DesktopWindowBridge
   internal nonisolated let backdrop: DesktopBackdrop
+  internal nonisolated let menus: DesktopWindowMenus
   internal let caretBlink = DesktopCaretBlink()
   internal nonisolated let renderPipeline: RenderPipeline
   private var lastObservedCommitID: UInt64 = 0
@@ -49,9 +51,12 @@ internal final class DesktopWindowAppState {
 
   internal init(
     appHost: SerenaAppHost<AnyView>, inheritedRefreshHz: Double?,
-    backdrop: DesktopBackdrop = DesktopBackdrop()
+    windowBridge: DesktopWindowBridge = DesktopWindowBridge(),
+    backdrop: DesktopBackdrop = DesktopBackdrop(), menus: DesktopWindowMenus = DesktopWindowMenus()
   ) {
+    self.windowBridge = windowBridge
     self.backdrop = backdrop
+    self.menus = menus
     self.inheritedRefreshHz = inheritedRefreshHz
     self.appHost = appHost
     self.renderPipeline = appHost.pipeline
@@ -89,7 +94,9 @@ internal final class DesktopWindowAppState {
   }
 
   internal func clearWakeAndDetachSurface() async {
+    menus.close()
     appHost.markWindowClosed()
+    appHost.cancelAllLifecycleTasks()
     appHost.flushAppStorage()
     appHost.teardownNativeSurfaces()
     appHost.setOnWakeNeeded(nil)
@@ -146,6 +153,8 @@ internal final class DesktopWindowAppState {
       caretBlink.observe(event)
       try await appHost.dispatch(event, at: elapsedSeconds())
       switch event {
+      case .focusChange(let focused):
+        windowBridge.focusChanged(focused)
       case .closeRequested:
         closeRequested = true
       case .resize, .scaleChange:
@@ -314,7 +323,9 @@ extension DesktopWindowLoop {
     displayOptions: AccessibilityDisplayOptions = .init(),
     systemTheme: HostTheme? = nil,
     wake: (any WindowWakeHandle)? = nil,
+    application: DesktopWindowApplication? = nil,
     openWindowAction: OpenWindowAction,
+    windowBridge: DesktopWindowBridge = DesktopWindowBridge(),
     panelController: PanelController = .default,
     togglePanelAction: TogglePanelAction = .default,
     globalShortcuts: GlobalShortcutCenter = GlobalShortcutCenter(
@@ -330,14 +341,23 @@ extension DesktopWindowLoop {
   ) async -> (DesktopWindowAppState, Bool) {
     let fallback = systemTheme.map { Theme.preset(for: ColorScheme($0)) } ?? .light
     let baseTheme = hooks.initialTheme ?? descriptor.preferredTheme(fallback: fallback)
+    let menus = DesktopWindowMenus(wake: wake)
+    @Sendable func applyServices(to env: inout EnvironmentValues) {
+      env.applyDisplayOptions(displayOptions)
+      if let application { env.setActivationPolicy = application.setActivationPolicy }
+      env.openWindow = openWindowAction
+      env.panelController = panelController
+      env.togglePanel = togglePanelAction
+      env.globalShortcuts = globalShortcuts
+      env.displayRefreshHz = displayRefreshHz
+      shellServices?.apply(to: &env)
+      menus.bind(
+        to: &env,
+        canPresent: parentWindow?.isNull == false
+          && !(env.nativeMenus.driver is UnsupportedNativeMenuDriver))
+    }
     var previewEnv = EnvironmentValues(theme: baseTheme)
-    previewEnv.applyDisplayOptions(displayOptions)
-    previewEnv.openWindow = openWindowAction
-    previewEnv.panelController = panelController
-    previewEnv.togglePanel = togglePanelAction
-    previewEnv.globalShortcuts = globalShortcuts
-    previewEnv.displayRefreshHz = displayRefreshHz
-    shellServices?.apply(to: &previewEnv)
+    applyServices(to: &previewEnv)
     let overrides = previewEnv.applyingDisplayOverrides { env in
       if let reduced = hooks.initialReducedMotion { env.reducedMotion = reduced }
       descriptor.applyEnvironment(&env)
@@ -349,14 +369,9 @@ extension DesktopWindowLoop {
     let backdrop = DesktopBackdrop(
       descriptor: descriptor, reduced: previewEnv.reduceTransparency, wake: wake,
       channel: appChannel)
-    let rootView = makeRootOverride?() ?? descriptor.makeRoot()
     let appHost = await SerenaAppHost.start(
-      root: rootView,
-      width: width,
-      height: height,
-      safeAreaInsets: safeAreaInsets,
-      scale: scale,
-      theme: previewEnv.theme,
+      root: makeRootOverride?() ?? descriptor.makeRoot(), width: width, height: height,
+      safeAreaInsets: safeAreaInsets, scale: scale, theme: previewEnv.theme,
       reducedMotion: previewEnv.reducedMotion,
       preferNativeWebGPU: preferNativeWebGPU,
       traceLaunch: hooks.traceLaunch ?? "serena",
@@ -375,19 +390,17 @@ extension DesktopWindowLoop {
         reconciler?.presentChrome($0)
       }
     }
+    appHost.onSettingsShortcut = application?.openSettings
+    appHost.onSettingsEscape = application?.dismissSettings
     appHost.displayOverrides = overrides
     appHost.themeResolver = descriptor.themeResolver
     appHost.onReduceTransparency = { backdrop.setReduced($0) }
+    let windowController = windowBridge.controller(for: appHost)
     appHost.applySceneEnvironment { env in
-      env.applyDisplayOptions(displayOptions)
+      applyServices(to: &env)
       env.reducedMotion = hooks.initialReducedMotion ?? displayOptions.reducedMotion
       env.setBehindWindowMaterial = SetBehindWindowMaterialAction { backdrop.request($0, mask: $1) }
-      env.openWindow = openWindowAction
-      env.panelController = panelController
-      env.togglePanel = togglePanelAction
-      env.globalShortcuts = globalShortcuts
-      env.displayRefreshHz = displayRefreshHz
-      shellServices?.apply(to: &env)
+      env.windowController = windowController
       descriptor.applyEnvironment(&env)
       hooks.applyEnvironment?(&env)
     }
@@ -397,152 +410,9 @@ extension DesktopWindowLoop {
     await appHost.pipeline.setLiveWakeHandler { renderChannel.signalLiveValueChanged() }
     let appState = DesktopWindowAppState(
       appHost: appHost, inheritedRefreshHz: overrides.refreshRate ? nil : displayRefreshHz,
-      backdrop: backdrop
+      windowBridge: windowBridge, backdrop: backdrop, menus: menus
     )
     let isHardware = await appState.isUsingHardwareGPU()
     return (appState, isHardware)
-  }
-
-  internal static func bootstrapWindow(
-    context: DesktopWindowContext,
-    surfaceDescriptor: NativeSurfaceDescriptor?,
-    initialEvents: [HostEvent]
-  ) async throws {
-    guard !Task.isCancelled, !context.shouldStop else { return }
-    let ws = context.host.windowState
-    _ = context.shellControls.updateWindowGeometry(ws)
-    let resolvedParent =
-      context.host.nativeWindowHandle
-      ?? NativeSurfaceReconciler.resolveParentWindowHandle(from: surfaceDescriptor)
-    if let resolvedParent {
-      await context.appState.setNativeSurfaceParentWindow(resolvedParent)
-    }
-    if let surfaceDescriptor {
-      do {
-        try await context.appState.attachWindowSurface(
-          surfaceDescriptor,
-          width: max(ws.pixelWidth, 1),
-          height: max(ws.pixelHeight, 1),
-          presentMode: context.descriptor.presentMode,
-          transparent: context.appState.backdrop.initialTransparency
-        )
-        context.markHardwareSurfaceAttached()
-      } catch {
-        // Fall back to offscreen rendering when swapchain attachment is unavailable.
-      }
-    }
-    var closedDuringBootstrap = false
-    if !context.descriptor.initiallyVisible {
-      context.updateRenderVisibility(.visibilityChanged(false))
-    }
-    if !initialEvents.isEmpty {
-      var latestLiveResize: Bool?
-      for event in initialEvents {
-        if case .scenePhaseChange(let phase) = event {
-          context.updateRenderVisibility(.appBackgroundedChanged(phase == .background))
-        }
-        if case .liveResizeChange(let active) = event {
-          latestLiveResize = active
-        }
-      }
-      if let latestLiveResize {
-        await context.appState.renderPipeline.setPresentsWithTransaction(latestLiveResize)
-      }
-      guard !Task.isCancelled, !context.shouldStop else { return }
-      context.statsStore.addEventsDispatched(initialEvents.count)
-      let outcome = try await context.appState.dispatchBatch(
-        initialEvents, elapsedSeconds: context.elapsedSeconds
-      )
-      if outcome.surfaceResized && context.usedHardwareSurface {
-        let geom = context.shellControls.geometrySnapshot()
-        if !geom.hasSurfacePaused {
-          await context.resizeSurface(
-            width: geom.pixelWidth,
-            height: geom.pixelHeight
-          )
-        }
-      }
-      if outcome.bringToFrontRequested {
-        context.shellControls.requestBringToFront(suppressWake: true)
-      }
-      closedDuringBootstrap = outcome.closeRequested
-      if closedDuringBootstrap {
-        context.shellControls.markCloseRequested(suppressWake: true)
-      }
-    }
-    if !closedDuringBootstrap && !context.shouldStop {
-      try await Self.presentBootstrapFrame(context: context)
-    }
-  }
-
-  private static func presentBootstrapFrame(context: DesktopWindowContext) async throws {
-    let ws = context.host.windowState
-    _ = context.shellControls.updateWindowGeometry(ws)
-    let timestamp = context.elapsedSeconds()
-    var committedTree: SemanticTree?
-    // A prewarmed panel must install its lifecycle handlers and initial accessibility tree
-    // before the shortcut that reveals it can run. Only presentation depends on visibility.
-    if !ws.isSurfacePaused || context.descriptor.contentSizing != .none {
-      committedTree = await context.appState.commitScene(
-        at: timestamp, collectSemanticTree: context.a11yBridge != nil
-      )
-    }
-    var frameStatus: SurfaceFrameStatus?
-    if !context.shellControls.geometrySnapshot().hasSurfacePaused {
-      let scanoutTimestamp = context.displayLinkPacer.nextPresentationTimestamp(now: timestamp)
-      await context.appState.caretBlink.sync(in: context)
-      _ = await context.appState.consumePendingPresent()
-      let (_, status) = try await context.appState.renderPipeline.renderAndPresentFrame(
-        at: scanoutTimestamp, recordTrace: false
-      )
-      frameStatus = status
-      context.host.present(
-        framebuffer: HostFramebuffer(
-          width: 0, height: 0, bytes: [], scaleFactor: ws.scaleFactor, timestamp: scanoutTimestamp
-        )
-      )
-      let record = context.shellControls.recordPresentStatus(
-        status,
-        usedHardwareSurface: context.usedHardwareSurface,
-        statsStore: context.statsStore,
-        maxFrames: context.options.maxFrames,
-        suppressWake: true
-      )
-      if record.hitMaxFrames {
-        context.controller.requestStop()
-      } else if record.shouldRetryReconfigure && context.usedHardwareSurface {
-        let currentWS = context.host.windowState
-        if !currentWS.isSurfacePaused {
-          await context.resizeSurface(
-            width: currentWS.pixelWidth,
-            height: currentWS.pixelHeight
-          )
-        }
-      }
-      if !context.shouldStop, let bridge = context.a11yBridge {
-        let actions = bridge.drainPendingActions()
-        if !actions.isEmpty {
-          let dispatched = await context.appState.dispatchAccessibilityActions(actions)
-          context.statsStore.addA11yActionsDispatched(dispatched)
-        }
-      }
-    }
-    let controls = await context.appState.queryShellControls(for: context.descriptor)
-    context.shellControls.publishAppControls(
-      textInput: controls.textInput,
-      textInputResetID: controls.textInputResetID,
-      cursorStyle: controls.activeCursorStyle,
-      dragRegions: controls.windowDragRegions,
-      desiredContentSize: controls.desiredContentSize,
-      nativeSurfacePlacements: controls.nativeSurfacePlacements,
-      closeRequested: false,
-      semanticTree: committedTree, semanticCommitID: controls.semanticCommitID,
-      suppressWake: true
-    )
-    if let frameStatus {
-      await context.shellControls.publishPresentedTextInput(
-        in: context.appState.renderPipeline, status: frameStatus, suppressWake: true
-      )
-    }
   }
 }

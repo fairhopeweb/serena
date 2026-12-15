@@ -14,6 +14,7 @@ internal struct SubtreeRegistrations {
   var observers: [CollectedPreferenceObserver] = []
   var overlays: [PresentationOverlayEntry] = []
   var openURLHandlers: [CollectedOpenURLHandler] = []
+  var wakeHandlers: [SystemWakeHandler] = []
   var activeKeyframes: [any KeyframeDriverHandle] = []
   var matchedSourceOwners: [MatchedGeometryKey: MatchedSourceOwner] = [:]
 
@@ -30,6 +31,7 @@ internal struct SubtreeRegistrations {
     swap(&observers, &session.collectedPreferenceObservers)
     swap(&overlays, &session.collectedPresentationOverlays)
     swap(&openURLHandlers, &session.collectedOpenURLHandlers)
+    swap(&wakeHandlers, &session.collectedWakeHandlers)
     swap(&activeKeyframes, &session.collectedActiveKeyframes)
     swap(&matchedSourceOwners, &session.collectedMatchedSourceOwners)
   }
@@ -60,6 +62,7 @@ extension LoweringSession {
     }
     collectedPresentationOverlays.append(contentsOf: batch.overlays)
     collectedOpenURLHandlers.append(contentsOf: batch.openURLHandlers)
+    collectedWakeHandlers.append(contentsOf: batch.wakeHandlers)
     for (key, owner) in batch.matchedSourceOwners where collectedMatchedSourceOwners[key] == nil {
       collectedMatchedSourceOwners[key] = owner
       claimedMatchedSourceKeys.insert(key)

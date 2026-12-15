@@ -68,6 +68,7 @@ internal final class MockDesktopWindowHost: LiveWindowHost, Sendable {
   private let memoryClipboard = MemoryClipboard()
   private let sharedWake: SharedMockQueueWake?
   private let onBeforeClose: (@Sendable () -> Void)?
+  let windowActions = Mutex<[WindowAction]>([])
   let installMaterial = Mutex<(@Sendable (BehindWindowMaterial) -> Bool)?>(nil)
 
   init(
@@ -197,6 +198,10 @@ internal final class MockDesktopWindowHost: LiveWindowHost, Sendable {
   func setDragRegions(_ regions: [LayoutRect]) {
     state.withLock { $0.dragRegionsHistory.append(regions) }
   }
+  func setVisible(_ visible: Bool) {
+    state.withLock { $0.windowState.isVisible = visible }
+  }
+
   func raise() {
     state.withLock { $0.raiseCount += 1 }
   }

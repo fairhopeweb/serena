@@ -4,6 +4,7 @@ package enum MacInputSample: BitwiseCopyable, Sendable {
   case modifiersChanged(KeyModifiers)
   case magnify(MagnifyEvent)
   case pointer(PointerEvent)
+  case panelFocus(Bool)
   case childFocused
   case childResigned
   case shortcut(KeyCode, UInt32, KeyModifiers, Bool, Double)

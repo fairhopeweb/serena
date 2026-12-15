@@ -9,6 +9,7 @@ public enum PanelControlRequest: Sendable, Equatable {
   case hide(id: String)
   case toggle(id: String)
   case setFrame(id: String, frame: LayoutRect)
+  case setAlpha(id: String, alpha: Float, animated: Bool)
   case setInputRegions(id: String, regions: [LayoutRect])
 }
 
@@ -54,6 +55,12 @@ public struct PanelController: Sendable, Equatable {
 
   public func setFrame(_ frame: LayoutRect, for id: String) {
     storage.dispatch(.setFrame(id: id, frame: frame))
+  }
+
+  /// Updates opacity without hiding or recreating the panel. Cocoa animates the fade.
+  public func setAlpha(_ alpha: Float, for id: String, animated: Bool = false) {
+    let opacity = alpha.isFinite ? min(max(alpha, 0), 1) : 1
+    storage.dispatch(.setAlpha(id: id, alpha: opacity, animated: animated))
   }
 
   public func setInputRegions(_ regions: [LayoutRect], for id: String) {

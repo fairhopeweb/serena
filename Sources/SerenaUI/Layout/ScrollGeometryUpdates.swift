@@ -19,14 +19,18 @@ internal struct GeometryTransform {
 }
 
 extension GeometryPreferenceStore {
-  internal func indexTransforms(in root: LoweredNode) {
+  internal func indexTransforms(in root: LoweredNode, reorderItems: [NodeID: [NodeID]] = [:]) {
     transforms.removeAll(keepingCapacity: true)
     hasScrollAncestors = false
-    guard !orderedGeometryObservers.isEmpty || !geometryReaderReportsByNodeID.isEmpty else {
+    guard
+      !orderedGeometryObservers.isEmpty || !geometryReaderReportsByNodeID.isEmpty
+        || !reorderItems.isEmpty
+    else {
       childOffsets.removeAll(keepingCapacity: true)
       return
     }
     var targets = Set(geometryReaderReportsByNodeID.keys)
+    for ids in reorderItems.values { targets.formUnion(ids) }
     for report in geometryReaderReportsByNodeID.values {
       for space in report.coordinateSpaces { targets.insert(space.nodeID) }
     }

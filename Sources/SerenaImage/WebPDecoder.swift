@@ -44,12 +44,21 @@ package enum WebPDecoder {
   /// Decodes a lossless (`VP8L`) or lossy (`VP8` + optional `VP8X`/`ALPH`) WebP into an
   /// `RGBA8Framebuffer`.
   package static func decode(_ bytes: [UInt8]) throws(ImageError) -> RGBA8Framebuffer {
-    switch try locatePayloadChunk(bytes) {
+    try decode(bytes, sizing: nil).framebuffer
+  }
+
+  static func decode(
+    _ bytes: [UInt8], sizing: ImageSizing?
+  ) throws(ImageError) -> DecodedBoundedImage {
+    let (payload, orientation) = try locatePayloadChunk(bytes)
+    let source: RGBA8Framebuffer
+    switch payload {
     case .vp8(let vp8Range, let alphaRange, let canvas):
-      return try decodeVP8(bytes, vp8Range: vp8Range, alphaRange: alphaRange, canvas: canvas)
+      source = try decodeVP8(bytes, vp8Range: vp8Range, alphaRange: alphaRange, canvas: canvas)
     case .vp8l(let payloadRange, let canvas):
-      return try decodeVP8L(bytes, payloadRange: payloadRange, canvas: canvas)
+      source = try decodeVP8L(bytes, payloadRange: payloadRange, canvas: canvas)
     }
+    return DecodedBoundedImage(source: source, sizing: sizing, orientation: orientation)
   }
 
   private static func decodeVP8L(
@@ -107,7 +116,9 @@ package enum WebPDecoder {
     return argbPixelsToFramebuffer(pixels, width: width, height: height)
   }
 
-  private static func locatePayloadChunk(_ bytes: [UInt8]) throws(ImageError) -> WebPPayload {
+  private static func locatePayloadChunk(
+    _ bytes: [UInt8]
+  ) throws(ImageError) -> (WebPPayload, EXIFOrientation) {
     guard bytes.count >= 12 else {
       throw .invalidHeader("WebP input shorter than RIFF header")
     }
@@ -128,6 +139,7 @@ package enum WebPDecoder {
     var offset = 12
     var canvas: Canvas?
     var payload: WebPPayload?
+    var orientation: EXIFOrientation?
     var alphaRange: Range<Int>?
     while offset + 8 <= riffEnd {
       let chunkSize = readUInt32LE(bytes, at: offset + 4)
@@ -141,7 +153,9 @@ package enum WebPDecoder {
       let f2 = bytes[offset + 2]
       let f3 = bytes[offset + 3]
 
-      if f0 == 0x41 && f1 == 0x4C && f2 == 0x50 && f3 == 0x48 {
+      if f0 == 0x45 && f1 == 0x58 && f2 == 0x49 && f3 == 0x46 {
+        orientation = orientation ?? .metadata(bytes[payloadStart..<payloadEnd], jpeg: false)
+      } else if f0 == 0x41 && f1 == 0x4C && f2 == 0x50 && f3 == 0x48 {
         alphaRange = payloadStart..<payloadEnd
       } else if f0 == 0x56 && f1 == 0x50 && f2 == 0x38 && f3 == 0x4C {
         if payload == nil { payload = .vp8l(payloadStart..<payloadEnd, canvas) }
@@ -173,7 +187,7 @@ package enum WebPDecoder {
     guard let payload else {
       throw .invalidHeader("Missing VP8 or VP8L chunk in WebP container")
     }
-    return payload
+    return (payload, orientation ?? .upright)
   }
 
   private static func readDimension(_ bytes: [UInt8], at offset: Int) -> Int {

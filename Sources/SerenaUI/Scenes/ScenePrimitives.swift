@@ -63,8 +63,14 @@ public struct Window<Content: View>: PrimitiveScene, SceneLowerable {
 
   @AppActor
   package func collectScenes(into catalog: inout SceneCatalog, context: SceneEnvironmentContext) {
+    catalog.windows.append(descriptor(in: context))
+  }
+
+  internal func descriptor(
+    in context: SceneEnvironmentContext, isSettings: Bool = false
+  ) -> WindowSceneDescriptor {
     let builder = content
-    let descriptor = WindowSceneDescriptor(
+    return WindowSceneDescriptor(
       id: id,
       title: title,
       width: context.defaultWidth ?? width,
@@ -90,11 +96,12 @@ public struct Window<Content: View>: PrimitiveScene, SceneLowerable {
       overlaySpec: context.overlaySpec,
       contentSizing: context.contentSizing ?? .none,
       initiallyVisible: context.initiallyVisible ?? true,
+      isSettings: isSettings,
+      chrome: context.chrome,
       frameAutosaveName: context.frameAutosaveName,
       makeRoot: { AnyView(builder()) },
       applyEnvironment: context.makeApplyEnvironment()
     )
-    catalog.windows.append(descriptor)
   }
 }
 
@@ -238,6 +245,7 @@ public struct WindowGroup<Content: View>: PrimitiveScene, SceneLowerable {
       overlaySpec: context.overlaySpec,
       contentSizing: context.contentSizing ?? .none,
       initiallyVisible: context.initiallyVisible ?? true,
+      chrome: context.chrome,
       frameAutosaveName: context.frameAutosaveName,
       valueTypeID: valueTypeID,
       makeRoot: { builder.map { AnyView($0()) } ?? AnyView(EmptyView()) },

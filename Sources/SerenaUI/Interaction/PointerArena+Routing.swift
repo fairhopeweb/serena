@@ -1,3 +1,4 @@
+private import SerenaA11y
 internal import SerenaCore
 internal import SerenaHostSPI
 internal import SerenaLayout
@@ -38,9 +39,10 @@ extension PointerArena {
     _ pointer: PointerEvent,
     hits: [PickHit],
     at timestamp: Double,
-    actions: [NodeID: ActionRecord],
+    tables: CommitTableIndex, subtreeCache: SubtreeCacheStore,
     session: AppSession
   ) {
+    let actions = tables.actionsByNodeID
     let event = PointerEvent(
       position: pointer.position,
       button: pointer.button,
@@ -66,8 +68,13 @@ extension PointerArena {
     case .up:
       dispatchPointerToActiveRecognizers(event, hits: hits, lookup: lookup, session: session)
       gestureHost.activeRecognizers.removeAll { $0.recognizer.isTerminal }
-      handleDragDropPointerUp(event, hits: hits, actions: actions)
-      handleReorderPointerUp(event, session: session)
+      func interactive(_ id: NodeID) -> Bool {
+        tables.isEffectivelyInteractive(
+          SemanticNodeID(id.rawValue), session: session, subtreeCache: subtreeCache
+        )
+      }
+      handleDragDropPointerUp(event, hits: hits, actions: actions, interactive: interactive)
+      handleReorderPointerUp(event, actions: actions, interactive: interactive)
     case .cancelled:
       for entry in gestureHost.activeRecognizers where !entry.recognizer.isTerminal {
         let rect = session.lastLayoutRect(for: entry.nodeID) ?? .zero
@@ -76,7 +83,7 @@ extension PointerArena {
           spaceOrigin: lookup
         )
       }
-      gestureHost.cancelAll(actions: actions)
+      gestureHost.cancelAll()
     case .entered, .exited:
       break
     }
@@ -215,12 +222,12 @@ extension PointerArena {
       }
       let payload = draggable.produce()
       let targeted = updateDropTargets(
-        payload: payload, previous: [], hits: hits, actions: actions
+        payload: payload, previous: [:], hits: hits, actions: actions
       )
       gestureHost.dragDropSession = .dragging(
         sourceNodeID: src,
         payload: payload,
-        targetedNodeIDs: targeted
+        targets: targeted
       )
     case .dragging(let src, let payload, let previous):
       let targeted = updateDropTargets(
@@ -229,7 +236,7 @@ extension PointerArena {
       gestureHost.dragDropSession = .dragging(
         sourceNodeID: src,
         payload: payload,
-        targetedNodeIDs: targeted
+        targets: targeted
       )
     }
   }
@@ -237,16 +244,14 @@ extension PointerArena {
   private func handleDragDropPointerUp(
     _ pointer: PointerEvent,
     hits: [PickHit],
-    actions: [NodeID: ActionRecord]
+    actions: [NodeID: ActionRecord],
+    interactive: (NodeID) -> Bool
   ) {
-    guard case .dragging(_, let payload, let targeted) = gestureHost.dragDropSession else {
-      gestureHost.dragDropSession = .idle
-      return
-    }
+    let previous = gestureHost.dragDropSession
     gestureHost.dragDropSession = .idle
-    for id in targeted {
-      actions[id]?.dropDestination?.isTargeted?(false)
-    }
+    guard case .dragging(let source, let payload, let targets) = previous else { return }
+    for target in targets.values { target.isTargeted?(false) }
+    guard actions[source]?.draggable != nil, interactive(source) else { return }
     for hit in hits {
       guard let record = actions[hit.nodeID], !record.disabled,
         let dest = record.dropDestination,
@@ -259,24 +264,20 @@ extension PointerArena {
 
   private func updateDropTargets(
     payload: AnyDragPayload,
-    previous: Set<NodeID>,
+    previous: [NodeID: DropDestinationSpec],
     hits: [PickHit],
     actions: [NodeID: ActionRecord]
-  ) -> Set<NodeID> {
-    var next: Set<NodeID> = []
+  ) -> [NodeID: DropDestinationSpec] {
+    var next: [NodeID: DropDestinationSpec] = [:]
     for hit in hits {
       guard let record = actions[hit.nodeID], !record.disabled,
         let dest = record.dropDestination,
         dest.acceptsTypeID == payload.typeID
       else { continue }
-      next.insert(hit.nodeID)
+      next[hit.nodeID] = dest
     }
-    for exited in previous where !next.contains(exited) {
-      actions[exited]?.dropDestination?.isTargeted?(false)
-    }
-    for entered in next where !previous.contains(entered) {
-      actions[entered]?.dropDestination?.isTargeted?(true)
-    }
+    for (id, target) in previous where next[id] == nil { target.isTargeted?(false) }
+    for (id, target) in next where previous[id] == nil { target.isTargeted?(true) }
     return next
   }
 
@@ -295,7 +296,7 @@ extension PointerArena {
       else { continue }
       gestureHost.reorderDragSession = .armed(
         containerID: item.containerID,
-        sourceIndex: item.index,
+        item: item.itemID,
         startPos: pointer.position
       )
       return
@@ -303,49 +304,40 @@ extension PointerArena {
   }
 
   private func handleReorderPointerMoved(_ pointer: PointerEvent) {
-    switch gestureHost.reorderDragSession {
-    case .idle:
-      return
-    case .armed(let cid, let srcIndex, let startPos):
-      let d = pointer.position - startPos
-      guard (d.x * d.x + d.y * d.y) >= 16.0 else { return }
-      gestureHost.reorderDragSession = .dragging(
-        containerID: cid,
-        sourceIndex: srcIndex,
-        currentPos: pointer.position
-      )
-    case .dragging(let cid, let srcIndex, _):
-      gestureHost.reorderDragSession = .dragging(
-        containerID: cid,
-        sourceIndex: srcIndex,
-        currentPos: pointer.position
-      )
-    }
+    guard case .armed(let cid, let item, let start) = gestureHost.reorderDragSession,
+      let container = gestureHost.reorderContainersByID[cid]
+    else { return }
+    let distance =
+      container.axis == .horizontal
+      ? pointer.position.x - start.x : pointer.position.y - start.y
+    guard distance.isFinite, abs(distance) >= 4 else { return }
+    gestureHost.suppressChildPress = true
+    gestureHost.reorderDragSession = .dragging(containerID: cid, item: item)
   }
 
-  private func handleReorderPointerUp(_ pointer: PointerEvent, session: AppSession) {
-    guard case .dragging(let cid, let sourceIndex, _) = gestureHost.reorderDragSession else {
-      gestureHost.reorderDragSession = .idle
-      return
-    }
+  private func handleReorderPointerUp(
+    _ pointer: PointerEvent, actions: [NodeID: ActionRecord], interactive: (NodeID) -> Bool
+  ) {
+    guard (pointer.button ?? .primary) == .primary else { return }
+    let previous = gestureHost.reorderDragSession
     gestureHost.reorderDragSession = .idle
-    guard let container = gestureHost.reorderContainersByID[cid],
+    guard case .dragging(let cid, let item) = previous,
+      let container = gestureHost.reorderContainersByID[cid],
       let items = gestureHost.reorderItemsByContainerID[cid],
-      !items.isEmpty
+      let source = items.firstIndex(where: { actions[$0]?.reorderItem?.itemID == item }),
+      actions[items[source]]?.disabled == false, interactive(items[source])
     else { return }
-    let sorted = items.sorted { $0.index < $1.index }
-    let targetPos = pointer.position
-    var destination = sorted.count
-    for item in sorted {
-      guard let rect = session.lastLayoutRect(for: item.nodeID) else { continue }
-      let midY = rect.y + rect.height * 0.5
-      if targetPos.y < midY {
-        destination = item.index
-        break
+    let horizontal = container.axis == .horizontal
+    let target = horizontal ? pointer.position.x : pointer.position.y
+    guard target.isFinite else { return }
+    for (index, id) in items.enumerated() {
+      guard let rect = container.visualRect(id) else { return }
+      let middle = horizontal ? rect.x + rect.width * 0.5 : rect.y + rect.height * 0.5
+      if container.reversed ? target > middle : target < middle {
+        if index != source && index != source + 1 { container.onMove([source], index) }
+        return
       }
     }
-    if destination != sourceIndex && destination != sourceIndex + 1 {
-      container.onMove([sourceIndex], destination)
-    }
+    if source + 1 != items.count { container.onMove([source], items.count) }
   }
 }

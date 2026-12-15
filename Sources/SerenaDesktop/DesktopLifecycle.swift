@@ -64,6 +64,7 @@ internal final class DesktopLifecycle<Output: Sendable> {
   var machine = StateMachineRunner<SessionLifecycleMachine>(initialState: .idle)
   var plan: DesktopLaunchPlan<Output>?
   var session: Session?
+  var application: DesktopApplicationSession?
   var outcome: Result<Output, any Error>?
   var failure: (any Error)?
   var startup: Task<Void, Never>?
@@ -104,6 +105,7 @@ internal final class DesktopLifecycle<Output: Sendable> {
     throws -> Output
   {
     defer {
+      application?.shutdown()
       launchURLBridge?.uninstall()
       controller.detach()
       commands.wake.setPrimary(nil)
@@ -153,7 +155,8 @@ internal final class DesktopLifecycle<Output: Sendable> {
         commandMenus: catalog.commandMenus,
         useLiveOSDrivers: useLiveOSDrivers, openURLBridge: launchURLBridge ?? MacOpenURLBridge(),
         explicitMetadata: options.appMetadata ?? catalog.appMetadata,
-        explicitStorageProvider: options.appStorageProvider
+        explicitStorageProvider: options.appStorageProvider,
+        credentialStorePolicy: options.credentialStorePolicy, launcherPolicy: options.launcherPolicy
       )
       if let stats = shell.tryHandoffOrInstallOpenURLIngress(wake: { [commands] in
         commands.wake.wake()
@@ -177,6 +180,7 @@ internal final class DesktopLifecycle<Output: Sendable> {
         accessKitDriverFactory: accessKitDriverFactory,
         sessionClock: clock, activeWakeProxy: commands.wake, shellServices: shell)
       self.session = session
+      installApplication(session, hosts: hosts)
       clock.reset()
       let registry = session.channelRegistry
       controller.attach(wakeHandle: commands.wake) { registry.finishAll() }
@@ -198,6 +202,7 @@ internal final class DesktopLifecycle<Output: Sendable> {
     guard phase != .finished, case .none = outcome else { return }
     if case .tearingDown = phase { return }
 
+    if phase.isLive { updateApplication(session) }
     let stopping = failure != nil || DesktopWindowLoop.shouldStopGlobal(session: session)
     if stopping || opening.map({ controller.isCloseRequested(for: $0.windowID) }) == true {
       if let opening, opening.host.windowState.isVisible { opening.host.setVisible(false) }
@@ -226,6 +231,7 @@ internal final class DesktopLifecycle<Output: Sendable> {
         startServices(session)
       }
     } else {
+      handleReopen(session)
       processRequests(session)
       if canExitAfterLastClose(session) {
         beginTeardown(session)
@@ -234,7 +240,7 @@ internal final class DesktopLifecycle<Output: Sendable> {
   }
 
   private func canExitAfterLastClose(_ session: Session) -> Bool {
-    activeSlots.isEmpty && opening == nil && !session.daemon.isDaemonMode
+    activeSlots.isEmpty && opening == nil && !session.daemon.keepsRunning
       && !session.openWindowQueue.hasPending && openRequests.isEmpty
       && !session.daemon.panelQueue.hasPending && panelRequests.isEmpty
   }
@@ -242,15 +248,15 @@ internal final class DesktopLifecycle<Output: Sendable> {
   private func startServices(_ session: Session) {
     let daemon = session.daemon
     daemon.installMenuBarExtras(
-      activeWakeProxy: commands.wake, controller: controller,
-      hasCocoaDriver: activeSlots.contains { $0.context.host.videoDriverName == "cocoa" })
-    if !daemon.menuBarExtras.isEmpty && !daemon.isDaemonMode,
+      activeWakeProxy: commands.wake, controller: controller, hasSettings: session.hasSettings)
+    if !daemon.menuBarExtras.isEmpty && !daemon.trayCenter.hasInstalledItems,
       !activeSlots.contains(where: { $0.context.host.windowState.isVisible })
     {
       failure = DesktopAppError.invalidConfiguration("No system tray item could be installed")
       beginTeardown(session)
       return
     }
+    application?.setAccessory(daemon.isDaemonMode)
     guard !canExitAfterLastClose(session) else {
       beginTeardown(session)
       return
@@ -278,7 +284,7 @@ internal final class DesktopLifecycle<Output: Sendable> {
     startup = nil
     guard !DesktopWindowLoop.shouldStopGlobal(session: session) else { return }
     updateSlots(session, closingAll: false)
-    guard !activeSlots.isEmpty || session.daemon.isDaemonMode else { return }
+    guard !activeSlots.isEmpty || session.daemon.keepsRunning else { return }
     for index in activeSlots.indices {
       activate(&activeSlots[index], session: session)
     }
@@ -291,6 +297,15 @@ internal final class DesktopLifecycle<Output: Sendable> {
 
 extension DesktopLifecycle {
   func updateSlots(_ session: Session, closingAll: Bool) {
+    // Publish a Settings dismissal before testing panel ownership so every child
+    // is detached and drained in the same transaction, ahead of its owner.
+    for slot in activeSlots where slot.context.descriptor.isSettings {
+      let context = slot.context
+      if context.shellControls.takeSettingsEscape(), !context.host.hasAttachedSheet {
+        context.shellControls.markCloseRequested(suppressWake: true)
+      }
+    }
+    cancelOwnedPanels(session, closingAll: closingAll)
     for index in activeSlots.indices.reversed() {
       let context = activeSlots[index].context
       if closingAll || context.shouldStop
@@ -299,6 +314,7 @@ extension DesktopLifecycle {
       {
         detach(activeSlots.remove(at: index), session: session)
       } else {
+        applyWindowCommands(context, session: session)
         let snapshot = activeSlots[index].applyPendingShellUpdates()
         activeSlots[index].forwardPendingReconfigureIfNeeded(snapshot: snapshot)
       }
@@ -308,6 +324,9 @@ extension DesktopLifecycle {
   func detach(_ slot: DesktopWindowSlot, session: Session, newest: Bool = false) {
     let context = slot.context
     stagedEvents[context.windowID] = nil
+    context.appState.windowBridge.close()
+    context.appState.appHost.cancelAllLifecycleTasks()
+    if case .child = context.descriptor.ownership { context.host.setParentWindow(nil) }
     if context.descriptor.isOverlayPanel {
       session.daemon.panelQueue.setVisibility(false, for: context.descriptor.id)
     }

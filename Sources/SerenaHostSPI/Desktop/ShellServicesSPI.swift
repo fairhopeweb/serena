@@ -171,8 +171,19 @@ package protocol FileDialogDriver: Sendable {
 
 // MARK: - Native Menu SPI
 
+/// Native integrations are selected by a trusted role, never by an app-supplied title or ID.
+package enum NativeMenuRole: String, CaseIterable, Sendable {
+  case windowsMenu, helpMenu, services
+  case about, settings, hide, hideOthers, showAll, quit
+  case close, undo, redo, cut, copy, paste, selectAll, fullScreen
+  case minimize, zoom, bringAllToFront, showHelp
+
+  package var id: String { "serena.menu.\(rawValue)" }
+}
+
 /// Single entry inside a native application menu bar or OS context menu hierarchy.
 package struct NativeMenuItem: Sendable, Equatable, Hashable {
+  package var role: NativeMenuRole?
   package var id: String
   package var title: String
   package var keyEquivalent: String?
@@ -188,6 +199,7 @@ package struct NativeMenuItem: Sendable, Equatable, Hashable {
     title: String,
     keyEquivalent: String? = nil,
     shortcutCode: KeyCode? = nil,
+    role: NativeMenuRole? = nil,
     modifiers: KeyModifiers = [],
     isSeparator: Bool = false,
     isEnabled: Bool = true,
@@ -198,6 +210,7 @@ package struct NativeMenuItem: Sendable, Equatable, Hashable {
     self.title = title
     self.keyEquivalent = keyEquivalent
     self.shortcutCode = shortcutCode
+    self.role = role
     self.modifiers = modifiers
     self.isSeparator = isSeparator
     self.isEnabled = isEnabled
@@ -238,12 +251,12 @@ package protocol NativeMenuDriver: Sendable {
   @discardableResult
   func installMainMenu(_ spec: NativeMenuSpec, wake: (@Sendable () -> Void)?) -> Bool
 
-  @discardableResult
+  /// Tracks a popup synchronously, returning only its selected ID. Nil includes dismissal.
   func showContextMenu(
     _ spec: NativeMenuSpec,
     in windowHandle: NativeSurfaceHandle,
     at position: SIMD2<Float>
-  ) -> Bool
+  ) -> String?
 
   func drainEvents() -> [NativeMenuEvent]
   func shutdown()

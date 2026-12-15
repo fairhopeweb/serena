@@ -38,7 +38,7 @@ internal struct KeyboardRouter {
     serialize: (SelectedTextRange) -> ClipboardPayload,
     writeClipboard: (ClipboardPayload) -> Void,
     markHighlightChanged: () -> Void,
-    dispatchEscape: () -> Bool
+    dispatchEscape: (_ editing: Bool) -> Bool
   ) async {
     gestureHost.consumesNextTextCommit = false
     guard key.isDown else { return }
@@ -201,8 +201,8 @@ internal struct KeyboardRouter {
     return false
   }
 
-  private func escape(_ target: Target?, dispatchEscape: () -> Bool) {
-    guard !dispatchEscape() else { return }
+  private func escape(_ target: Target?, dispatchEscape: (_ editing: Bool) -> Bool) {
+    guard !dispatchEscape(target?.field != nil) else { return }
     if target?.isOffscreen != true, tables.focusState.activeScopeID != nil {
       stepFocus(.exitModal)
     } else if target != nil {

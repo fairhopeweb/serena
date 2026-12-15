@@ -241,6 +241,9 @@ package final class DropDestinationSpec {
 // MARK: - Reorderable Container & Items
 
 internal struct ReorderContainerSpec {
+  let axis: Axis
+  let reversed: Bool
+  let visualRect: @AppActor (NodeID) -> LayoutRect?
   let containerID: NodeID
   let onMove: @AppActor ([Int], Int) -> Void
 }
@@ -248,11 +251,11 @@ internal struct ReorderContainerSpec {
 package struct ReorderItemSpec {
   internal let containerID: NodeID
   internal let itemID: AnySendableHashable
-  internal let index: Int
 }
 
 /// Container enabling drag-to-reorder across descendant views marked with `.reorderable(id:)`.
 internal struct ReorderContainerView<Content: View>: PrimitiveView, ViewLowerable {
+  let axis: Axis
   let content: Content
   let onMove: @AppActor ([Int], Int) -> Void
   let provenance: SourceProvenance
@@ -270,11 +273,15 @@ internal struct ReorderContainerView<Content: View>: PrimitiveView, ViewLowerabl
     let wrappedMove: @AppActor ([Int], Int) -> Void = { source, dest in
       layer.withCurrent { moveCallback(source, dest) }
     }
-    session.activeReorderContainerStack.append((containerID: containerID, nextIndex: 0))
+    session.activeReorderContainerStack.append(containerID)
     var nodes = session.lowerView(content, path: path, overlayPatch: overlayPatch)
     _ = session.activeReorderContainerStack.popLast()
 
-    let spec = ReorderContainerSpec(containerID: containerID, onMove: wrappedMove)
+    let spec = ReorderContainerSpec(
+      axis: axis, reversed: axis == .horizontal && session.environment.layoutDirection.isRTL,
+      visualRect: session.visualRectLookup ?? session.layoutRectLookup,
+      containerID: containerID, onMove: wrappedMove
+    )
     if nodes.count == 1 {
       nodes[0].reorderContainer = spec
       return nodes
@@ -290,7 +297,7 @@ internal struct ReorderContainerView<Content: View>: PrimitiveView, ViewLowerabl
   }
 }
 
-/// Modifier marking an item inside a `.reorderContainer(onMove:)` eligible for drag reordering.
+/// Marks a draggable item inside `.reorderContainer(axis:onMove:)`.
 internal struct ReorderableView<Content: View>: PrimitiveView, ViewLowerable {
   let content: Content
   let itemID: AnySendableHashable
@@ -302,14 +309,10 @@ internal struct ReorderableView<Content: View>: PrimitiveView, ViewLowerable {
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
     var nodes = session.lowerView(content, path: path, overlayPatch: overlayPatch)
-    guard !nodes.isEmpty, !session.activeReorderContainerStack.isEmpty else {
+    guard !nodes.isEmpty, let containerID = session.activeReorderContainerStack.last else {
       return nodes
     }
-    let stackTop = session.activeReorderContainerStack.count - 1
-    let containerID = session.activeReorderContainerStack[stackTop].containerID
-    let index = session.activeReorderContainerStack[stackTop].nextIndex
-    session.activeReorderContainerStack[stackTop].nextIndex += 1
-    let spec = ReorderItemSpec(containerID: containerID, itemID: itemID, index: index)
+    let spec = ReorderItemSpec(containerID: containerID, itemID: itemID)
     var record =
       nodes[0].action
       ?? ActionRecord(
@@ -372,20 +375,22 @@ extension View {
   }
 
   /// Wraps a stack or list container to support drag-to-reorder across `.reorderable(id:)` items.
+  /// The destination is an insertion index in the original order, before removal.
   public func reorderContainer(
+    axis: Axis = .vertical,
     onMove: @escaping @AppActor (_ source: [Int], _ destination: Int) -> Void,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
   ) -> some View {
     ReorderContainerView(
-      content: self,
+      axis: axis, content: self,
       onMove: onMove,
       provenance: SourceProvenance(fileID: fileID, line: line, column: column)
     )
   }
 
-  /// Marks this view as a draggable item inside the enclosing `.reorderContainer(onMove:)`.
+  /// Marks this view as a draggable item inside the enclosing `.reorderContainer(axis:onMove:)`.
   public func reorderable<ID: Hashable & Sendable>(id: ID) -> some View {
     ReorderableView(content: self, itemID: AnySendableHashable(id))
   }

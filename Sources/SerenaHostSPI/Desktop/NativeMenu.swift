@@ -10,13 +10,12 @@ package struct UnsupportedNativeMenuDriver: NativeMenuDriver, Sendable {
     false
   }
 
-  @discardableResult
   package func showContextMenu(
     _: NativeMenuSpec,
     in _: NativeSurfaceHandle,
     at _: SIMD2<Float>
-  ) -> Bool {
-    false
+  ) -> String? {
+    nil
   }
 
   package func drainEvents() -> [NativeMenuEvent] { [] }
@@ -36,6 +35,7 @@ package final class MockNativeMenuDriver: NativeMenuDriver, Sendable {
     var mainMenu: NativeMenuSpec?
     var installMainMenuCount: Int = 0
     var contextMenus: [MockContextMenuRequest] = []
+    var nextSelection: String?
     var wake: (@Sendable () -> Void)?
     var events: [NativeMenuEvent] = []
     var shutdownCount: Int = 0
@@ -68,19 +68,23 @@ package final class MockNativeMenuDriver: NativeMenuDriver, Sendable {
     return true
   }
 
-  @discardableResult
+  package func selectNextContextItem(id: String) {
+    storage.withLock { $0.nextSelection = id }
+  }
+
   package func showContextMenu(
     _ spec: NativeMenuSpec,
     in windowHandle: NativeSurfaceHandle,
     at position: SIMD2<Float>
-  ) -> Bool {
-    guard !spec.items.isEmpty && position.x.isFinite && position.y.isFinite else { return false }
-    storage.withLock { current in
+  ) -> String? {
+    guard !spec.items.isEmpty && position.x.isFinite && position.y.isFinite else { return nil }
+    return storage.withLock { current in
       current.contextMenus.append(
         MockContextMenuRequest(spec: spec, windowHandle: windowHandle, position: position)
       )
+      defer { current.nextSelection = nil }
+      return current.nextSelection
     }
-    return true
   }
 
   package func drainEvents() -> [NativeMenuEvent] {
@@ -106,7 +110,6 @@ package final class MockNativeMenuDriver: NativeMenuDriver, Sendable {
 public final class NativeMenuCenter: Sendable {
   private struct Storage: Sendable {
     var mainMenuHandlers: [String: @Sendable () -> Void] = [:]
-    var contextMenuHandlers: [String: @Sendable () -> Void] = [:]
     var explicitHandlers: [String: @Sendable () -> Void] = [:]
     var eventObserver: (@Sendable (NativeMenuEvent) -> Void)?
     var isShutDown: Bool = false
@@ -156,16 +159,14 @@ public final class NativeMenuCenter: Sendable {
     handlers: [String: @Sendable () -> Void] = [:]
   ) -> Bool {
     guard !spec.items.isEmpty && position.x.isFinite && position.y.isFinite else { return false }
-    let previous = storage.withLock { current -> [String: @Sendable () -> Void] in
-      let old = current.contextMenuHandlers
-      current.contextMenuHandlers = handlers
-      return old
-    }
-    let shown = driver.showContextMenu(spec, in: windowHandle, at: position)
-    if !shown {
-      storage.withLock { $0.contextMenuHandlers = previous }
-    }
-    return shown
+    guard !storage.withLock({ $0.isShutDown }),
+      let id = driver.showContextMenu(spec, in: windowHandle, at: position)
+    else { return false }
+    // Popup handlers are scoped to one tracking loop, including IDs shared with the main menu.
+    let (observer, fallback) = storage.withLock { ($0.eventObserver, $0.explicitHandlers[id]) }
+    observer?(.itemSelected(id: id))
+    (handlers[id] ?? fallback)?()
+    return true
   }
 
   public func registerHandler(for itemID: String, action: @escaping @Sendable () -> Void) {
@@ -181,13 +182,13 @@ public final class NativeMenuCenter: Sendable {
   package func pollEvents() -> [NativeMenuEvent] {
     let events = driver.drainEvents()
     guard !events.isEmpty else { return [] }
-    let (mainHandlers, ctxHandlers, explicit, observer) = storage.withLock {
-      ($0.mainMenuHandlers, $0.contextMenuHandlers, $0.explicitHandlers, $0.eventObserver)
+    let (mainHandlers, explicit, observer) = storage.withLock {
+      ($0.mainMenuHandlers, $0.explicitHandlers, $0.eventObserver)
     }
     for event in events {
       observer?(event)
       if case .itemSelected(let id) = event {
-        let action = mainHandlers[id] ?? ctxHandlers[id] ?? explicit[id]
+        let action = mainHandlers[id] ?? explicit[id]
         action?()
       }
     }
@@ -199,7 +200,6 @@ public final class NativeMenuCenter: Sendable {
       guard !current.isShutDown else { return false }
       current.isShutDown = true
       current.mainMenuHandlers.removeAll(keepingCapacity: false)
-      current.contextMenuHandlers.removeAll(keepingCapacity: false)
       current.explicitHandlers.removeAll(keepingCapacity: false)
       current.eventObserver = nil
       return true

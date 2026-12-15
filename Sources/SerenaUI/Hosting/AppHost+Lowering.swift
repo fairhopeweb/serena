@@ -34,7 +34,7 @@ internal struct LoweringSession {
   internal var activeCoordinateSpaces: [(space: CoordinateSpace, nodeID: NodeID)] = []
   internal var collectedCoordinateSpaces: [CoordinateSpace: NodeID] = [:]
   internal var activeScrollContainerStack: [(nodeID: NodeID, key: String?)] = []
-  internal var activeReorderContainerStack: [(containerID: NodeID, nextIndex: Int)] = []
+  internal var activeReorderContainerStack: [NodeID] = []
   internal var activeSwipeCoordinatorStack: [SwipeContainerCoordinator] = []
   internal var claimedMatchedSourceKeys: Set<MatchedGeometryKey> = []
   internal var maskContainerSizeHint: SIMD2<Float>? = nil
@@ -57,6 +57,7 @@ internal struct LoweringSession {
     [MatchedGeometryKey: SubtreeRegistrations.MatchedSourceOwner] = [:]
   internal var collectedPresentationOverlays: [PresentationOverlayEntry] = []
   internal var collectedOpenURLHandlers: [CollectedOpenURLHandler] = []
+  internal var collectedWakeHandlers: [SystemWakeHandler] = []
   internal var collectedPostCommitCallbacks: [@AppActor () -> Void] = []
   internal var effects = CommitEffects()
   internal var collectedActiveKeyframes: [any KeyframeDriverHandle] = []

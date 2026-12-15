@@ -56,6 +56,18 @@ struct SDL3HostTypesTests {
 @MainActor
 struct SDL3LiveIntegrationTests {
 
+  @Test("A hidden SDL window publishes visibility only when ordered forward")
+  func revealDummyWindow() throws {
+    let host = try SDL3WindowHost(visible: false, videoDriverOverride: "dummy")
+    defer { host.close() }
+    host.bringToFront(unhide: false, deminiaturize: true)
+    #expect(!host.windowState.isVisible)
+    host.bringToFront(unhide: true, deminiaturize: false)
+    #expect(host.windowState.isVisible)
+    host.setVisible(false)
+    #expect(!host.windowState.isVisible)
+  }
+
   @Test("Live dummy window covers dimensions, title, cursors, IME, clipboard, and surface error")
   func liveDummyWindowCapabilities() throws {
     let config = WindowConfig(

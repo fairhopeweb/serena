@@ -1,5 +1,6 @@
 module CSDL3 {
     header "csdl3.h"
     header "display_observer.h"
+    header "desktop_services.h"
     export *
 }

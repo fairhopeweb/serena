@@ -84,17 +84,7 @@ public struct OpenURLAction: Sendable, Equatable {
   /// Builds the default `OSDesktopServices`-backed `OpenURLAction` guarded by `SerenaURLSanitizer`.
   internal static func makeDefault(services: OSDesktopServices) -> OpenURLAction {
     OpenURLAction { (raw: String) -> Result in
-      guard let safe = OSDesktopServices.sanitizeExternalURL(raw) else {
-        return .discarded
-      }
-      if let syncResult = services.driver.openURLSynchronously(safe) {
-        return syncResult == .launched ? .systemAction : .discarded
-      }
-      let activeDriver = services.driver
-      Task {
-        _ = await activeDriver.openURL(safe)
-      }
-      return .systemAction
+      services.openURLDetached(raw) ? .systemAction : .discarded
     }
   }
 }

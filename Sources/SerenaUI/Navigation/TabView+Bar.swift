@@ -1,6 +1,7 @@
 private import SerenaA11y
+private import SerenaCore
 private import SerenaHostSPI
-private import SerenaLayout
+internal import SerenaLayout
 internal import SerenaRuntime
 private import SerenaText
 
@@ -11,7 +12,7 @@ extension TabView {
   internal static func makeSelectAction(
     selection: Binding<SelectionValue>?,
     tabs: [CollectedTabItem],
-    internalBox: StateBox<Int>
+    internalBox: StateBox<StructuralPath>
   ) -> @AppActor (Int) -> Void {
     { index in
       guard index >= 0 && index < tabs.count && !tabs[index].isDisabled else { return }
@@ -22,7 +23,7 @@ extension TabView {
           selection.wrappedValue = intSelection
         }
       } else {
-        internalBox.value = index
+        internalBox.value = tabs[index].identity
       }
     }
   }
@@ -50,38 +51,10 @@ extension TabView {
   }
 
   @AppActor
-  internal func retainIndexBox(
-    at statePath: StructuralPath,
-    in session: inout LoweringSession
-  ) -> StateBox<Int> {
-    if !session.isCommit {
-      return session.cache.viewStateStore.existingEntry(
-        as: StateBox<Int>.self,
-        at: statePath,
-        slot: 0
-      ) ?? StateBox(0)
-    }
-    session.visitedStatePaths.insert(statePath)
-    if !session.collectedStatePathsStack.isEmpty {
-      session.collectedStatePathsStack[session.collectedStatePathsStack.count - 1].append(statePath)
-    }
-    if let existing = session.cache.viewStateStore.existingEntry(
-      as: StateBox<Int>.self,
-      at: statePath,
-      slot: 0
-    ) {
-      return existing
-    }
-    let created = StateBox(0)
-    session.cache.viewStateStore.storeEntry(created, at: statePath, slot: 0)
-    return created
-  }
-
-  @AppActor
   internal static func resolveActiveIndex(
     selection: Binding<SelectionValue>?,
     in tabs: [CollectedTabItem],
-    internalBox: StateBox<Int>
+    internalBox: StateBox<StructuralPath>
   ) -> Int {
     if let selection {
       let current = selection.wrappedValue
@@ -95,8 +68,8 @@ extension TabView {
       }
       return 0
     }
-    let idx = internalBox.value
-    return (idx >= 0 && idx < tabs.count) ? idx : 0
+    let current = internalBox.value
+    return tabs.firstIndex(where: { $0.identity == current }) ?? 0
   }
 
   @AppActor
@@ -105,87 +78,120 @@ extension TabView {
     activeIndex: Int,
     readActiveIndex: @escaping @AppActor () -> Int,
     selectTab: @escaping @AppActor (Int) -> Void,
+    layoutDirection: LayoutDirection,
     theme: Theme
   ) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
-      HStack(alignment: .center, spacing: theme.spacing.xs) {
-        ForEach(Array(tabs.enumerated()), id: \.offset) { pair in
-          let idx = pair.offset
-          let tab = pair.element
-          let isSelected = idx == activeIndex
-          let isDisabled = tab.isDisabled
-          let textColor =
-            isDisabled
-            ? theme.palette.foregroundSubtle
-            : (isSelected ? theme.palette.accent : theme.palette.foregroundMuted)
-          VStack(alignment: .center, spacing: 3) {
-            HStack(alignment: .center, spacing: 6) {
-              tab.labelView
-                .foregroundStyle(textColor)
-              if let badge = tab.badge {
-                Text(badge)
-                  .font(theme.typography.caption)
-                  .fontWeight(.semiBold)
-                  .foregroundStyle(
-                    isSelected ? theme.palette.foregroundOnAccent : theme.palette.accent
-                  )
-                  .padding(horizontal: 6, vertical: 1)
-                  .background(isSelected ? theme.palette.accent : theme.palette.accentSubtle)
-                  .cornerRadius(theme.radii.pill)
-              }
-            }
-            Box()
-              .frame(height: 2)
-              .fillCrossAxis()
-              .background(isSelected ? theme.palette.accent : .clear)
-              .cornerRadius(theme.radii.pill)
+    let bar = HStack(alignment: .center, spacing: theme.spacing.xs) {
+      ForEach(tabs, id: \.identity) { tab in
+        let idx = tab.index
+        let isSelected = idx == activeIndex
+        let isDisabled = tab.isDisabled
+        let textColor =
+          isDisabled
+          ? theme.palette.foregroundSubtle
+          : (isSelected ? theme.palette.accent : theme.palette.foregroundMuted)
+        let button = VStack(alignment: .center, spacing: 3) {
+          tabLabel(tab, color: textColor, selected: isSelected, theme: theme)
+          Box()
+            .frame(height: 2)
+            .fillCrossAxis()
+            .background(isSelected ? theme.palette.accent : .clear)
+            .cornerRadius(theme.radii.pill)
+        }
+        .padding(horizontal: theme.spacing.md, vertical: 6)
+        .background(
+          isSelected && barGlass.variant == .identity ? theme.palette.surfaceElevated : .clear
+        )
+        .cornerRadius(theme.radii.sm)
+        .glassEffect(barGlass, shadow: false)
+        .optionSemantics(
+          role: .tab,
+          label: tab.title,
+          selected: isSelected,
+          disabled: isDisabled,
+          index: idx,
+          count: tabs.count,
+          onPress: { selectTab(idx) },
+          onKeyDown: { key in
+            Self.handleTabKey(
+              key,
+              currentIndex: readActiveIndex(), isRTL: layoutDirection.isRTL,
+              tabs: tabs,
+              selectTab: selectTab
+            )
           }
-          .padding(horizontal: theme.spacing.md, vertical: 6)
-          .background(isSelected ? theme.palette.surfaceElevated : .clear)
-          .cornerRadius(theme.radii.sm)
-          .optionSemantics(
-            role: .tab,
-            label: tab.title,
-            selected: isSelected,
-            disabled: isDisabled,
-            index: idx,
-            count: tabs.count,
-            onPress: { selectTab(idx) },
-            onKeyDown: { key in
-              Self.handleTabKey(
-                key,
-                currentIndex: readActiveIndex(),
-                tabs: tabs,
-                selectTab: selectTab
-              )
-            }
-          )
-          .accessibilityAddTraits(isSelected ? .isSelected : [])
-          .id(tab.customID ?? "tab.\(idx)")
+        )
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .id(tab.customID ?? "tab.\(idx)")
+        let control = tabControl(button)
+        if onMove != nil {
+          control.reorderable(id: tab.identity)
+        } else {
+          control
         }
       }
-      .padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xs)
-      .background(theme.palette.surfaceSubtle)
-      .fillCrossAxis()
-      .accessibilityRole(.tabList)
-      .accessibilityLabel("Tabs")
-      Divider()
+    }
+    .padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xs)
+    .background(barGlass.variant == .identity ? theme.palette.surfaceSubtle : .clear)
+    .fillCrossAxis()
+    .accessibilityRole(.tabList)
+    .accessibilityLabel("Tabs")
+    let stack = VStack(alignment: .leading, spacing: 0) {
+      if let onMove {
+        bar.reorderContainer(axis: .horizontal, onMove: onMove)
+      } else {
+        bar
+      }
+      if !floatingBar { Divider() }
     }
     .fillCrossAxis()
     .flexShrink(0)
+    return floatingBar
+      ? stack.position(.absolute, insets: PositionInsets(top: 0, right: 0, left: 0)).zIndex(20)
+      : stack
+  }
+
+  @ViewBuilder
+  private func tabControl(_ button: some View) -> some View {
+    if floatingBar {
+      button.nativeSurfaceOverlayChrome()
+    } else {
+      button
+    }
+  }
+
+  @AppActor
+  private func tabLabel(
+    _ tab: CollectedTabItem, color: Color, selected: Bool, theme: Theme
+  ) -> some View {
+    HStack(alignment: .center, spacing: 6) {
+      tab.labelView
+        .foregroundStyle(color)
+      if let badge = tab.badge {
+        Text(badge)
+          .font(theme.typography.caption)
+          .fontWeight(.semiBold)
+          .foregroundStyle(
+            selected ? theme.palette.foregroundOnAccent : theme.palette.accent
+          )
+          .padding(horizontal: 6, vertical: 1)
+          .background(selected ? theme.palette.accent : theme.palette.accentSubtle)
+          .cornerRadius(theme.radii.pill)
+      }
+    }
   }
 
   @AppActor
   private static func handleTabKey(
     _ key: KeyEvent,
-    currentIndex: Int,
+    currentIndex: Int, isRTL: Bool,
     tabs: [CollectedTabItem],
     selectTab: @AppActor (Int) -> Void
   ) -> Bool {
     let delta: Int
     switch key.code {
-    case .arrowRight: delta = 1
-    case .arrowLeft: delta = -1
+    case .arrowRight: delta = isRTL ? -1 : 1
+    case .arrowLeft: delta = isRTL ? 1 : -1
     default: return false
     }
     let count = tabs.count

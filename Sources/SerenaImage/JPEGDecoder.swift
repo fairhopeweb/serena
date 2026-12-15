@@ -17,6 +17,7 @@ package enum JPEGDecoder {
     let maxH: Int
     let maxV: Int
     let isProgressive: Bool
+    let sizing: ImageSizing?
   }
 
   internal struct ScanComponent: Sendable {
@@ -28,9 +29,13 @@ package enum JPEGDecoder {
   /// Decodes a baseline (`SOF0`) or progressive (`SOF2`) DCT JPEG byte stream into an opaque
   /// `RGBA8Framebuffer`.
   package static func decode(_ bytes: [UInt8]) throws(ImageError) -> RGBA8Framebuffer {
-    guard bytes.count >= 4 else {
-      throw .invalidHeader("JPEG input too short")
-    }
+    try decode(bytes, sizing: nil).framebuffer
+  }
+
+  static func decode(
+    _ bytes: [UInt8], sizing: ImageSizing?
+  ) throws(ImageError) -> DecodedBoundedImage {
+    guard bytes.count >= 4 else { throw .invalidHeader("JPEG input too short") }
     guard bytes[0] == 0xFF && bytes[1] == 0xD8 else {
       throw .invalidHeader("Missing JPEG SOI marker")
     }
@@ -40,6 +45,7 @@ package enum JPEGDecoder {
     var acTables = [HuffmanTable?](repeating: nil, count: 4)
     var frame: FrameHeader?
     var progressiveState: ProgressiveState?
+    var orientation: EXIFOrientation?
     var restartInterval = 0
     var offset = 2
 
@@ -48,15 +54,19 @@ package enum JPEGDecoder {
       switch marker {
       case 0xD9:
         if let activeFrame = frame, let state = progressiveState, state.scanCount > 0 {
-          return try reconstructProgressive(
+          let scaled = try reconstructProgressive(
             frame: activeFrame,
             state: state,
             quantTables: quantTables
           )
+          return activeFrame.image(scaled, orientation: orientation)
         }
         throw .corruptData("JPEG reached EOI before SOS scan")
       case 0x01, 0xD0...0xD7:
         continue
+      case 0xE1:
+        let payload = try readSegmentPayload(bytes, offset: &offset)
+        orientation = orientation ?? .metadata(bytes[payload], jpeg: true)
       case 0xDB:
         let payload = try readSegmentPayload(bytes, offset: &offset)
         try parseDQT(bytes, range: payload, into: &quantTables)
@@ -65,7 +75,7 @@ package enum JPEGDecoder {
           throw .invalidHeader("Duplicate JPEG SOF marker")
         }
         let payload = try readSegmentPayload(bytes, offset: &offset)
-        frame = try parseSOF(bytes, range: payload, isProgressive: marker == 0xC2)
+        frame = try parseSOF(bytes, range: payload, isProgressive: marker == 0xC2, sizing: sizing)
       case 0xC1, 0xC3, 0xC5...0xC7, 0xC9...0xCB, 0xCD...0xCF:
         throw .unsupportedFeature("Unsupported JPEG frame marker 0x\(String(marker, radix: 16))")
       case 0xCC:
@@ -85,17 +95,12 @@ package enum JPEGDecoder {
         }
         let payload = try readSegmentPayload(bytes, offset: &offset)
         if let decoded = try handleSOSSegment(
-          bytes: bytes,
-          payload: payload,
-          offset: &offset,
-          frame: activeFrame,
-          quantTables: quantTables,
-          dcTables: dcTables,
-          acTables: acTables,
+          bytes: bytes, payload: payload, offset: &offset, frame: activeFrame,
+          quantTables: quantTables, dcTables: dcTables, acTables: acTables,
           restartInterval: restartInterval,
-          progressiveState: &progressiveState
+          progressiveState: &progressiveState, orientation: &orientation
         ) {
-          return decoded
+          return activeFrame.image(decoded, orientation: orientation)
         }
       default:
         _ = try readSegmentPayload(bytes, offset: &offset)
@@ -113,7 +118,8 @@ package enum JPEGDecoder {
     dcTables: [HuffmanTable?],
     acTables: [HuffmanTable?],
     restartInterval: Int,
-    progressiveState: inout ProgressiveState?
+    progressiveState: inout ProgressiveState?,
+    orientation: inout EXIFOrientation?
   ) throws(ImageError) -> RGBA8Framebuffer? {
     if frame.isProgressive {
       if progressiveState == nil {
@@ -122,7 +128,7 @@ package enum JPEGDecoder {
       let scan = try parseProgressiveSOS(
         bytes, range: payload, frame: frame, dcTables: dcTables, acTables: acTables
       )
-      if var state = progressiveState {
+      if var state = progressiveState.take() {
         offset = try decodeProgressiveScan(
           bytes: bytes, scanOffset: offset, frame: frame, scan: scan,
           dcTables: dcTables, acTables: acTables, restartInterval: restartInterval, state: &state
@@ -138,16 +144,21 @@ package enum JPEGDecoder {
     return try decodeBaselineScan(
       bytes: bytes, scanOffset: offset, frame: frame, scanComponents: scanComponents,
       quantTables: quantTables, dcTables: dcTables, acTables: acTables,
-      restartInterval: restartInterval
+      restartInterval: restartInterval, orientation: &orientation
     )
   }
 
   /// The supported baseline scan contains all components. Metadata may precede EOI.
-  internal static func validateBaselineEnd(_ bytes: [UInt8], at start: Int) throws(ImageError) {
+  internal static func validateBaselineEnd(
+    _ bytes: [UInt8], at start: Int, orientation: inout EXIFOrientation?
+  ) throws(ImageError) {
     var offset = start
     while offset < bytes.count {
       switch try readNextMarker(bytes, offset: &offset) {
       case 0xD9: return
+      case 0xE1:
+        let payload = try readSegmentPayload(bytes, offset: &offset)
+        orientation = orientation ?? .metadata(bytes[payload], jpeg: true)
       case 0xE0...0xEF, 0xFE: _ = try readSegmentPayload(bytes, offset: &offset)
       default: throw .corruptData("Unexpected marker after baseline JPEG scan")
       }
@@ -195,11 +206,24 @@ package enum JPEGDecoder {
     offset = end
     return start..<end
   }
+}
 
+extension JPEGDecoder.FrameHeader {
+  fileprivate func image(
+    _ scaled: RGBA8Framebuffer, orientation: EXIFOrientation?
+  ) -> DecodedBoundedImage {
+    DecodedBoundedImage(
+      scaled: scaled, width: width, height: height, orientation: orientation ?? .upright
+    )
+  }
+}
+
+extension JPEGDecoder {
   private static func parseSOF(
     _ bytes: [UInt8],
     range: Range<Int>,
-    isProgressive: Bool
+    isProgressive: Bool,
+    sizing: ImageSizing?
   ) throws(ImageError) -> FrameHeader {
     guard range.count >= 6 else {
       throw .invalidHeader("Truncated JPEG SOF header")
@@ -260,7 +284,8 @@ package enum JPEGDecoder {
       components: components,
       maxH: maxH,
       maxV: maxV,
-      isProgressive: isProgressive
+      isProgressive: isProgressive,
+      sizing: sizing
     )
   }
 

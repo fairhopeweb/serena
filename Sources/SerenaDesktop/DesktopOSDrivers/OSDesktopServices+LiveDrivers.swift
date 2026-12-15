@@ -15,8 +15,10 @@ package import SerenaHostSPI
 
 /// Factory creating the default platform-appropriate `DesktopLauncherDriver`.
 package enum DesktopLauncherDriverFactory {
-  package static func makeDefault() -> any DesktopLauncherDriver {
-    SystemDesktopLauncherDriver()
+  package static func makeDefault(
+    policy: DesktopLauncherPolicy = .init()
+  ) -> any DesktopLauncherDriver {
+    SystemDesktopLauncherDriver(policy: policy)
   }
 }
 
@@ -24,7 +26,11 @@ package enum DesktopLauncherDriverFactory {
 /// on Linux, and `ShellExecuteW` on Windows.
 @safe
 package final class SystemDesktopLauncherDriver: DesktopLauncherDriver, Sendable {
-  package init() {}
+  private let policy: DesktopLauncherPolicy
+
+  package init(policy: DesktopLauncherPolicy = .init()) {
+    self.policy = policy
+  }
 
   /// Computes the parent directory of `path` used by Linux file-manager reveal fallback.
   package static func parentDirectory(for path: String) -> String {
@@ -49,7 +55,7 @@ package final class SystemDesktopLauncherDriver: DesktopLauncherDriver, Sendable
 
   package func openURLSynchronously(_ sanitizedURL: String) -> DesktopLaunchResult? {
     #if os(macOS)
-      return MacDesktopLauncher.openURL(sanitizedURL)
+      return MacDesktopLauncher.openURL(sanitizedURL, policy: policy)
         ? .launched : .failed("NSWorkspace failed to open URL")
     #elseif os(Windows)
       return Self.win32ShellExecute(verb: "open", file: sanitizedURL, parameters: nil)

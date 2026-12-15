@@ -156,12 +156,12 @@ extension SerenaAppHost {
       rootNode = wrapRootWithPresentations(lowered, lowering: &lowering)
     }
     return LoweredRootResult(
-      node: rootNode,
-      preferenceObservers: lowering.collectedPreferenceObservers,
+      node: rootNode, preferenceObservers: lowering.collectedPreferenceObservers,
       visitedPreferenceKeys: lowering.visitedPreferenceObserverKeys,
       presentationOverlays: lowering.collectedPresentationOverlays,
       presentationEscapeHandlers: lowering.collectedPresentationOverlays.map(\.escapeHandler),
       openURLHandlers: lowering.collectedOpenURLHandlers,
+      wakeHandlers: lowering.collectedWakeHandlers,
       postCommitCallbacks: lowering.finalCallbacks,
       coordinateSpaces: lowering.collectedCoordinateSpaces,
       animationCompletions: lowering.finalAnimationCompletions,

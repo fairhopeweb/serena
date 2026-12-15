@@ -1,5 +1,5 @@
 #if os(Linux) || os(Windows)
-  private import CSDL3
+  internal import CSDL3
   private import SerenaCore
   internal import SerenaHostSPI
 
@@ -25,7 +25,9 @@
       let connection = serena_display_observe(token, reportInitial ? 1 : 0) { token, values in
         guard let pointer = unsafe UnsafeRawPointer(bitPattern: token) else { return }
         let receiver = unsafe Unmanaged<Callback>.fromOpaque(pointer).takeUnretainedValue()
-        receiver.send(.accessibilityDisplayChange(NativeDisplayObserver.decode(values)))
+        if let value = NativeDisplayObserver.hostEvent(values) {
+          receiver.send(value)
+        }
       }
       handle = connection.handle
       initial = Self.decode(connection.initial)
@@ -33,6 +35,15 @@
 
     deinit {
       withExtendedLifetime(callback) { serena_display_stop(handle) }
+    }
+
+    internal static func hostEvent(_ values: SerenaDisplayOptions) -> HostEvent? {
+      switch values.event {
+      case SERENA_DISPLAY_OPTIONS_CHANGED: .accessibilityDisplayChange(decode(values))
+      case SERENA_SYSTEM_WAKE: .systemWake
+      case SERENA_DISPLAYS_DID_WAKE: .displaysDidWake
+      default: nil
+      }
     }
 
     private static func decode(_ raw: SerenaDisplayOptions) -> AccessibilityDisplayOptions {

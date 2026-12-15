@@ -63,8 +63,10 @@ internal struct PendingOpenWindowRequest: Sendable {
   let id: String?
   let valueTypeID: ObjectIdentifier?
   let value: (any Sendable)?
+  let reveal: Bool
 
-  init(from request: OpenWindowRequest) {
+  init(from request: OpenWindowRequest, reveal: Bool = false) {
+    self.reveal = reveal
     self.id = request.id
     self.valueTypeID = request.valueTypeID
     self.value = request.value
@@ -185,6 +187,10 @@ extension DesktopWindowLoop {
         contentSizing: descriptor.contentSizing,
         initiallyVisible: descriptor.initiallyVisible,
         isOverlayPanel: descriptor.isOverlayPanel,
+        isSettings: descriptor.isSettings,
+        chrome: descriptor.chrome,
+        ownership: descriptor.ownership,
+        onResignKey: descriptor.onResignKey,
         frameAutosaveName: descriptor.frameAutosaveName,
         valueTypeID: descriptor.valueTypeID,
         makeRoot: descriptor.makeRoot,
@@ -233,7 +239,7 @@ extension DesktopWindowLoop {
       channelRegistry: DesktopChannelRegistry(),
       workerErrorBox: DesktopErrorBox(),
       callbackErrorBox: DesktopErrorBox(),
-      catalogWindows: catalog.windows,
+      catalogWindows: sessionWindows(catalog, opened: opened),
       openWindowQueue: openWindowQueue,
       openWindowAction: openWindowAction,
       daemon: daemon,
@@ -308,10 +314,10 @@ extension DesktopWindowLoop {
     windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)?
   ) throws -> any LiveWindowHost {
     #if os(Windows)
-      // AccessKit subclasses the HWND before the first show or focus.
+      // The taskbar and AccessKit observers must attach to a hidden HWND before first show.
       let effectiveVisible =
-        !options.enableAccessibility && options.visible
-        && descriptor.initiallyVisible
+        (windowFactory != nil || options.videoDriverOverride != nil)
+        && !options.enableAccessibility && options.visible && descriptor.initiallyVisible
     #else
       let effectiveVisible = options.visible && descriptor.initiallyVisible
     #endif
@@ -402,7 +408,7 @@ extension DesktopLifecycle {
     }
     if openRequests.isEmpty { openRequests = session.openWindowQueue.drain()[...] }
     while let request = openRequests.popFirst() {
-      spawn(request, reveal: false, session: session)
+      spawn(request, reveal: request.reveal, session: session)
       if opening != nil || failure != nil { return }
     }
   }
@@ -412,14 +418,14 @@ extension DesktopLifecycle {
       let descriptor = DesktopWindowLoop.resolveOpenWindowDescriptor(
         for: request, in: session.catalogWindows)
     else { return }
+    if let owner = descriptor.ownership, ownerHost(for: owner) == nil { return }
     if !descriptor.isGroup,
       let existing = activeSlots.first(where: {
         $0.context.descriptor.id == descriptor.id && !$0.context.descriptor.isGroup
           && !$0.context.shouldStop
       })
     {
-      existing.context.host.raise()
-      existing.context.host.requestRedraw()
+      bringToFront(existing.context, session: session)
       return
     }
 
@@ -498,16 +504,22 @@ extension DesktopLifecycle {
     if let error, !(error is CancellationError && context.shouldStop) {
       failure = error
     }
-    if error != nil || context.shouldStop || context.host.windowState.hasPendingCloseRequest {
+    if error != nil || context.shouldStop || context.host.windowState.hasPendingCloseRequest
+      || context.descriptor.ownership.map({ ownerHost(for: $0) == nil }) == true
+    {
       detach(slot, session: session, newest: true)
       return
     }
+    if case .child(let id) = context.descriptor.ownership, context.host.windowState.isVisible {
+      context.host.setParentWindow(ownerHost(for: .child(parentWindowID: id)))
+    }
     DesktopWindowLoop.installWindowAccessibility(context)
-    slot.applyPendingShellUpdates()
     if context.descriptor.isOverlayPanel {
       session.daemon.panelQueue.setVisibility(
         context.descriptor.initiallyVisible, for: context.descriptor.id)
     }
+    applyWindowCommands(context, session: session)
+    slot.applyPendingShellUpdates()
     if phase == .active { activate(&slot, session: session) }
     activeSlots.append(slot)
     if reveal {

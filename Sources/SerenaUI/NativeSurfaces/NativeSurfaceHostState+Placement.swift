@@ -207,6 +207,7 @@ extension NativeSurfaceHostState {
     )
 
     activeScrollAncestorIDs = Array(scrollAncestorSet)
+    subtreeCache.nativeSurfaceReconciler?.updateFocusVisibility(collectedPlacements)
     reconcileOcclusionSnapshotsAndDrivers(
       placements: collectedPlacements, entries: collectedEntries,
       scale: scale, subtreeCache: subtreeCache
@@ -413,6 +414,11 @@ extension NativeSurfaceHostState {
 
       if !hasThread0Reconciler, let resolved, resolved.handle.isValid {
         if lastAppliedPlacementByID[id] != placement {
+          if !placement.isEffectivelyVisible,
+            lastAppliedPlacementByID[id]?.isEffectivelyVisible == true
+          {
+            resolved.driver.setFocused(false, for: resolved.handle)
+          }
           resolved.driver.updatePlacement(placement, for: resolved.handle)
           lastAppliedPlacementByID[id] = placement
         }

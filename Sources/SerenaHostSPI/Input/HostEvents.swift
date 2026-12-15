@@ -274,6 +274,8 @@ public enum HostEvent: Sendable, Equatable, Hashable {
   case safeAreaChange(EdgeInsets)
   case liveResizeChange(Bool)
   case scenePhaseChange(ScenePhase)
+  case systemWake
+  case displaysDidWake
   case openURL(String)
 }
 
@@ -289,6 +291,7 @@ package struct WindowConfig: Sendable, Equatable, Hashable {
   package var decorations: Bool
   package var drawsWhileInactive: Bool
   package var titlebarStyle: TitlebarStyle
+  package var chrome: WindowChrome
   package var scaleFactor: Float
   package var visible: Bool
 
@@ -303,6 +306,7 @@ package struct WindowConfig: Sendable, Equatable, Hashable {
     decorations: Bool = true,
     drawsWhileInactive: Bool = false,
     titlebarStyle: TitlebarStyle = .standard,
+    chrome: WindowChrome = .init(),
     scaleFactor: Float = 1.0,
     visible: Bool = true
   ) {
@@ -336,6 +340,7 @@ package struct WindowConfig: Sendable, Equatable, Hashable {
     self.decorations = decorations
     self.drawsWhileInactive = drawsWhileInactive
     self.titlebarStyle = titlebarStyle
+    self.chrome = chrome
     self.scaleFactor = Self.sanitizeScale(scaleFactor)
     self.visible = visible
   }

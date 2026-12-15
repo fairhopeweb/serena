@@ -14,17 +14,21 @@ internal struct InspectorColumnWidthSpec: Sendable, Equatable {
   internal var maxWidth: Float?
   internal var isFixed: Bool
 
-  internal func resolvedWidth(viewportWidth: Float) -> Float {
-    let vpW = viewportWidth.isFinite && viewportWidth > 0 ? viewportWidth : 800
+  internal func resolve(
+    viewportWidth: Float, dragged: Float?
+  ) -> (width: Float, limits: ClosedRange<Float>) {
+    let viewport = viewportWidth.isFinite ? max(viewportWidth, 0) : 800
+    let available = max(min(viewport - 1, viewport * 0.85), 0)
     let safeIdeal = idealWidth.isFinite ? max(idealWidth, 80) : 260
     if isFixed {
-      return min(safeIdeal, max(vpW * 0.85, 80))
+      let width = min(safeIdeal, available)
+      return (width, width...width)
     }
-    let minW = minWidth.flatMap { $0.isFinite ? max($0, 80) : nil } ?? 160
+    let minW = min(available, minWidth.flatMap { $0.isFinite ? max($0, 80) : nil } ?? 160)
     let maxW = maxWidth.flatMap { $0.isFinite ? max($0, minW) : nil } ?? max(420, safeIdeal)
-    let clamped = min(max(safeIdeal, minW), maxW)
-    let adaptiveCap = max(vpW * 0.45, minW)
-    return min(clamped, adaptiveCap)
+    let upper = min(maxW, available)
+    let initial = min(safeIdeal, viewport * 0.45)
+    return (min(max(dragged ?? initial, minW), upper), minW...upper)
   }
 }
 
@@ -75,7 +79,11 @@ package struct InspectorModifierView<
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
     let contentPath = path.child(tag: 0x55, value: 0)
+    let state = session.retainStateObject(at: path.child(tag: 0x55, value: 5)) {
+      SplitPaneState()
+    }
     guard isPresented.wrappedValue else {
+      if session.isCommit { state.cancelDrag() }
       return session.lowerView(base, path: contentPath, overlayPatch: overlayPatch)
     }
 
@@ -99,7 +107,15 @@ package struct InspectorModifierView<
       nodePath: nodePath,
       in: &session
     )
-    let resolvedWidth = widthSpec.resolvedWidth(viewportWidth: session.environment.viewportSize.x)
+    let viewport = session.environment.viewportSize
+    let frame =
+      session.previousVisualRect(for: nodePath.nodeID)
+      ?? LayoutRect(x: 0, y: 0, width: viewport.x, height: viewport.y)
+    let width = outerPatch.layout.width
+    let specified = width.resolve(against: session.containerDepth == 0 ? viewport.x : nil)
+    let metrics = widthSpec.resolve(
+      viewportWidth: min(specified ?? frame.width, viewport.x), dragged: state.size
+    )
     let anchorKey = PresentationPortalHelpers.anchorKey(for: baseNodes, overlayPatch: overlayPatch)
     let mainPane = makeMainPane(
       baseNodes: baseNodes,
@@ -107,26 +123,28 @@ package struct InspectorModifierView<
       path: nodePath.child(tag: 0x55, value: 2),
       in: session
     )
-    let dividerPath = nodePath.child(tag: 0x55, value: 3)
-    let dividerNodes = session.withParentStackAxis(.horizontal) { s in
-      s.lowerView(Divider(orientation: .vertical), path: dividerPath, overlayPatch: nil)
-    }
+    let divider = SplitDivider.lower(
+      id: anchorKey.map { "\($0).inspector.divider" } ?? "inspector.divider",
+      axis: .horizontal, trailing: true, state: state,
+      size: metrics.width, limits: metrics.limits, path: nodePath.child(tag: 0x55, value: 3),
+      provenance: provenance, in: session
+    )
     let inspectorPane = makeInspectorPane(
-      width: resolvedWidth,
+      width: metrics.width,
       outerHeight: outerPatch.layout.height,
       key: anchorKey.map { "\($0).inspector" } ?? "inspector.pane",
       children: inspectorChildren,
       path: nodePath.child(tag: 0x55, value: 4),
       in: session
     )
-    return [
-      session.makeContainerNode(
-        path: nodePath,
-        patch: outerPatch,
-        provenance: provenance,
-        children: [mainPane] + dividerNodes + [inspectorPane]
-      )
-    ]
+    var node = session.makeContainerNode(
+      path: nodePath, patch: outerPatch, provenance: provenance,
+      children: [mainPane, divider, inspectorPane]
+    )
+    if specified == nil {
+      node.geometryReaderReport = GeometryReaderReport(reportedRect: frame, coordinateSpaces: [])
+    }
+    return [node]
   }
 
   @AppActor
@@ -295,7 +313,9 @@ package struct HelpModifierView<Base: View>: PrimitiveView, ViewLowerable {
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
     var baseNodes = session.lowerView(base, path: path, overlayPatch: overlayPatch)
-    let state = retainState(at: path.child(tag: 0x57, value: 0), in: &session)
+    let state = session.retainStateObject(at: path.child(tag: 0x57, value: 0)) {
+      HelpTooltipState()
+    }
     let layer = session.environmentLayer
 
     for idx in baseNodes.indices {
@@ -340,30 +360,6 @@ package struct HelpModifierView<Base: View>: PrimitiveView, ViewLowerable {
     )
     session.collectedPresentationOverlays.append(entry)
     return baseNodes
-  }
-
-  @AppActor
-  private func retainState(
-    at statePath: StructuralPath,
-    in session: inout LoweringSession
-  ) -> HelpTooltipState {
-    if !session.isCommit {
-      return session.cache.viewStateStore.existingEntry(
-        as: HelpTooltipState.self, at: statePath, slot: 0
-      ) ?? HelpTooltipState()
-    }
-    session.visitedStatePaths.insert(statePath)
-    if !session.collectedStatePathsStack.isEmpty {
-      session.collectedStatePathsStack[session.collectedStatePathsStack.count - 1].append(statePath)
-    }
-    if let existing = session.cache.viewStateStore.existingEntry(
-      as: HelpTooltipState.self, at: statePath, slot: 0
-    ) {
-      return existing
-    }
-    let created = HelpTooltipState()
-    session.cache.viewStateStore.storeEntry(created, at: statePath, slot: 0)
-    return created
   }
 
   @AppActor
@@ -476,7 +472,8 @@ package struct HelpModifierView<Base: View>: PrimitiveView, ViewLowerable {
 
 extension View {
   /// Presents an adaptive trailing inspector side pane beside this view whenever `isPresented` is
-  /// `true`, wiring `@Environment(\.dismiss)` inside the inspector content.
+  /// `true`. Drag the divider within adaptive column bounds. The inspector content
+  /// can close the pane with `@Environment(\.dismiss)`.
   public func inspector<Content: View>(
     isPresented: Binding<Bool>,
     fileID: StaticString = #fileID,

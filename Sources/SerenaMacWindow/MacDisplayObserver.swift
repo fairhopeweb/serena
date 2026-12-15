@@ -31,6 +31,8 @@
       last = read()
       (initial, appearance) = last
       listen(workspaceCenter, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
+      listen(workspaceCenter, NSWorkspace.didWakeNotification, wake: .systemWake)
+      listen(workspaceCenter, NSWorkspace.screensDidWakeNotification, wake: .displaysDidWake)
       listen(.default, NSColor.systemColorsDidChangeNotification)
       voiceOver = NSWorkspace.shared.observe(\.isVoiceOverEnabled) { [weak self] _, _ in
         self?.refresh()
@@ -46,8 +48,11 @@
       scheme?.invalidate()
     }
 
-    private func listen(_ center: NotificationCenter, _ name: Notification.Name) {
+    private func listen(
+      _ center: NotificationCenter, _ name: Notification.Name, wake: HostEvent? = nil
+    ) {
       let token = center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+        if let wake { self?.send(wake) }
         self?.refresh()
       }
       registrations.append((center, token))

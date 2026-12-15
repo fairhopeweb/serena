@@ -188,8 +188,15 @@ public struct OverlaySpec: BitwiseCopyable, Sendable, Equatable, Hashable {
   public var behindWindowMaterial: BehindWindowMaterial
   public var windowLevel: OverlayWindowLevel
   public var canBecomeKey: Bool
+  public var hasShadow: Bool
+  public var constrainToScreen: Bool
+  public var collectionBehavior: OverlayCollectionBehavior
+  private var opacity: Float
+  public var alpha: Float {
+    get { opacity }
+    set { opacity = newValue.isFinite ? min(max(newValue, 0), 1) : 1 }
+  }
 
-  @inlinable
   public init(
     layer: OverlayLayer = .overlay,
     anchors: OverlayAnchors = [],
@@ -199,7 +206,11 @@ public struct OverlaySpec: BitwiseCopyable, Sendable, Equatable, Hashable {
     cornerRadius: Float = 0.0,
     behindWindowMaterial: BehindWindowMaterial = .none,
     windowLevel: OverlayWindowLevel = .overlay,
-    canBecomeKey: Bool = false
+    canBecomeKey: Bool = false,
+    hasShadow: Bool = true,
+    constrainToScreen: Bool = true,
+    collectionBehavior: OverlayCollectionBehavior = .floating,
+    alpha: Float = 1
   ) {
     self.layer = layer
     self.anchors = anchors
@@ -210,6 +221,10 @@ public struct OverlaySpec: BitwiseCopyable, Sendable, Equatable, Hashable {
     self.behindWindowMaterial = behindWindowMaterial
     self.windowLevel = windowLevel
     self.canBecomeKey = canBecomeKey
+    self.hasShadow = hasShadow
+    self.constrainToScreen = constrainToScreen
+    self.collectionBehavior = collectionBehavior
+    self.opacity = alpha.isFinite ? min(max(alpha, 0), 1) : 1
   }
 
   /// Non-activating click-through HUD pinned in the top-most overlay plane.

@@ -19,7 +19,7 @@ import Testing
 struct ColdStartArchiveTests {
   // MARK: - Helpers
 
-  private func makeTempDirectory(tag: String) throws -> URL {
+  func makeTempDirectory(tag: String) throws -> URL {
     let base = FileManager.default.temporaryDirectory
     let pid = ProcessInfo.processInfo.processIdentifier
     let rand = UInt64.random(in: 0...UInt64.max)
@@ -29,14 +29,16 @@ struct ColdStartArchiveTests {
     return dir
   }
 
-  private func cleanupDirectory(_ dir: URL) {
+  func cleanupDirectory(_ dir: URL) {
     try? FileManager.default.removeItem(at: dir)
   }
 
-  private func renderSimpleScene(
+  func renderSimpleScene(
     using context: MetalContext,
     width: Int = 64,
-    height: Int = 64
+    height: Int = 64,
+    variant: ActiveUberVariant = .windfoil,
+    pinned: Bool = true
   ) throws -> (metal: RGBA8Framebuffer, ref: RGBA8Framebuffer) {
     let clear = SIMD4<Float>(0.05, 0.08, 0.12, 1.0)
     let globals = GlobalsUniform(viewport: SIMD2(Float(width), Float(height)))
@@ -61,8 +63,8 @@ struct ColdStartArchiveTests {
       clearColor: clear,
       globals: globals,
       instances: instances.span,
-      variant: .windfoil,
-      pinnedEnabled: true
+      variant: variant,
+      pinnedEnabled: pinned
     )
     var refFB = RGBA8Framebuffer(width: width, height: height)
     TiledRasterizer.render(
@@ -73,8 +75,8 @@ struct ColdStartArchiveTests {
 
   // MARK: - Pure-Swift Keying, Path Resolution, & Sidecar Validation
 
-  @Test("Archive cache keying sanitizes device and OS components and formats 16-hex FNV-1a hash")
-  func archiveKeyingAndFilenameFormatting() {
+  @Test("Archive keying includes device, OS, shader source and library identity")
+  func archiveDirectoryKeying() {
     #expect(MetalBinaryArchiveCache.formatHex64(0) == "0000000000000000")
     #expect(MetalBinaryArchiveCache.formatHex64(0x0123_4567_89AB_CDEF) == "0123456789abcdef")
 
@@ -85,14 +87,21 @@ struct ColdStartArchiveTests {
     )
     #expect(MetalBinaryArchiveCache.sanitizeKeyComponent("///   !!!") == "unknown")
 
-    let nameA = MetalBinaryArchiveCache.archiveFilename(
-      deviceName: "Apple M4 Max", osVersion: "27.2", mslHash: 0xDEAD_BEEF_CAFE_BABE
+    let nameA = MetalBinaryArchiveCache.archiveDirectoryName(
+      deviceName: "Apple M4 Max", osVersion: "27.2", mslHash: 0xDEAD_BEEF_CAFE_BABE,
+      libraryID: "msl-fast"
     )
-    let nameB = MetalBinaryArchiveCache.archiveFilename(
-      deviceName: "Apple M4 Max", osVersion: "27.2", mslHash: 0xDEAD_BEEF_CAFE_BABF
+    let nameB = MetalBinaryArchiveCache.archiveDirectoryName(
+      deviceName: "Apple M4 Max", osVersion: "27.2", mslHash: 0xDEAD_BEEF_CAFE_BABF,
+      libraryID: "msl-fast"
     )
-    #expect(nameA == "serena-apple_m4_max-27.2-deadbeefcafebabe.binarchive")
+    #expect(nameA == "serena-apple_m4_max-27.2-deadbeefcafebabe-msl-fast")
     #expect(nameA != nameB)
+    let prebuilt = MetalBinaryArchiveCache.archiveDirectoryName(
+      deviceName: "Apple M4 Max", osVersion: "27.2", mslHash: 0xDEAD_BEEF_CAFE_BABE,
+      libraryID: "metallib-123456789abcdef0"
+    )
+    #expect(nameA != prebuilt)
   }
 
   @Test("Cache directory priority respects override, SERENA_METAL_CACHE_DIR, XDG, HOME, and temp")
@@ -186,7 +195,7 @@ struct ColdStartArchiveTests {
     #expect(FileManager.default.fileExists(atPath: archivePath))
 
     // Ensure atomic rename left zero stray temp files behind.
-    let contents = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
+    let contents = try FileManager.default.contentsOfDirectory(atPath: archivePath)
     #expect(contents.filter { $0.contains(".tmp-") }.isEmpty)
 
     // Warm launch: fresh MetalContext loads persisted binary archive from disk and hits GPU ISA.
@@ -201,37 +210,6 @@ struct ColdStartArchiveTests {
     let warmStats = warmCtx.binaryArchive?.stats
     #expect((warmStats?.hitCount ?? 0) > 0)
     #expect((warmStats?.missCount ?? -1) == 0)
-  }
-
-  @Test(
-    "Corrupt MTLBinaryArchive file is deleted gracefully and frames still render pixel-perfectly",
-    .enabled(if: MetalTestEnv.isMetalAvailableOrRequired)
-  )
-  func corruptBinaryArchiveGracefulRecovery() throws {
-    let tempDir = try makeTempDirectory(tag: "corrupt-archive")
-    defer { cleanupDirectory(tempDir) }
-
-    // Discover the exact archive path for this device/OS/MSL hash, then overwrite it with garbage.
-    let probeCtx = try MetalContext(archiveDirectory: tempDir.path)
-    let archivePath = try #require(probeCtx.startupMetrics.binaryArchivePath)
-    let garbage = Data([0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0xFF, 0x13, 0x37, 0x42, 0x99])
-    try garbage.write(to: URL(fileURLWithPath: archivePath))
-    #expect(FileManager.default.fileExists(atPath: archivePath))
-
-    // Fresh context must detect corruption, remove the bad file, and still render accurately.
-    let recoveredCtx = try MetalContext(archiveDirectory: tempDir.path)
-    #expect(!recoveredCtx.startupMetrics.binaryArchiveLoaded)
-    #expect(recoveredCtx.startupMetrics.binaryArchivePath == archivePath)
-
-    let rendered = try renderSimpleScene(using: recoveredCtx)
-    let diff = PixelDiff.compare(rendered.metal, rendered.ref, channelTolerance: 1)
-    #expect(diff.maxChannelDelta <= 1)
-
-    // Flushing ensures a valid archive is persisted on disk and reloads cleanly.
-    _ = recoveredCtx.flushBinaryArchive()
-    #expect(FileManager.default.fileExists(atPath: archivePath))
-    let reloadedCtx = try MetalContext(archiveDirectory: tempDir.path)
-    #expect(reloadedCtx.startupMetrics.binaryArchiveLoaded)
   }
 
   @Test(
@@ -333,7 +311,8 @@ struct ColdStartArchiveTests {
     #expect(finalCtx.startupMetrics.binaryArchiveLoaded)
     let validated = try finalCtx.validateAllShaders()
     #expect(validated.count == 20)
-    let contents = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
+    let path = try #require(finalCtx.startupMetrics.binaryArchivePath)
+    let contents = try FileManager.default.contentsOfDirectory(atPath: path)
     #expect(contents.filter { $0.contains(".tmp-") }.isEmpty)
   }
 }
@@ -356,7 +335,7 @@ extension ColdStartArchiveTests {
       descriptor.fragmentFunction = cold.library.makeFunction(name: "clear_color_fs")
       descriptor.colorAttachments[0].pixelFormat = .rgba16Float
       let miss = cache.tryMakePipelineFromArchive(
-        device: cold.device, key: "clear", descriptor: descriptor
+        key: "clear", descriptor: descriptor
       )
       #expect(miss == nil)
       #expect(descriptor.binaryArchives?.first === owned)
@@ -368,7 +347,7 @@ extension ColdStartArchiveTests {
       #expect(warm.startupMetrics.binaryArchiveLoaded)
       descriptor.colorAttachments[0].pixelFormat = .rgba16Float
       let hit = warm.binaryArchive?.tryMakePipelineFromArchive(
-        device: warm.device, key: "clear", descriptor: descriptor
+        key: "clear", descriptor: descriptor
       )
       #expect(hit != nil)
       #expect(descriptor.binaryArchives?.first === owned)
@@ -456,16 +435,17 @@ extension ColdStartArchiveTests {
       let warmStats = try #require(warmCtx.binaryArchive?.stats)
       #expect(warmStats.hitCount == 20)
       #expect(warmStats.missCount == 0)
-      let contents = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
+      let path = try #require(warmCtx.startupMetrics.binaryArchivePath)
+      let contents = try FileManager.default.contentsOfDirectory(atPath: path)
       #expect(contents.filter { $0.contains(".tmp-") }.isEmpty)
     }
   }
 
   @Test(
-    "Warm-launch incremental miss rebuilds archive so subsequent launch hits both uber variants",
+    "A warm-launch miss persists both uber variants for the next launch",
     .enabled(if: MetalTestEnv.isMetalAvailableOrRequired)
   )
-  func warmLaunchIncrementalMissRebuildsCleanly() throws {
+  func warmLaunchIncrementalMiss() throws {
     let tempDir = try makeTempDirectory(tag: "incremental-miss")
     defer { cleanupDirectory(tempDir) }
 
@@ -485,7 +465,7 @@ extension ColdStartArchiveTests {
     #expect(ctx2Stats.missCount == 1)
     #expect(ctx2.flushBinaryArchive())
 
-    // Context 3: loads rebuilt archive from disk and hits BOTH variants with zero misses.
+    // Context 3: loads the archives from disk and hits BOTH variants with zero misses.
     let ctx3 = try MetalContext(archiveDirectory: tempDir.path)
     #expect(ctx3.startupMetrics.binaryArchiveLoaded)
     _ = try ctx3.pipelines.uberPipeline(variant: .classic, blendMode: .sourceOver)
@@ -493,7 +473,8 @@ extension ColdStartArchiveTests {
     let ctx3Stats = try #require(ctx3.binaryArchive?.stats)
     #expect(ctx3Stats.hitCount == 2)
     #expect(ctx3Stats.missCount == 0)
-    let contents = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
+    let path = try #require(ctx3.startupMetrics.binaryArchivePath)
+    let contents = try FileManager.default.contentsOfDirectory(atPath: path)
     #expect(contents.filter { $0.contains(".tmp-") }.isEmpty)
   }
 

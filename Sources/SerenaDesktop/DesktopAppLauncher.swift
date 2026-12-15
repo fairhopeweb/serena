@@ -1,7 +1,7 @@
 package import SerenaA11y
 package import SerenaCore
 package import SerenaHost
-package import SerenaHostSPI
+public import SerenaHostSPI
 package import SerenaRender
 internal import SerenaRuntime
 public import SerenaUI
@@ -150,8 +150,20 @@ package final class DesktopAppController: Sendable {
   }
 }
 
-/// Package-internal configuration knobs for launching a declarative `App` on OS Thread 0.
-package struct DesktopLaunchOptions: Sendable {
+/// Session policies applied to every window opened by ``DesktopAppLauncher``.
+public struct DesktopLaunchOptions: Sendable {
+  public var credentialStorePolicy = CredentialStorePolicy()
+  public var launcherPolicy = DesktopLauncherPolicy()
+
+  public init(
+    credentialStorePolicy: CredentialStorePolicy = .init(),
+    launcherPolicy: DesktopLauncherPolicy = .init()
+  ) {
+    self.init(preferNativeWebGPU: true)
+    self.credentialStorePolicy = credentialStorePolicy
+    self.launcherPolicy = launcherPolicy
+  }
+
   package var preferNativeWebGPU: Bool
   package var visible: Bool
   package var videoDriverOverride: String?
@@ -288,9 +300,11 @@ public enum DesktopAppLauncher {
   /// Launches the application produced by `makeApp` synchronously on OS Thread 0.
   /// The Cocoa pump can service main-actor work while the app factory suspends.
   @available(*, noasync, message: "Launch from synchronous main on OS Thread 0.")
-  public static func launch<A: App>(makeApp: @escaping @AppActor () async throws -> A) throws {
+  public static func launch<A: App>(
+    makeApp: @escaping @AppActor () async throws -> A, options: DesktopLaunchOptions = .init()
+  ) throws {
     try validateLaunchContext(nativeWindow: true)
-    _ = try run(makeApp: makeApp)
+    _ = try run(makeApp: makeApp, options: options)
   }
 
   package static func validateLaunchContext(nativeWindow: Bool) throws(DesktopAppError) {

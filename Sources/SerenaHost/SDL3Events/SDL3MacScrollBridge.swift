@@ -73,6 +73,7 @@ package final class SDL3MacScrollBridge: Sendable {
     case .magnify(let event): return .magnify(event)
     case .modifiersChanged(let flags): return .modifiersChanged(flags)
     case .pointer(let event): return .pointer(event)
+    case .panelFocus(let focused): return .focusChange(focused)
     case .childFocused: return .nativeSurfaceFocused
     case .childResigned: return nil
     case .shortcut(let code, let scalar, let flags, let repeats, let time):

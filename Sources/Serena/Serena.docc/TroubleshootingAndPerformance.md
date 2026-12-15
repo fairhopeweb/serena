@@ -74,6 +74,12 @@ On macOS, `swift run serena-metallib` precompiles the shader library. This is in
 Metal's persistent pipeline cache. See <doc:MetalAndGPUBackends> for toolchain requirements,
 output paths, and runtime selection.
 
+A persistent cache directory holds up to 64 specialized pipelines per device, operating
+system and library identity. Each specialization has its own binary archive. To reproduce
+a startup problem with a fresh cache, point `SERENA_METAL_CACHE_DIR` at an empty temporary
+directory. Run twice to compare the first compilation with a warm launch.
+`SERENA_DISABLE_METAL_ARCHIVE=1` skips both archive lookup and publication.
+
 ## Common platform troubleshooting
 
 ### Linux: runtime dependencies

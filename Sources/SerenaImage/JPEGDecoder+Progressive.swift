@@ -469,14 +469,13 @@ extension JPEGDecoder {
     }
 
     let mcuWidth = frame.maxH * 8
-    let mcuHeight = frame.maxV * 8
     var coeffs = InlineArray<64, Double>(repeating: 0.0)
     var idctTemp = InlineArray<64, Double>(repeating: 0.0)
     var blockPixels = InlineArray<64, UInt8>(repeating: 0)
     var mcuPlanes = frame.components.map { comp in
       [UInt8](repeating: 0, count: comp.hSample * 8 * comp.vSample * 8)
     }
-    var output = [UInt8](repeating: 0, count: frame.width * frame.height * 4)
+    var output = JPEGPixelRows(frame)
 
     for mcuRow in 0..<state.mcuRows {
       for mcuCol in 0..<state.mcuCols {
@@ -514,12 +513,13 @@ extension JPEGDecoder {
           mcuPlanes: mcuPlanes,
           frame: frame,
           originX: mcuCol * mcuWidth,
-          originY: mcuRow * mcuHeight,
+          originY: mcuRow * frame.maxV * 8,
           output: &output
         )
       }
+      output.finishRow(mcuRow)
     }
-    return RGBA8Framebuffer(width: frame.width, height: frame.height, bytes: output)
+    return output.result
   }
 
   private static func dequantizeBlock(
@@ -533,10 +533,10 @@ extension JPEGDecoder {
     for k in 1..<64 {
       let raw = Int(source[base + k])
       if raw != 0 {
-        coeffs[zigZagToNatural[k]] = Double(raw &* quantTable[k])
+        coeffs[JPEGTransform.zigZagToNatural[k]] = Double(raw &* quantTable[k])
         hasAC = true
       } else {
-        coeffs[zigZagToNatural[k]] = 0.0
+        coeffs[JPEGTransform.zigZagToNatural[k]] = 0.0
       }
     }
     return hasAC

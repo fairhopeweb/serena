@@ -251,7 +251,7 @@ internal final class CachedSubtreeTables {
   let geometryChangeObservers: [(nodeID: NodeID, observers: [GeometryChangeObserver])]
   let matchedEntries: [(nodeID: NodeID, spec: MatchedGeometrySpec)]
   let reorderContainers: [(containerID: NodeID, spec: ReorderContainerSpec)]
-  let reorderItems: [(containerID: NodeID, nodeID: NodeID, index: Int)]
+  let reorderItems: [(containerID: NodeID, nodeID: NodeID)]
   let keyboardShortcuts:
     [(nodeID: NodeID, shortcut: KeyboardShortcut, handler: @AppActor () -> Void)]
   let selectableTextNodeIDs: [NodeID]
@@ -270,7 +270,7 @@ internal final class CachedSubtreeTables {
     geometryChangeObservers: [(nodeID: NodeID, observers: [GeometryChangeObserver])],
     matchedEntries: [(nodeID: NodeID, spec: MatchedGeometrySpec)],
     reorderContainers: [(containerID: NodeID, spec: ReorderContainerSpec)],
-    reorderItems: [(containerID: NodeID, nodeID: NodeID, index: Int)],
+    reorderItems: [(containerID: NodeID, nodeID: NodeID)],
     keyboardShortcuts:
       [(nodeID: NodeID, shortcut: KeyboardShortcut, handler: @AppActor () -> Void)],
     selectableTextNodeIDs: [NodeID],
@@ -304,6 +304,12 @@ internal final class CachedSubtreeTables {
     var acc = Builder()
     var stack: [(node: LoweredNode, isMask: Bool)] = [(rootNode, false)]
     while let current = stack.popLast() {
+      if let page = current.node.extras?.inactivePage {
+        acc.liveNodeIDs.append(contentsOf: page.liveIDs)
+        acc.lifecycles.append(contentsOf: page.lifecycles)
+        if !current.isMask { acc.nativeSurfaces.append(contentsOf: page.surfaces) }
+        continue
+      }
       acc.append(node: current.node, isMask: current.isMask)
       if let masks = current.node.extras?.maskNodes, !masks.isEmpty {
         for maskNode in masks.reversed() {
@@ -328,7 +334,7 @@ internal final class CachedSubtreeTables {
     var geometryChangeObservers: [(nodeID: NodeID, observers: [GeometryChangeObserver])] = []
     var matchedEntries: [(nodeID: NodeID, spec: MatchedGeometrySpec)] = []
     var reorderContainers: [(containerID: NodeID, spec: ReorderContainerSpec)] = []
-    var reorderItems: [(containerID: NodeID, nodeID: NodeID, index: Int)] = []
+    var reorderItems: [(containerID: NodeID, nodeID: NodeID)] = []
     var keyboardShortcuts:
       [(nodeID: NodeID, shortcut: KeyboardShortcut, handler: @AppActor () -> Void)] = []
     var selectableTextNodeIDs: [NodeID] = []
@@ -372,9 +378,7 @@ internal final class CachedSubtreeTables {
           hasFocusableOrModal = true
         }
         if let reorderItem = action.reorderItem {
-          reorderItems.append(
-            (containerID: reorderItem.containerID, nodeID: id, index: reorderItem.index)
-          )
+          reorderItems.append((containerID: reorderItem.containerID, nodeID: id))
         }
         if !action.disabled, let shortcut = action.keyboardShortcut,
           let handler =
@@ -425,6 +429,7 @@ internal final class CachedSubtreeTables {
   ) -> (@AppActor () -> Void)? {
     var stack = Array(root.children.reversed())
     while let node = stack.popLast() {
+      if node.extras?.inactivePage != nil { continue }
       if let onPress = node.action?.onPress, node.action?.disabled != true {
         return onPress
       }
@@ -438,6 +443,7 @@ internal final class CachedSubtreeTables {
   internal func forEachNonMaskSemanticSpec(_ body: (SemanticNodeSpec) -> Void) {
     var stack: [LoweredNode] = [rootNode]
     while let current = stack.popLast() {
+      if current.extras?.inactivePage != nil { continue }
       body(current.semantic)
       for child in current.children.reversed() {
         stack.append(child)

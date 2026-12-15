@@ -75,30 +75,45 @@ package final class MockDesktopLauncherDriver: DesktopLauncherDriver, Sendable {
   }
 }
 
-/// High-level cross-platform desktop workspace launcher enforcing `SerenaURLSanitizer` safety
-/// before delegating URLs or filesystem paths to the OS.
-public final class OSDesktopServices: Sendable {
-  package let driver: any DesktopLauncherDriver
+/// URL schemes enabled for external OS launches, independent of incoming application links.
+public struct DesktopLauncherPolicy: Sendable, Equatable {
+  /// Additional, case-insensitive scheme names, such as `slack` or `x-apple.systempreferences`.
+  /// HTTP, HTTPS and mailto are always enabled. File, script and data URLs remain blocked.
+  public let allowedCustomSchemes: Set<String>
 
-  package init(
-    driver: any DesktopLauncherDriver = DesktopShellDriverRegistry.makeDesktopLauncherDriver()
-  ) {
-    self.driver = driver
+  public init(allowedCustomSchemes: Set<String> = []) {
+    self.allowedCustomSchemes = Set(
+      allowedCustomSchemes.compactMap { value in
+        guard let name = OpenURLValidator.normalizeScheme(value),
+          name.utf8.count > 1,
+          [name, name + ":", name + "://"].contains(
+            value.trimmingASCIIWhitespace().lowercasedASCII())
+        else { return nil }
+        return name
+      })
   }
 
-  /// Validates `raw` through `SerenaURLSanitizer` and requires an explicit external scheme
-  /// (`https://`, `http://`, or `mailto:`).
-  package static func sanitizeExternalURL(_ raw: String) -> String? {
-    guard let safe = SerenaURLSanitizer.sanitize(raw) else { return nil }
-    let lowered = safe.lowercasedASCII()
-    guard
-      lowered.hasPrefix("https://")
-        || lowered.hasPrefix("http://")
-        || lowered.hasPrefix("mailto:")
-    else {
-      return nil
-    }
+  package func sanitizeExternalURL(_ raw: String) -> String? {
+    guard let safe = SerenaURLSanitizer.sanitize(raw, allowedSchemes: allowedCustomSchemes),
+      let scheme = OpenURLValidator.extractScheme(from: safe),
+      scheme == "https" || scheme == "http" || scheme == "mailto"
+        || allowedCustomSchemes.contains(scheme)
+    else { return nil }
     return safe
+  }
+}
+
+/// Cross-platform desktop launcher enforcing the application's external URL policy.
+public final class OSDesktopServices: Sendable {
+  package let driver: any DesktopLauncherDriver
+  public let policy: DesktopLauncherPolicy
+
+  package init(
+    driver: any DesktopLauncherDriver = DesktopShellDriverRegistry.makeDesktopLauncherDriver(),
+    policy: DesktopLauncherPolicy = .init()
+  ) {
+    self.driver = driver
+    self.policy = policy
   }
 
   /// Validates that `path` is a non-empty path without embedded NUL bytes or ASCII control chars.
@@ -115,21 +130,23 @@ public final class OSDesktopServices: Sendable {
 
   @discardableResult
   public func openURL(_ rawURL: String) async -> DesktopLaunchResult {
-    guard let safe = Self.sanitizeExternalURL(rawURL) else { return .rejectedUnsafeURL }
+    guard let safe = policy.sanitizeExternalURL(rawURL) else { return .rejectedUnsafeURL }
     return await driver.openURL(safe)
   }
 
   /// Fire-and-forget entry point used by `@Environment(\.openURL)` — executes synchronously on
   /// fast drivers (macOS/Windows/mock) and spawns an async task on `Subprocess`-backed drivers.
-  package func openURLDetached(_ rawURL: String) {
-    guard let safe = Self.sanitizeExternalURL(rawURL) else { return }
-    if driver.openURLSynchronously(safe) != nil {
-      return
+  @discardableResult
+  package func openURLDetached(_ rawURL: String) -> Bool {
+    guard let safe = policy.sanitizeExternalURL(rawURL) else { return false }
+    if let result = driver.openURLSynchronously(safe) {
+      return result == .launched
     }
     let activeDriver = driver
     Task {
       _ = await activeDriver.openURL(safe)
     }
+    return true
   }
 
   @discardableResult

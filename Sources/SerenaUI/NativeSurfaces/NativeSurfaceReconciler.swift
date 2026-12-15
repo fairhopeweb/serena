@@ -14,7 +14,12 @@ package final class NativeSurfaceReconciler: Sendable {
   private struct BindingEntry: Sendable {
     let driver: any NativeSurfaceDriver
     let handle: EmbeddedSurfaceHandle
-    var lastPlacement: NativeSurfacePlacement?
+    var lastPlacement: NativeSurfacePlacement? {
+      didSet { driverVisible = false }
+    }
+    var driverVisible = false
+    var focusEnabled: Bool?
+    var focusEpoch: UInt64 = 0
     let lease = NativeSurfaceLease()
 
     func destroy() {
@@ -22,7 +27,25 @@ package final class NativeSurfaceReconciler: Sendable {
     }
   }
 
+  private struct FocusRequest: Sendable {
+    let id: NativeSurfaceID
+    let attempt: Attempt
+    let epoch: UInt64
+    let focused: Bool
+  }
+
   private struct State: Sendable {
+    var focusRequests: [FocusRequest] = []
+
+    var canDeliverFocus: Bool {
+      focusRequests.contains { request in
+        guard active[request.id] == request.attempt, let entry = bindings[request.id],
+          entry.focusEpoch == request.epoch
+        else { return false }
+        return !request.focused || (entry.focusEnabled == true && entry.driverVisible)
+      }
+    }
+
     var bindings: [NativeSurfaceID: BindingEntry] = [:]
     var retiring: [ObjectIdentifier: Int] = [:]
     var waiting: [ObjectIdentifier: [@Sendable () -> Void]] = [:]
@@ -118,7 +141,9 @@ package final class NativeSurfaceReconciler: Sendable {
 
   /// Whether any deferred OS Thread-0 surface lifecycle commands await execution.
   package var hasPendingCommands: Bool {
-    state.withLock { !$0.isClosed && (!$0.pendingCommands.isEmpty || $0.regionsChanged) }
+    state.withLock {
+      !$0.isClosed && (!$0.pendingCommands.isEmpty || $0.regionsChanged || $0.canDeliverFocus)
+    }
   }
 
   internal var isClosed: Bool { state.withLock { $0.isClosed } }
@@ -198,29 +223,6 @@ package final class NativeSurfaceReconciler: Sendable {
     stale?.destroy()
   }
 
-  /// The child starts hidden until its asynchronous setup completes. Replay the latest
-  /// geometry on the window thread even if the parent has no further layout changes.
-  package func replayPlacement(id: NativeSurfaceID, driver: any NativeSurfaceDriver) {
-    let current = state.withLock { $0.bindings[id] }
-    guard let current, current.driver === driver, let placement = current.lastPlacement else {
-      return
-    }
-    enqueueThread0Command { [weak self, weak lease = current.lease] in
-      guard let self, let lease, let active = self.state.withLock({ $0.bindings[id] }),
-        active.lease === lease, active.lastPlacement == placement
-      else { return }
-      lease.use { active.driver.updatePlacement(placement, for: active.handle) }
-    }
-  }
-
-  /// A detached child can return to exactly the same location. Its driver still needs
-  /// the first placement of that mount to make the child visible.
-  package func forgetPlacement(id: NativeSurfaceID, driver: any NativeSurfaceDriver) {
-    state.withLock { current in
-      if current.bindings[id]?.driver === driver { current.bindings[id]?.lastPlacement = nil }
-    }
-  }
-
   /// Drop discarded creation commands after unlocking. User captures may reenter
   /// this reconciler during deinitialization.
   @discardableResult
@@ -229,6 +231,7 @@ package final class NativeSurfaceReconciler: Sendable {
     var idle: BindingEntry?
     let removed = state.withLock { current in
       current.active[id] = nil
+      current.focusRequests.removeAll { $0.id == id }
       discarded = current.creating.removeValue(forKey: id)
       guard let entry = current.bindings.removeValue(forKey: id) else { return false }
       if entry.lease.retire(afterUse: { if destroy { entry.destroy() } }) {
@@ -256,6 +259,11 @@ package final class NativeSurfaceReconciler: Sendable {
 
   /// Executes all queued OS Thread-0 lifecycle commands outside the internal lock.
   package func drainPendingCommands() {
+    drainLifecycleCommands()
+    deliverFocus()
+  }
+
+  private func drainLifecycleCommands() {
     let commands: [@Sendable () -> Void] = state.withLock { current in
       guard !current.isClosed, !current.pendingCommands.isEmpty else { return [] }
       var drained: [@Sendable () -> Void] = []
@@ -270,7 +278,7 @@ package final class NativeSurfaceReconciler: Sendable {
   /// Applies `[NativeSurfacePlacement]` diffs in `O(surfaces)` on OS Thread 0, calling
   /// `driver.updatePlacement(_:for:)` strictly when a surface's placement changed.
   package func reconcile(_ placements: [NativeSurfacePlacement]) {
-    drainPendingCommands()
+    drainLifecycleCommands()
     let updates = state.withLock { current -> [(BindingEntry, NativeSurfacePlacement)] in
       guard !current.isClosed else { return [] }
       if placements.isEmpty && current.bindings.isEmpty {
@@ -304,9 +312,8 @@ package final class NativeSurfaceReconciler: Sendable {
       }
       return out
     }
-    for (entry, placement) in updates {
-      entry.lease.use { entry.driver.updatePlacement(placement, for: entry.handle) }
-    }
+    for (entry, placement) in updates { apply(placement, to: entry) }
+    deliverFocus()
     monitor?.configureSurfaces(placements)
     composeForeground(placementChanged: !updates.isEmpty)
   }
@@ -348,6 +355,113 @@ package final class NativeSurfaceReconciler: Sendable {
 }
 
 extension NativeSurfaceReconciler {
+  /// The child starts hidden until its asynchronous setup completes. Replay the latest
+  /// geometry on the window thread even if the parent has no further layout changes.
+  package func replayPlacement(id: NativeSurfaceID, driver: any NativeSurfaceDriver) {
+    let current = state.withLock { $0.bindings[id] }
+    guard let current, current.driver === driver, let placement = current.lastPlacement else {
+      return
+    }
+    enqueueThread0Command { [weak self, weak lease = current.lease] in
+      guard let self, let lease, let active = self.state.withLock({ $0.bindings[id] }),
+        active.lease === lease, active.lastPlacement == placement
+      else { return }
+      apply(placement, to: active)
+    }
+  }
+
+  /// A detached child can return to exactly the same location. Its driver still needs
+  /// the first placement of that mount to make the child visible.
+  package func forgetPlacement(id: NativeSurfaceID, driver: any NativeSurfaceDriver) {
+    state.withLock { current in
+      if current.bindings[id]?.driver === driver { current.bindings[id]?.lastPlacement = nil }
+    }
+  }
+
+  /// Placement batches are recorded before the driver is called. Only an applied
+  /// placement can authorize focus, including during reentrant command drains.
+  private func apply(_ placement: NativeSurfacePlacement, to entry: BindingEntry) {
+    entry.lease.use {
+      entry.driver.updatePlacement(placement, for: entry.handle)
+      guard placement.isEffectivelyVisible else { return }
+      state.withLock { current in
+        guard current.bindings[placement.id]?.lease === entry.lease,
+          current.bindings[placement.id]?.lastPlacement == placement
+        else { return }
+        current.bindings[placement.id]?.driverVisible = true
+      }
+    }
+  }
+
+  /// Fence focus at the AppActor commit, before Thread 0 drains its command queue.
+  /// An intervening hide invalidates requests even if the page is already visible again.
+  internal func updateFocusVisibility(_ placements: [NativeSurfacePlacement]) {
+    let (resign, wake) = state.withLock { current -> ([(NativeSurfaceID, Attempt)], Bool) in
+      var resign: [(NativeSurfaceID, Attempt)] = []
+      for placement in placements {
+        let id = placement.id
+        guard let active = current.active[id], var entry = current.bindings[id],
+          entry.focusEnabled != placement.isEffectivelyVisible
+        else { continue }
+        if !placement.isEffectivelyVisible {
+          entry.focusEpoch &+= 1
+          current.focusRequests.removeAll { $0.id == id }
+          if entry.focusEnabled == true { resign.append((id, active)) }
+        }
+        entry.focusEnabled = placement.isEffectivelyVisible
+        current.bindings[id] = entry
+      }
+      return (resign, current.canDeliverFocus)
+    }
+    if wake { wakeHandle?.wake() }
+    for (id, attempt) in resign {
+      enqueue(id: id, attempt: attempt) { driver, handle in driver.setFocused(false, for: handle) }
+    }
+  }
+
+  internal func requestFocus(id: NativeSurfaceID, attempt: Attempt, focused: Bool) {
+    let generation = state.withLock { current -> UInt64? in
+      guard current.active[id] == attempt,
+        !focused || current.bindings[id]?.focusEnabled != false
+      else { return nil }
+      // A parked request may become deliverable before the resignation command runs.
+      if !focused { current.focusRequests.removeAll { $0.id == id && $0.attempt == attempt } }
+      return current.bindings[id]?.focusEpoch ?? 0
+    }
+    guard let epoch = generation else { return }
+    let request = FocusRequest(id: id, attempt: attempt, epoch: epoch, focused: focused)
+    enqueue(id: id, attempt: attempt) { [weak self] _, _ in
+      self?.state.withLock { $0.focusRequests.append(request) }
+    }
+  }
+
+  /// An initial wake can precede both the app commit and the native placement.
+  /// Park an unapplied request without continuously waking the window. A later
+  /// resignation supersedes it. Recheck the mount and visibility after each callback.
+  private func deliverFocus() {
+    let requests = state.withLock { current in
+      var drained: [FocusRequest] = []
+      swap(&drained, &current.focusRequests)
+      return drained
+    }
+    for request in requests {
+      let entry = state.withLock { current -> BindingEntry? in
+        let id = request.id
+        guard current.active[id] == request.attempt, let entry = current.bindings[id],
+          entry.focusEpoch == request.epoch
+        else { return nil }
+        current.focusRequests.removeAll { $0.id == id }
+        if request.focused && (entry.focusEnabled != true || !entry.driverVisible) {
+          if entry.focusEnabled != false { current.focusRequests.append(request) }
+          return nil
+        }
+        return entry
+      }
+      guard let entry else { continue }
+      entry.lease.use { entry.driver.setFocused(request.focused, for: entry.handle) }
+    }
+  }
+
   /// Do not recycle a driver's handles while an old operation still holds one.
   /// Idle mounts dismantle on the current actor as usual. A busy one schedules
   /// dismantle back on AppActor from its last user, then wakes any blocked remounts.
@@ -357,6 +471,7 @@ extension NativeSurfaceReconciler {
   ) {
     let idle = state.withLock { current in
       current.active[id] = nil
+      current.focusRequests.removeAll { $0.id == id }
       guard let entry = current.bindings.removeValue(forKey: id) else { return false }
       let key = ObjectIdentifier(entry.driver)
       let immediate = entry.lease.retire { [self] in

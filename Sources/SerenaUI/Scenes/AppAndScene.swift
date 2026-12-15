@@ -119,6 +119,7 @@ package struct SceneEnvironmentContext: Sendable {
   package var decorations: Bool? = nil
   package var transparent: Bool? = nil
   package var autoOpenOnLaunch: Bool? = nil
+  package var chrome = WindowChrome()
   package var overlaySpec: OverlaySpec? = nil
   package var behindWindowMaterial: BehindWindowMaterial? = nil
   package var backdropMask: BackdropMask?
@@ -263,6 +264,10 @@ public struct WindowSceneDescriptor: Sendable {
   public let contentSizing: ContentSizing
   public let initiallyVisible: Bool
   public let isOverlayPanel: Bool
+  public let isSettings: Bool
+  package let chrome: WindowChrome
+  public let ownership: OverlayOwnership?
+  public let onResignKey: (@AppActor () -> Void)?
   public let frameAutosaveName: String?
   public let makeRoot: @AppActor () -> AnyView
   package let valueTypeID: ObjectIdentifier?
@@ -297,6 +302,10 @@ public struct WindowSceneDescriptor: Sendable {
     contentSizing: ContentSizing = .none,
     initiallyVisible: Bool = true,
     isOverlayPanel: Bool = false,
+    isSettings: Bool = false,
+    chrome: WindowChrome = .init(),
+    ownership: OverlayOwnership? = nil,
+    onResignKey: (@AppActor () -> Void)? = nil,
     frameAutosaveName: String? = nil,
     valueTypeID: ObjectIdentifier? = nil,
     makeRoot: @escaping @AppActor () -> AnyView,
@@ -331,6 +340,10 @@ public struct WindowSceneDescriptor: Sendable {
     self.contentSizing = contentSizing
     self.initiallyVisible = initiallyVisible
     self.isOverlayPanel = isOverlayPanel
+    self.isSettings = isSettings
+    self.chrome = chrome
+    self.ownership = ownership
+    self.onResignKey = onResignKey
     self.frameAutosaveName = frameAutosaveName
     self.valueTypeID = valueTypeID
     self.makeRoot = makeRoot
@@ -355,6 +368,7 @@ public struct WindowSceneDescriptor: Sendable {
       decorations: decorations,
       drawsWhileInactive: drawsWhileInactive,
       titlebarStyle: titlebarStyle,
+      chrome: chrome,
       scaleFactor: 1.0,
       visible: visible && initiallyVisible
     )
@@ -461,6 +475,8 @@ public struct SceneCatalog: Sendable {
   public var menuBarExtras: [MenuBarExtraDescriptor]
   public var commandMenus: [CommandMenu]
   public var isDaemonMode: Bool
+  public var keepAliveWhenAllWindowsClosed: Bool
+  public var hasSettings: Bool { windows.contains(where: \.isSettings) }
   public var appMetadata: AppMetadata?
 
   public init(
@@ -469,6 +485,7 @@ public struct SceneCatalog: Sendable {
     menuBarExtras: [MenuBarExtraDescriptor] = [],
     commandMenus: [CommandMenu] = [],
     isDaemonMode: Bool = false,
+    keepAliveWhenAllWindowsClosed: Bool = false,
     appMetadata: AppMetadata? = nil
   ) {
     self.windows = windows
@@ -476,17 +493,13 @@ public struct SceneCatalog: Sendable {
     self.menuBarExtras = menuBarExtras
     self.commandMenus = commandMenus
     self.isDaemonMode = isDaemonMode
+    self.keepAliveWhenAllWindowsClosed = keepAliveWhenAllWindowsClosed
     self.appMetadata = appMetadata
   }
 
   public var isEmpty: Bool {
     windows.isEmpty && namedScenes.isEmpty && menuBarExtras.isEmpty && commandMenus.isEmpty
       && !isDaemonMode
-  }
-
-  /// Whether this app stays alive in zero-CPU windowless daemon mode when all windows close/hide.
-  public var runsAsDaemon: Bool {
-    isDaemonMode || !menuBarExtras.isEmpty
   }
 }
 

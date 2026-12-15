@@ -127,9 +127,9 @@ public enum ImageDecoder {
     return .unknown
   }
 
-  /// Decodes PNG, baseline/progressive JPEG, lossless/lossy WebP, GIF (first
-  /// frame), or vector SVG into an `RGBA8Framebuffer`. When `targetColorSpace` is non-nil and an
-  /// embedded ICC/cHRM/gAMA color profile is present, converts pixels into `targetColorSpace`.
+  /// Decodes PNG, baseline/progressive JPEG, lossless/lossy WebP, GIF (first frame), or SVG.
+  /// The result is upright according to EXIF orientation. When both an embedded profile and a
+  /// target color space are present, pixels are converted into the target color space.
   public static func decode(
     _ bytes: [UInt8],
     targetSize: (width: Int, height: Int)? = nil,
@@ -139,21 +139,7 @@ public enum ImageDecoder {
     if let size = targetSize {
       try validateDimensions(width: size.width, height: size.height)
     }
-    let decoded: RGBA8Framebuffer
-    switch detectFormat(bytes) {
-    case .png:
-      decoded = try decodePNG(bytes)
-    case .jpeg:
-      decoded = try JPEGDecoder.decode(bytes)
-    case .webp:
-      decoded = try WebPDecoder.decode(bytes)
-    case .gif:
-      decoded = try GIFDecoder.decode(bytes)
-    case .svg:
-      decoded = try SVGRasterizer.rasterize(bytes, targetSize: targetSize)
-    case .unknown:
-      throw .unsupportedFormat
-    }
+    let decoded = try decodeFrame(bytes, targetSize: targetSize, sizing: nil).framebuffer
     if let target = targetColorSpace,
       let embedded = try? ICCProfileParser.extract(from: bytes)
     {
@@ -202,7 +188,7 @@ public enum ImageDecoder {
     }
   }
 
-  private static func decodePNG(_ bytes: [UInt8]) throws(ImageError) -> RGBA8Framebuffer {
+  internal static func decodePNG(_ bytes: [UInt8]) throws(ImageError) -> RGBA8Framebuffer {
     // Pre-check IHDR dimensions before inflating so oversized PNGs fail with dimensionsTooLarge.
     if bytes.count >= 24
       && bytes[12] == 0x49 && bytes[13] == 0x48 && bytes[14] == 0x44 && bytes[15] == 0x52

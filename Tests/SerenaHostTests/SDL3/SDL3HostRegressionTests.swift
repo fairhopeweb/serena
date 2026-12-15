@@ -6,6 +6,19 @@ import Testing
 
 @Suite("SDL3 Host Pure Regressions")
 struct SDL3HostPureRegressionTests {
+  @Test("Raising an existing SDL window preserves maximization and only restores when minimized")
+  func raisingPreservesMaximization() {
+    let minimized: UInt64 = 0x40
+    let maximized: UInt64 = 0x80
+    let focused: UInt64 = 0x200
+    for flags in [0, maximized, maximized | focused] {
+      #expect(SDL3WindowHost.raiseAction(flags: flags, deminiaturize: true) == .raise)
+      #expect(SDL3WindowHost.raiseAction(flags: flags, deminiaturize: false) == .raise)
+    }
+    #expect(SDL3WindowHost.raiseAction(flags: minimized, deminiaturize: true) == .restoreAndRaise)
+    #expect(SDL3WindowHost.raiseAction(flags: minimized, deminiaturize: false) == .skip)
+  }
+
   @Test("Logical SDL_Keycode overrides physical scancode for non-QWERTY layouts and numpad digits")
   func logicalKeycodeOverridesPhysicalScancode() {
     var translator = SDL3EventTranslator(activeWindowID: 1)

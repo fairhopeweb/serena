@@ -36,11 +36,19 @@
     }
 
     @MainActor
-    private final class MenuTarget: NSObject {
-      private let state: SharedState
-      var activeMainMenu: NSMenu?
+    private final class MenuTarget: NSObject, NSMenuItemValidation {
+      private let state: SharedState?
+      private var editActions: [String: Selector] = [:]
+      private var disabled: Set<String> = []
+      private var servicesItem: NSMenuItem?
+      private var borrowedFrom: NSMenuItem?
+      private var previous: (main: NSMenu?, windows: NSMenu?, help: NSMenu?)?
+      private var windows: NSMenu?
+      private var help: NSMenu?
+      private(set) var activeMainMenu: NSMenu?
+      private(set) var selectedID: String?
 
-      init(state: SharedState) {
+      init(state: SharedState?) {
         self.state = state
         super.init()
       }
@@ -53,7 +61,71 @@
         else {
           return
         }
+        guard let state else {
+          selectedID = id
+          return
+        }
+        if let selector = editActions[id],
+          NSApp.sendAction(selector, to: nil, from: item)
+        {
+          return
+        }
         state.pushItemSelected(id)
+      }
+
+      func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard let id = menuItem.representedObject as? String else { return false }
+        return !disabled.contains(id)
+      }
+
+      func install(_ spec: NativeMenuSpec, on app: NSApplication) {
+        uninstall()
+        guard !spec.items.isEmpty else { return }
+        let menu = buildMenu(from: spec.items, isMainMenu: true)
+        previous = (app.mainMenu, app.windowsMenu, app.helpMenu)
+        // AppKit may retain SDL's registered Services menu despite reassignment. Move
+        // that exact submenu to the new owner, keeping the original available to restore.
+        if let servicesItem, let registered = app.servicesMenu,
+          let owner = previous?.main?.items.compactMap(\.submenu).flatMap(\.items)
+            .first(where: { $0.submenu === registered })
+        {
+          borrowedFrom = owner
+          owner.submenu = nil
+          servicesItem.submenu = registered
+        }
+        activeMainMenu = menu
+        app.mainMenu = menu
+        if let windows { app.windowsMenu = windows }
+        if let help { app.helpMenu = help }
+        if let services = servicesItem?.submenu { app.servicesMenu = services }
+      }
+
+      func uninstall() {
+        guard let menu = activeMainMenu else { return }
+        if let app = NSApp {
+          if let services = servicesItem?.submenu {
+            servicesItem?.submenu = nil
+            if let borrowedFrom {
+              borrowedFrom.submenu = services
+            } else if app.servicesMenu === services {
+              app.servicesMenu = nil
+            }
+          }
+          let restoreWindows = windows != nil && app.windowsMenu === windows
+          let restoreHelp = help != nil && app.helpMenu === help
+          if app.mainMenu === menu { app.mainMenu = previous?.main }
+          if restoreWindows { app.windowsMenu = previous?.windows }
+          if restoreHelp { app.helpMenu = previous?.help }
+        }
+        detachAllTargets(in: menu)
+        activeMainMenu = nil
+        previous = nil
+        borrowedFrom = nil
+        servicesItem = nil
+        windows = nil
+        help = nil
+        editActions.removeAll()
+        disabled.removeAll()
       }
 
       func detachAllTargets(in menu: NSMenu, depth: Int = 0) {
@@ -69,7 +141,7 @@
 
       func buildMenu(from items: [NativeMenuItem], isMainMenu: Bool, depth: Int = 0) -> NSMenu {
         let menu = NSMenu(title: "")
-        menu.autoenablesItems = false
+        menu.autoenablesItems = items.contains { $0.role?.responderAction != nil }
         guard depth <= MacNativeMenuDriver.maxDepth else { return menu }
         for spec in items {
           if spec.isSeparator {
@@ -82,7 +154,14 @@
             action: #selector(handleMenuItem(_:)),
             keyEquivalent: keyEq
           )
-          mi.target = self
+          if let action = spec.role?.responderAction {
+            mi.action = action
+            mi.target = nil
+          } else {
+            mi.target = self
+            editActions[spec.id] = spec.role?.editingAction
+            if !spec.isEnabled { disabled.insert(spec.id) }
+          }
           mi.isEnabled = spec.isEnabled
           mi.state = spec.isChecked ? .on : .off
           if !keyEq.isEmpty {
@@ -94,9 +173,15 @@
           if !spec.id.isEmpty {
             mi.representedObject = spec.id
           }
-          if (isMainMenu && depth == 0) || !spec.children.isEmpty {
+          if isMainMenu || spec.role == .services || !spec.children.isEmpty {
             let sub = buildMenu(from: spec.children, isMainMenu: false, depth: depth + 1)
             sub.title = spec.title
+            switch spec.role {
+            case .windowsMenu: windows = sub
+            case .helpMenu: help = sub
+            case .services: servicesItem = mi
+            default: break
+            }
             mi.submenu = sub
             mi.action = nil
             mi.target = nil
@@ -146,13 +231,7 @@
 
       @MainActor
       func teardown() {
-        if let target, let menu = target.activeMainMenu {
-          target.detachAllTargets(in: menu)
-          if NSApp?.mainMenu === menu {
-            NSApp?.mainMenu = nil
-          }
-          target.activeMainMenu = nil
-        }
+        target?.uninstall()
         target = nil
       }
     }
@@ -177,19 +256,9 @@
       let shared = state
       let box = targetBox
       return MacThread0Trampoline.runIfMainThread {
-        let app = NSApplication.shared
+        guard shared.storage.withLock({ !$0.isDestroyed }) else { return false }
         let target = box.ensureTarget(state: shared)
-        if let old = target.activeMainMenu {
-          target.detachAllTargets(in: old)
-          target.activeMainMenu = nil
-        }
-        if spec.items.isEmpty {
-          app.mainMenu = nil
-          return true
-        }
-        let menu = target.buildMenu(from: spec.items, isMainMenu: true)
-        app.mainMenu = menu
-        target.activeMainMenu = menu
+        target.install(spec, on: NSApplication.shared)
         return true
       } ?? false
     }
@@ -202,35 +271,28 @@
       return object as? NSWindow
     }
 
-    @discardableResult
+    /// Called synchronously by the desktop loop while the owning window is alive.
     package func showContextMenu(
       _ spec: NativeMenuSpec,
       in windowHandle: NativeSurfaceHandle,
       at position: SIMD2<Float>
-    ) -> Bool {
-      guard !spec.items.isEmpty, position.x.isFinite, position.y.isFinite else { return false }
-      let alive = state.storage.withLock { !$0.isDestroyed }
-      guard alive else { return false }
+    ) -> String? {
+      guard !spec.items.isEmpty, position.x.isFinite, position.y.isFinite else { return nil }
       let shared = state
-      let box = targetBox
-      return MacThread0Trampoline.runIfMainThread {
-        guard let win = Self.checkedNSWindow(from: windowHandle),
-          let cv = win.contentView
-        else {
-          return false
-        }
-        let target = box.ensureTarget(state: shared)
+      return MacThread0Trampoline.runIfMainThread { () -> String? in
+        guard shared.storage.withLock({ !$0.isDestroyed }),
+          let win = Self.checkedNSWindow(from: windowHandle), let cv = win.contentView
+        else { return nil }
+        let target = MenuTarget(state: nil)
         let menu = target.buildMenu(from: spec.items, isMainMenu: false)
-        let nsY: CGFloat =
-          cv.isFlipped ? CGFloat(position.y) : (cv.bounds.size.height - CGFloat(position.y))
-        let shown = menu.popUp(
-          positioning: nil,
-          at: NSPoint(x: CGFloat(position.x), y: nsY),
-          in: cv
-        )
-        target.detachAllTargets(in: menu)
-        return shown
-      } ?? false
+        defer { target.detachAllTargets(in: menu) }
+        let y = CGFloat(position.y)
+        let point = NSPoint(
+          x: cv.bounds.minX + CGFloat(position.x),
+          y: cv.isFlipped ? cv.bounds.minY + y : cv.bounds.maxY - y)
+        _ = menu.popUp(positioning: nil, at: point, in: cv)
+        return target.selectedID
+      } ?? nil
     }
 
     /// Invokes a named menu item through `NSMenu.performActionForItem(at:)` for hardware tests.

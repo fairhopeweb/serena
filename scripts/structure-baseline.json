@@ -136,9 +136,6 @@
   "Sources/SerenaMacWebView" : {
     "family MacWebViewSurface" : 2
   },
-  "Sources/SerenaMacWindow/MacOverlayPanel.swift" : {
-    "type MacOverlayPanel" : 378
-  },
   "Sources/SerenaMarkdown" : {
     "family MarkdownParser" : 2
   },

@@ -14,13 +14,13 @@ internal final class DesktopShellServicesRuntime: Sendable {
 
   let useLiveOSDrivers: Bool
   let fileDialogs: FileDialogCenter
-  let nativeMenus: NativeMenuCenter
+  let menus: DesktopMenus
   let notifications: OSNotificationCenter
   let desktopServices: OSDesktopServices
   let credentialStore: any SecureCredentialStore
+  let feedback: DesktopFeedback
   let appMetadata: AppMetadata
   let appStorageProvider: any AppStorageProvider
-  let commandMenus: [CommandMenu]
   private let openURLBridge: MacOpenURLBridge
   private let openURLState = Mutex(OpenURLState())
 
@@ -29,13 +29,20 @@ internal final class DesktopShellServicesRuntime: Sendable {
     useLiveOSDrivers: Bool,
     openURLBridge: MacOpenURLBridge = MacOpenURLBridge(),
     explicitMetadata: AppMetadata? = nil,
-    explicitStorageProvider: (any AppStorageProvider)? = nil
+    explicitStorageProvider: (any AppStorageProvider)? = nil,
+    credentialStorePolicy: CredentialStorePolicy = .init(),
+    launcherPolicy: DesktopLauncherPolicy = .init()
   ) {
     self.useLiveOSDrivers = useLiveOSDrivers
     self.openURLBridge = openURLBridge
-    self.commandMenus = commandMenus
     let resolvedMetadata = AppMetadata.resolveDefault(explicit: explicitMetadata)
     self.appMetadata = resolvedMetadata
+    let driver: any NativeMenuDriver =
+      useLiveOSDrivers ? NativeMenuDriverFactory.makeDefault() : MockNativeMenuDriver()
+    self.menus = DesktopMenus(
+      center: NativeMenuCenter(driver: driver), name: resolvedMetadata.displayName,
+      commands: commandMenus)
+    self.feedback = DesktopFeedback(live: useLiveOSDrivers, identifier: resolvedMetadata.identifier)
     if let explicitStorageProvider {
       self.appStorageProvider = explicitStorageProvider
     } else if useLiveOSDrivers {
@@ -45,15 +52,18 @@ internal final class DesktopShellServicesRuntime: Sendable {
     }
     if useLiveOSDrivers {
       self.fileDialogs = FileDialogCenter(driver: FileDialogDriverFactory.makeDefault())
-      self.nativeMenus = NativeMenuCenter(driver: NativeMenuDriverFactory.makeDefault())
       self.notifications = OSNotificationCenter(driver: OSNotificationDriverFactory.makeDefault())
-      self.desktopServices = OSDesktopServices(driver: DesktopLauncherDriverFactory.makeDefault())
-      self.credentialStore = SecureCredentialStoreFactory.makeDefault()
+      self.desktopServices = OSDesktopServices(
+        driver: DesktopLauncherDriverFactory.makeDefault(policy: launcherPolicy),
+        policy: launcherPolicy
+      )
+      self.credentialStore = SecureCredentialStoreFactory.makeDefault(policy: credentialStorePolicy)
     } else {
       self.fileDialogs = FileDialogCenter(driver: MockFileDialogDriver())
-      self.nativeMenus = NativeMenuCenter(driver: MockNativeMenuDriver())
       self.notifications = OSNotificationCenter(driver: MockOSNotificationDriver())
-      self.desktopServices = OSDesktopServices(driver: MockDesktopLauncherDriver())
+      self.desktopServices = OSDesktopServices(
+        driver: MockDesktopLauncherDriver(), policy: launcherPolicy
+      )
       self.credentialStore = InMemoryCredentialStore()
     }
   }
@@ -155,16 +165,16 @@ internal final class DesktopShellServicesRuntime: Sendable {
     }
   }
 
-  func installDeclaredCommands(wake: @escaping @Sendable () -> Void) {
+  func installDeclaredCommands(hasSettings: Bool, wake: @escaping @Sendable () -> Void) {
+    feedback.install(wake: wake)
     notifications.setWakeHandler(wake)
-    guard !commandMenus.isEmpty else { return }
-    let lowered = CommandMenu.lowerToNativeSpec(commandMenus)
-    _ = nativeMenus.installMainMenu(lowered.spec, wake: wake, handlers: lowered.handlers)
+    menus.install(hasSettings: hasSettings, wake: wake)
   }
 
   func apply(to env: inout EnvironmentValues) {
+    feedback.apply(to: &env)
     env.fileDialogs = fileDialogs
-    env.nativeMenus = nativeMenus
+    env.nativeMenus = menus.center
     env.notifications = notifications
     env.desktopServices = desktopServices
     env.credentialStore = credentialStore
@@ -174,7 +184,7 @@ internal final class DesktopShellServicesRuntime: Sendable {
   }
 
   func pollEvents() {
-    _ = nativeMenus.pollEvents()
+    feedback.pollEvents()
     _ = notifications.pollResponses()
     let bridged = openURLBridge.pollAll()
     if !bridged.isEmpty {
@@ -193,7 +203,8 @@ internal final class DesktopShellServicesRuntime: Sendable {
     server?.stop()
     openURLBridge.uninstall()
     try? appStorageProvider.flush()
-    nativeMenus.shutdown()
+    feedback.shutdown()
+    menus.shutdown()
     notifications.shutdown()
   }
 }

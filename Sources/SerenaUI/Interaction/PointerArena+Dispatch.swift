@@ -32,7 +32,8 @@ extension PointerArena {
         return
       }
       handleGesturesPointer(
-        pointer, hits: activeHits, at: timestamp, actions: tables.actionsByNodeID, session: session
+        pointer, hits: activeHits, at: timestamp, tables: tables, subtreeCache: subtreeCache,
+        session: session
       )
       handlePointerDownTargets(
         pointer,
@@ -116,7 +117,7 @@ extension PointerArena {
       session: session,
       timestamp: resolvedTime
     )
-    gestureHost.cancelAll(actions: tables.actionsByNodeID)
+    gestureHost.cancelAll()
     if clearHoverState(actions: tables.actionsByNodeID) { markNeedsPresent() }
     tables.stepFocus(
       .blur, session: session, subtreeCache: subtreeCache, textSelection: textSelection
@@ -294,7 +295,8 @@ extension PointerArena {
       return
     }
     handleGesturesPointer(
-      pointer, hits: activeHits, at: timestamp, actions: tables.actionsByNodeID, session: session
+      pointer, hits: activeHits, at: timestamp, tables: tables, subtreeCache: subtreeCache,
+      session: session
     )
     forwardCapturedPointer(
       pointer, hits: rawHits, releaseAfter: false, actions: tables.actionsByNodeID, session: session
@@ -431,7 +433,8 @@ extension PointerArena {
     subtreeCache: SubtreeCacheStore
   ) {
     handleGesturesPointer(
-      pointer, hits: activeHits, at: timestamp, actions: tables.actionsByNodeID, session: session
+      pointer, hits: activeHits, at: timestamp, tables: tables, subtreeCache: subtreeCache,
+      session: session
     )
     let swiped = handleSwipePointerEnd(
       pointer, hits: rawHits, tables: tables, subtreeCache: subtreeCache, session: session
@@ -498,7 +501,8 @@ extension PointerArena {
     subtreeCache: SubtreeCacheStore
   ) {
     handleGesturesPointer(
-      pointer, hits: activeHits, at: timestamp, actions: tables.actionsByNodeID, session: session
+      pointer, hits: activeHits, at: timestamp, tables: tables, subtreeCache: subtreeCache,
+      session: session
     )
     _ = handleSwipePointerEnd(
       pointer, hits: rawHits, tables: tables, subtreeCache: subtreeCache, session: session

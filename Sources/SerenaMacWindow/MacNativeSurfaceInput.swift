@@ -13,20 +13,31 @@
     var placements: [NativeSurfacePlacement] = []
     var matches: (@Sendable (KeyEvent) -> Bool)?
     private var latch = StateMachineRunner<NativeScrollLatch>(initialState: .init())
-    private var observer: (any NSObjectProtocol)?
+    private var observers: [any NSObjectProtocol] = []
     private var swallowedKeys: Set<UInt16> = []
     private var chromeCapture: PointerButton?
     private(set) var hasFocusedChild = false
 
     func observe(_ window: NSWindow, check: @escaping @MainActor @Sendable () -> Void) {
-      observer = NotificationCenter.default.addObserver(
+      let observer = NotificationCenter.default.addObserver(
         forName: NSWindow.didUpdateNotification, object: window, queue: nil
       ) { _ in MainActor.assumeIsolated { check() } }
+      observers.append(observer)
+    }
+
+    func observePanel(_ panel: NSPanel, send: @escaping @Sendable (Bool) -> Void) {
+      for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+        let focused = name == NSWindow.didBecomeKeyNotification
+        let observer = NotificationCenter.default.addObserver(
+          forName: name, object: panel, queue: nil
+        ) { _ in send(focused) }
+        observers.append(observer)
+      }
     }
 
     func uninstall() {
-      if let observer { NotificationCenter.default.removeObserver(observer) }
-      observer = nil
+      for observer in observers { NotificationCenter.default.removeObserver(observer) }
+      observers.removeAll()
       matches = nil
       placements.removeAll()
     }

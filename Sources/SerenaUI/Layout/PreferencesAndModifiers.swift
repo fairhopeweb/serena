@@ -120,6 +120,7 @@ internal struct LoweredRootResult {
   internal let presentationOverlays: [PresentationOverlayEntry]
   internal let presentationEscapeHandlers: [PresentationEscapeHandler]
   internal let openURLHandlers: [CollectedOpenURLHandler]
+  internal let wakeHandlers: [SystemWakeHandler]
   internal let postCommitCallbacks: [@UIActor () -> Void]
   internal let coordinateSpaces: [CoordinateSpace: NodeID]
   internal let animationCompletions: [(token: UInt64, callback: @UIActor () -> Void)]

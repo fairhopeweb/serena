@@ -113,7 +113,7 @@ struct UnsupportedHostDriversTests {
     let windowHandle = NativeSurfaceHandle(bitPattern: 0x1000)
 
     #expect(!driver.installMainMenu(spec, wake: nil))
-    #expect(!driver.showContextMenu(spec, in: windowHandle, at: SIMD2<Float>(10, 20)))
+    #expect(driver.showContextMenu(spec, in: windowHandle, at: SIMD2<Float>(10, 20)) == nil)
     #expect(driver.drainEvents().isEmpty)
     driver.shutdown()
 

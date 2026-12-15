@@ -20,8 +20,11 @@
 @_exported public import struct SerenaHostSPI.ClipboardPayload
 @_exported public import protocol SerenaHostSPI.ClipboardStore
 @_exported public import enum SerenaHostSPI.ContentSizing
+@_exported public import enum SerenaHostSPI.CredentialStoreError
+@_exported public import struct SerenaHostSPI.CredentialStorePolicy
 @_exported public import enum SerenaHostSPI.CursorStyle
 @_exported public import enum SerenaHostSPI.DesktopLaunchResult
+@_exported public import struct SerenaHostSPI.DesktopLauncherPolicy
 @_exported public import struct SerenaHostSPI.EmbeddedSurfaceHandle
 @_exported public import enum SerenaHostSPI.FileDialogResult
 @_exported public import struct SerenaHostSPI.FileDragEvent
@@ -49,12 +52,14 @@
 @_exported public import struct SerenaHostSPI.NativeSurfaceID
 @_exported public import struct SerenaHostSPI.NativeSurfacePlacement
 @_exported public import struct SerenaHostSPI.NativeSurfaceSnapshot
+@_exported public import class SerenaHostSPI.OSDesktopServices
 @_exported public import struct SerenaHostSPI.OSDragPayload
 @_exported public import struct SerenaHostSPI.OSNotificationAction
 @_exported public import enum SerenaHostSPI.OSNotificationDeliveryStatus
 @_exported public import struct SerenaHostSPI.OSNotificationResponse
 @_exported public import struct SerenaHostSPI.OSNotificationSpec
 @_exported public import struct SerenaHostSPI.OverlayAnchors
+@_exported public import struct SerenaHostSPI.OverlayCollectionBehavior
 @_exported public import enum SerenaHostSPI.OverlayLayer
 @_exported public import struct SerenaHostSPI.OverlaySpec
 @_exported public import enum SerenaHostSPI.OverlayWindowLevel
@@ -64,8 +69,10 @@
 @_exported public import struct SerenaHostSPI.ScrollEvent
 @_exported public import enum SerenaHostSPI.ScrollInputPhase
 @_exported public import enum SerenaHostSPI.ScrollMomentumPhase
+@_exported public import protocol SerenaHostSPI.SecureCredentialStore
 @_exported public import struct SerenaHostSPI.SystemTrayMenuItem
 @_exported public import enum SerenaHostSPI.TitlebarStyle
+@_exported public import enum SerenaHostSPI.WindowTitlebarSeparator
 @_exported public import struct SerenaLayout.EdgeInsets
 @_exported public import struct SerenaLayout.LayoutRect
 @_exported public import enum SerenaLayout.RowHeightEstimate

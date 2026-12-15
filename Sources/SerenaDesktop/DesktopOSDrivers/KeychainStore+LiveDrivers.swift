@@ -1,16 +1,27 @@
 private import SerenaCore
-package import SerenaHostSPI
+public import SerenaHostSPI
 private import Subprocess
+
+#if os(Windows)
+  private import SerenaHost
+#endif
 
 #if os(macOS)
   internal import SerenaMacShell
 #endif
 
 /// Factory creating the default platform-appropriate `SecureCredentialStore`.
-package enum SecureCredentialStoreFactory {
-  package static func makeDefault() -> any SecureCredentialStore {
+public enum SecureCredentialStoreFactory {
+  public static func makeDefault(
+    policy: CredentialStorePolicy = .init()
+  ) -> any SecureCredentialStore {
     #if os(macOS)
-      return MacKeychainStore()
+      return MacKeychainStore(
+        accessibility: policy.accessibility, allowUserInteraction: policy.allowUserInteraction,
+        useDataProtectionKeychain: policy.useDataProtectionKeychain
+      )
+    #elseif os(Windows)
+      return WindowsCredentialStore()
     #elseif os(Linux)
       return LinuxSecretStore()
     #else

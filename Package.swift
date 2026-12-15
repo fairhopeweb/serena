@@ -62,7 +62,7 @@ let libraryNames = [
   "Serena", "SerenaCore", "SerenaMotion", "SerenaLayout", "SerenaRender",
   "SerenaUI", "SerenaDesktop", "SerenaCode", "SerenaMarkdown", "SerenaI18n", "SerenaMermaid",
   "SerenaWebView", "SerenaTesting", "SerenaAppTooling", "SerenaInspector", "SerenaPerf",
-  "SerenaMetalInterop", "SerenaGPU",
+  "SerenaMetalInterop", "SerenaGPU", "SerenaImage", "SerenaCharts",
 ]
 
 let stageHarfBuzz = Context.environment["SERENA_BUNDLED_HARFBUZZ"] == "1"
@@ -98,7 +98,6 @@ let package = Package(
     .package(url: "https://github.com/swift-cloud/serena-deps.git", from: "0.1.2"),
   ],
   targets: [
-    // MARK: - Core and layout
     .target(name: "CSerenaAlloc", publicHeadersPath: "include"),
     module(
       "SerenaCore",
@@ -177,11 +176,7 @@ let package = Package(
     module("SerenaImage", ["SerenaCore", "SerenaRender"]),
     module(
       "SerenaRuntime",
-      [
-        "SerenaCore", "SerenaMotion", "SerenaLayout", "SerenaRender", "SerenaText",
-        "SerenaImage",
-      ]
-    ),
+      ["SerenaCore", "SerenaMotion", "SerenaLayout", "SerenaRender", "SerenaText", "SerenaImage"]),
 
     // MARK: - Accessibility, editing, and desktop hosts
     .target(name: "CAccessKit", publicHeadersPath: "include"),
@@ -217,7 +212,8 @@ let package = Package(
     module("SerenaEdit", ["SerenaCore", "SerenaText"]),
     .target(
       name: "CSDL3", publicHeadersPath: "include",
-      linkerSettings: libraries(["user32", "advapi32"], on: .windows)
+      linkerSettings: libraries(
+        ["user32", "advapi32", "gdi32", "ole32", "uuid", "comctl32"], on: .windows)
         + libraries(["dl", "pthread"], on: .linux)
     ),
     .target(
@@ -253,7 +249,10 @@ let package = Package(
       "SerenaMacShell",
       ["SerenaCore", "SerenaHostSPI", macOS("SerenaMacWindow")],
       linkerSettings: frameworks(
-        ["AppKit", "Carbon", "Security", "UniformTypeIdentifiers", "UserNotifications"],
+        [
+          "AppKit", "Carbon", "Security", "UniformTypeIdentifiers", "UserNotifications",
+          "AudioToolbox",
+        ],
         on: .macOS)
     ),
     module(
@@ -308,6 +307,7 @@ let package = Package(
         .target(name: "CSerenaWebView", condition: .when(platforms: [.linux, .windows])),
       ]
     ),
+    module("SerenaCharts", ["SerenaCore", "SerenaLayout", "SerenaUI"]),
     module("SerenaMermaid", ["SerenaCore", "SerenaUI"]),
     module(
       "SerenaCode", ["SerenaCore", "SerenaLayout", "SerenaText", "SerenaRuntime", "SerenaUI"]),
@@ -399,6 +399,12 @@ let package = Package(
     tests("SerenaRefTests", ["SerenaRef", "SerenaRender", "SerenaCore"]),
     tests("SerenaGPUTests", ["SerenaGPU", "SerenaRef", "SerenaRender", "SerenaCore", logging]),
     tests("SerenaTextTests", ["SerenaText", "SerenaRef", "SerenaRender", "SerenaCore"]),
+    tests(
+      "SerenaChartsTests",
+      [
+        "SerenaCharts", "SerenaCore", "SerenaLayout", "SerenaUI", "SerenaTesting", "SerenaGPU",
+        "SerenaRender", "SerenaRuntime", "SerenaA11y", "SerenaRef",
+      ]),
     tests("SerenaImageTests", ["SerenaImage", "SerenaRender"]),
     tests(
       "SerenaPerfTests",
@@ -511,12 +517,12 @@ let package = Package(
       "SerenaSpikeTests",
       [
         "CAccessKit", "SerenaEdit", "SerenaCore", "SerenaPerf", "SerenaUI", "SerenaDesktop",
-        "SerenaWebView", "SerenaLayout",
+        "SerenaWebView", "SerenaLayout", "SerenaCharts",
         "SerenaA11y", "SerenaMotion", "SerenaRender", "SerenaGPU", "SerenaRuntime",
         "SerenaEndurance", "SerenaText", "SerenaImage", "SerenaHost", "SerenaHostSPI",
         "SerenaTesting", "SerenaRef", "CSDL3", macOS("SerenaMetal"), macOS("SerenaMacWebView"),
-        macOS("SerenaMacWindow"),
-        macOS("SerenaMacShell"), macOS("SerenaMetalInterop"), nioCore, nioPosix,
+        macOS("SerenaMacWindow"), macOS("SerenaMacShell"), macOS("SerenaMetalInterop"),
+        nioCore, nioPosix,
       ]
     ),
   ]
@@ -526,24 +532,18 @@ let package = Package(
   swiftLanguageModes: [.v6]
 )
 
-if Context.environment["SERENA_ENDURANCE_PROBE"] == "1" {
+@MainActor
+func addProbe(_ key: String, _ name: String, _ path: String, _ deps: [Target.Dependency]) {
+  guard Context.environment[key] == "1" else { return }
   package.targets.append(
     .executableTarget(
-      name: "serena-endurance", dependencies: ["SerenaEndurance"],
-      path: "Tools/Endurance", swiftSettings: coreSwiftSettings
-    )
-  )
+      name: name, dependencies: deps, path: "Tools/\(path)", swiftSettings: coreSwiftSettings))
 }
 
-if Context.environment["SERENA_LIFECYCLE_PROBE"] == "1" {
-  package.targets.append(
-    .executableTarget(
-      name: "serena-lifecycle",
-      dependencies: [
-        "SerenaDesktop", "SerenaHost", "SerenaCore", "SerenaHostSPI", "SerenaUI",
-        "SerenaRuntime", "SerenaAppTooling", macOS("SerenaMacWindow"),
-      ],
-      path: "Tools/MainThreadLifecycleSpike", swiftSettings: coreSwiftSettings
-    )
-  )
-}
+addProbe("SERENA_ENDURANCE_PROBE", "serena-endurance", "Endurance", ["SerenaEndurance"])
+addProbe(
+  "SERENA_LIFECYCLE_PROBE", "serena-lifecycle", "MainThreadLifecycleSpike",
+  [
+    "SerenaDesktop", "SerenaHost", "SerenaCore", "SerenaHostSPI", "SerenaUI",
+    "SerenaRuntime", "SerenaAppTooling", macOS("SerenaMacWindow"),
+  ])

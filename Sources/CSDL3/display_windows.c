@@ -12,6 +12,7 @@ typedef struct {
   int report_initial;
   int dispose_on_exit; /* accessed only by the listener thread */
   SerenaDisplayOptions previous;
+  BOOL displayOff;
 } Observer;
 
 static DWORD dword(const wchar_t *key, const wchar_t *name, DWORD fallback) {
@@ -34,7 +35,8 @@ static SerenaDisplayOptions snapshot(void) {
                         GetSysColor(COLOR_HIGHLIGHT));
   return (SerenaDisplayOptions){
     !animation, high || !transparent, high, reader != FALSE,
-    0xff000000u | (GetRValue(accent) << 16) | (GetGValue(accent) << 8) | GetBValue(accent)
+    0xff000000u | (GetRValue(accent) << 16) | (GetGValue(accent) << 8) | GetBValue(accent),
+    SERENA_DISPLAY_OPTIONS_CHANGED
   };
 }
 
@@ -44,8 +46,52 @@ static void destroy(Observer *o) {
   free(o);
 }
 
-/* Wait for registry notifications instead of installing a competing window procedure.
- * Re-arm before reading to include updates arriving during the snapshot. */
+/* A callback may release the final owner while the native message queue is draining. */
+static void emit(Observer *o, SerenaDisplayOptions value) {
+  if (WaitForSingleObject(o->stopped, 0) == WAIT_TIMEOUT) o->changed(o->token, value);
+}
+
+/* A message-only window receives explicitly registered power events on the observer
+ * thread, independent of the SDL window procedure and its foreground status. */
+static LRESULT CALLBACK power_message(HWND window, UINT message, WPARAM event, LPARAM data) {
+  if (message == WM_NCCREATE) {
+    CREATESTRUCTW *creation = (CREATESTRUCTW *)data;
+    SetWindowLongPtrW(window, GWLP_USERDATA, (LONG_PTR)creation->lpCreateParams);
+  }
+  Observer *o = (Observer *)GetWindowLongPtrW(window, GWLP_USERDATA);
+  if (message != WM_POWERBROADCAST || !o) {
+    return DefWindowProcW(window, message, event, data);
+  }
+  if (event == PBT_APMRESUMEAUTOMATIC) {
+    emit(o, (SerenaDisplayOptions){.event = SERENA_SYSTEM_WAKE});
+  } else if (event == PBT_POWERSETTINGCHANGE && data) {
+    POWERBROADCAST_SETTING *setting = (POWERBROADCAST_SETTING *)data;
+    if (setting->DataLength == sizeof(DWORD) &&
+        IsEqualGUID(&setting->PowerSetting, &GUID_SESSION_DISPLAY_STATUS)) {
+      DWORD state;
+      memcpy(&state, setting->Data, sizeof(state));
+      /* Registration delivers an initial snapshot. Only a transition out of off counts. */
+      if (state == PowerMonitorOff) {
+        o->displayOff = TRUE;
+      } else if (o->displayOff && (state == PowerMonitorOn || state == PowerMonitorDim)) {
+        o->displayOff = FALSE;
+        emit(o, (SerenaDisplayOptions){.event = SERENA_DISPLAYS_DID_WAKE});
+      }
+    }
+  }
+  return TRUE;
+}
+
+static HWND create_power_window(Observer *o) {
+  WNDCLASSW cls = {0};
+  cls.hInstance = GetModuleHandleW(NULL);
+  cls.lpfnWndProc = power_message;
+  cls.lpszClassName = L"Serena.Host.PowerObserver";
+  if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return NULL;
+  return CreateWindowExW(0, cls.lpszClassName, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL,
+                         cls.hInstance, o);
+}
+
 static DWORD WINAPI dispatch(LPVOID user) {
   Observer *o = user;
   const wchar_t *paths[] = {
@@ -67,19 +113,37 @@ static DWORD WINAPI dispatch(LPVOID user) {
     }
     count++;
   }
-  if (o->report_initial) o->changed(o->token, o->previous);
+  if (o->report_initial) emit(o, o->previous);
+  HWND window = WaitForSingleObject(o->stopped, 0) == WAIT_TIMEOUT ? create_power_window(o) : NULL;
+  HPOWERNOTIFY resume = NULL, display = NULL;
+  if (window) {
+    resume = RegisterSuspendResumeNotification(window, DEVICE_NOTIFY_WINDOW_HANDLE);
+    display = RegisterPowerSettingNotification(window, &GUID_SESSION_DISPLAY_STATUS,
+                                                DEVICE_NOTIFY_WINDOW_HANDLE);
+  }
   while (WaitForSingleObject(o->stopped, 0) == WAIT_TIMEOUT) {
     SerenaDisplayOptions next = snapshot();
     if (memcmp(&o->previous, &next, sizeof(next)) != 0) {
       o->previous = next;
-      o->changed(o->token, next);
+      emit(o, next);
     }
-    DWORD event = WaitForMultipleObjects(count, events, FALSE, INFINITE);
+    DWORD event = MsgWaitForMultipleObjectsEx(count, events, INFINITE, QS_ALLINPUT,
+                                               MWMO_INPUTAVAILABLE);
+    if (event == WAIT_OBJECT_0 + count) {
+      MSG message;
+      if (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) {
+        DispatchMessageW(&message);
+      }
+      continue;
+    }
     if (event == WAIT_OBJECT_0 || event >= WAIT_OBJECT_0 + count) break;
     DWORD index = event - WAIT_OBJECT_0;
     if (RegNotifyChangeKeyValue(keys[index], TRUE, REG_NOTIFY_CHANGE_LAST_SET,
                                 events[index], TRUE)) break;
   }
+  if (resume) UnregisterSuspendResumeNotification(resume);
+  if (display) UnregisterPowerSettingNotification(display);
+  if (window) DestroyWindow(window);
   for (DWORD i = 1; i < count; ++i) {
     RegCloseKey(keys[i]);
     CloseHandle(events[i]);

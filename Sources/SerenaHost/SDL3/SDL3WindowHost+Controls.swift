@@ -295,6 +295,7 @@ extension SDL3WindowHost {
     lease: ActiveLease,
     preDrainedScrollEvents: [HostEvent] = []
   ) -> [HostEvent] {
+    sampleOverlayFade(lease)
     let queries = SDL3WindowEventQueries(
       queryDisplayScale: { lease.driver.windowDisplayScale(for: lease.window) },
       querySystemTheme: { lease.driver.systemTheme() },
@@ -355,6 +356,7 @@ extension SDL3WindowHost {
     var sawGeometryChange = false
     let ordered = lease.macScrollBridge?.orderedInput
     for decoded in decodedEvents {
+      if case .quit = decoded { current.quitRequested = true }
       if case .user(let type, _, let code) = decoded, type == lease.driver.wakeEventType,
         code != 0, let sample = ordered?.take(code)
       {
@@ -431,6 +433,7 @@ extension SDL3WindowHost {
     let resources = TeardownResources(
       driver: driver,
       window: current.window,
+      attachments: current.attachments,
       metalView: current.metalView,
       macScrollBridge: current.macScrollBridge,
       macInputRegionHandle: current.macInputRegionHandle,
@@ -441,6 +444,7 @@ extension SDL3WindowHost {
     current.driver = nil
     current.window = nil
     current.nsWindow = nil
+    current.attachments = SDL3WindowAttachments()
     current.metalView = nil
     current.macScrollBridge = nil
     current.macInputRegionHandle = nil
@@ -466,6 +470,7 @@ extension SDL3WindowHost {
     if let window = resources.window {
       resources.driver.destroyWindow(window)
     }
+    resources.attachments.invalidate()
     resources.driver.release()
   }
 }

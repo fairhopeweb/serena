@@ -22,6 +22,7 @@ package final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
   internal struct TeardownResources: Sendable {
     let driver: SDL3Driver
     let window: SDLWindowHandle?
+    let attachments: SDL3WindowAttachments
     let metalView: SDLMetalViewHandle?
     let macScrollBridge: SDL3MacScrollBridge?
     let macInputRegionHandle: (any MacInputRegionHandle)?
@@ -35,10 +36,12 @@ package final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
     var window: SDLWindowHandle?
     var windowID: UInt32
     var nsWindow: NativeSurfaceHandle?
+    var attachments: SDL3WindowAttachments
     var metalView: SDLMetalViewHandle?
     var macScrollBridge: SDL3MacScrollBridge?
     var macInputRegionHandle: (any MacInputRegionHandle)?
     var inputRegions = InputRegionRects()
+    var fade = StateMachineRunner<SDL3OverlayFade>(initialState: .idle)
     var hitTestRegistration = SDL3HitTestRegistration()
     var liveResizeWatcher: SDL3LiveResizeWatcher?
     var cachedCursors: [CursorStyle: SDLCursorHandle] = [:]
@@ -49,6 +52,7 @@ package final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
     var syntheticQueue: [HostEvent] = []
     var activeEventPumpCount: Int = 0
     var closeRequested: Bool = false
+    var quitRequested = false
   }
 
   package let videoDriverName: String
@@ -65,6 +69,8 @@ package final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
   package var wakeHandle: any WindowWakeHandle {
     SDL3WakeHandle(shared: wakeShared)
   }
+
+  package var isQuitRequested: Bool { state.withLock { $0.quitRequested } }
 
   package var windowState: WindowState {
     state.withLock { $0.windowState }
@@ -90,7 +96,9 @@ package final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
       overlaySpec: overlaySpec,
       videoDriverName: driver.videoDriverName
     )
+    var attachments = SDL3WindowAttachments()
     let (window, windowID) = try Self.createAndVerifyWindow(
+      attachments: &attachments, overlaySpec: overlaySpec,
       driver: driver,
       config: config,
       width: widthInt,
@@ -99,16 +107,9 @@ package final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
     )
     Self.applyInitialWindowConstraints(driver: driver, window: window, config: config)
     let nsWindow = Self.resolveCocoaWindowHandle(driver: driver, window: window)
-    if let nsWindow {
-      SDL3MacWindowChrome.applyTitlebarStyle(config.titlebarStyle, to: nsWindow)
-      #if os(macOS)
-        if let overlaySpec {
-          var chrome = overlaySpec
-          chrome.behindWindowMaterial = .none
-          _ = MacOverlayPanel.configureOverlay(chrome, on: nsWindow)
-        }
-      #endif
-    }
+    attachments.configure(
+      nsWindow, config: config, overlaySpec: overlaySpec, visible: effectiveVisible,
+      driver: driver, window: window)
     var effectiveConfig = config
     effectiveConfig.visible = effectiveVisible
     let initialState = Self.buildInitialWindowState(
@@ -142,7 +143,8 @@ package final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
     self.state = Mutex(
       InternalState(
         driver: driver, window: window, windowID: windowID, nsWindow: nsWindow,
-        macScrollBridge: macScrollBridge, liveResizeWatcher: liveResizeWatcher,
+        attachments: attachments, macScrollBridge: macScrollBridge,
+        liveResizeWatcher: liveResizeWatcher,
         windowState: initialState, translator: translator
       )
     )
@@ -154,6 +156,7 @@ package final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
   }
 
   private static func createAndVerifyWindow(
+    attachments: inout SDL3WindowAttachments, overlaySpec: OverlaySpec?,
     driver: SDL3Driver,
     config: WindowConfig,
     width: Int32,
@@ -162,10 +165,12 @@ package final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
   ) throws(SDL3HostError) -> (SDLWindowHandle, UInt32) {
     let window: SDLWindowHandle
     do {
-      window = try Self.createWindowWithFallback(
-        driver: driver, title: config.title, width: width, height: height, flags: flags
+      window = try attachments.createWindow(
+        driver: driver, config: config, spec: overlaySpec, width: width, height: height,
+        flags: flags
       )
     } catch {
+      attachments.invalidate()
       driver.release()
       throw error
     }
@@ -173,6 +178,7 @@ package final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
     guard windowID != 0 else {
       let detail = driver.lastError()
       driver.destroyWindow(window)
+      attachments.invalidate()
       driver.release()
       throw .windowCreationFailed("SDL_GetWindowID returned 0: \(detail)")
     }
@@ -260,10 +266,11 @@ extension SDL3WindowHost {
   }
 
   package func waitEvents(timeoutMilliseconds wait: Int32) -> [HostEvent] {
+    let limited = hasActiveOverlayFade && (wait < 0 || wait > 8) ? Int32(8) : wait
     #if os(Linux)
-      let timeoutMilliseconds = NativeEventLoopIntegration.shared.pump(timeoutMilliseconds: wait)
+      let timeoutMilliseconds = NativeEventLoopIntegration.shared.pump(timeoutMilliseconds: limited)
     #else
-      let timeoutMilliseconds = wait
+      let timeoutMilliseconds = limited
     #endif
     guard let lease = beginEventPump() else { return [] }
     defer { endEventPump() }
@@ -380,6 +387,7 @@ extension SDL3WindowHost {
       windowIDToUnregister = current.windowID
       current.windowID = 0
       current.closeRequested = true
+      current.fade.send(.cancel)
       current.windowState.isOpen = false
       current.windowState.isFocused = false
       current.windowState.needsRedraw = false

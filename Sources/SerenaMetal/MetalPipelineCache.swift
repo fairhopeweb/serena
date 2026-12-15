@@ -314,7 +314,7 @@ internal final class MetalPipelineCache: Sendable {
 
       let archiveKey = spec.archiveKey
       if let cachedState = binaryArchive?.tryMakePipelineFromArchive(
-        device: device, key: archiveKey, descriptor: descriptor
+        key: archiveKey, descriptor: descriptor
       ) {
         return MetalRenderPipeline(cachedState)
       }

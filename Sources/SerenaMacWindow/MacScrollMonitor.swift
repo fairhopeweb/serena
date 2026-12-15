@@ -165,6 +165,9 @@
         }
         let tokenBox = EventMonitorTokenBox(rawToken)
         shared.input.observe(nsWindow) { [weak shared] in shared?.checkFocus() }
+        if let panel = nsWindow as? SerenaOverlayPanel {
+          shared.input.observePanel(panel) { [weak shared] in shared?.append(.panelFocus($0)) }
+        }
         if drawsWhileInactive, let content = nsWindow.contentView {
           let tracker = InactivePointerTracker(view: content) { [weak shared] event in
             _ = shared?.recordEvent(event, inactive: true)

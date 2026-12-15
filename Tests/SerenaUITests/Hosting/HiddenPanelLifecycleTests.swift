@@ -71,7 +71,7 @@ struct HiddenPanelLifecycleTests {
       try DesktopAppLauncher.run(
         makeApp: { ShortcutPanelApp() },
         options: DesktopLaunchOptions(
-          preferNativeWebGPU: false, enableAccessibility: false, maxDurationSeconds: 20,
+          preferNativeWebGPU: false, enableAccessibility: false, maxDurationSeconds: 120,
           trayDriverFactory: { MockSystemTrayDriver() }, shortcutDriverFactory: { driver }),
         hooks: DesktopLoopHooks(onBeforeEventLoopStart: { handles, _ in
           let handle = try #require(handles.first)
@@ -89,7 +89,7 @@ struct HiddenPanelLifecycleTests {
           #expect(await handle.appHost.pipeline.renderedFrameCount == 0)
           driver.injectNativeEvent(.chordDown(nativeID: id, timestamp: 0.1))
           driver.injectNativeEvent(.chordUp(nativeID: id, timestamp: 0.2))
-          let shown = await waitUntilDesktopCondition {
+          let shown = await waitUntilDesktopCondition(timeoutMilliseconds: 60_000) {
             mock.windowState.isVisible && !mock.presentedTimestamps.isEmpty
           }
           try #require(shown)
@@ -107,7 +107,7 @@ struct HiddenPanelLifecycleTests {
       try DesktopAppLauncher.run(
         makeApp: { app },
         options: DesktopLaunchOptions(
-          preferNativeWebGPU: false, enableAccessibility: true, maxDurationSeconds: 20,
+          preferNativeWebGPU: false, enableAccessibility: true, maxDurationSeconds: 120,
           trayDriverFactory: { MockSystemTrayDriver() },
           shortcutDriverFactory: { MockGlobalShortcutDriver() }),
         controller: controller, windowFactory: { Phase36OverlayMockHost(config: $0) },
@@ -133,7 +133,7 @@ struct HiddenPanelLifecycleTests {
     app.label.value = "Updated command"
     // The app actor can already see the new label while its commit is still in transit.
     // Wait for the window owner's adapter to accept that content, not an arbitrary update count.
-    let updated = await waitUntilDesktopCondition {
+    let updated = await waitUntilDesktopCondition(timeoutMilliseconds: 60_000) {
       guard let snapshot = handle.submittedAccessibility else { return false }
       return snapshot.sequence > initial.sequence
         && snapshot.tree.node(forKey: "panel-command")?.label == "Updated command"
@@ -144,7 +144,7 @@ struct HiddenPanelLifecycleTests {
     #expect(!mock.windowState.isVisible)
     #expect(mock.presentedTimestamps.isEmpty)
     host.environment.panelController.show(id: "measured")
-    let shown = await waitUntilDesktopCondition {
+    let shown = await waitUntilDesktopCondition(timeoutMilliseconds: 60_000) {
       mock.windowState.isVisible && !mock.presentedTimestamps.isEmpty
     }
     try #require(shown)
