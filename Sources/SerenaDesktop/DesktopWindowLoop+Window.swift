@@ -238,6 +238,7 @@ internal final class DesktopWindowAppState {
 internal final class DesktopWindowContext: Sendable {
   let displayMonitor: SystemDisplayMonitor?
   let windowID: String
+  let hostGeneration: UInt64
   let descriptor: WindowSceneDescriptor
   let host: any LiveWindowHost
   let appState: DesktopWindowAppState
@@ -256,6 +257,7 @@ internal final class DesktopWindowContext: Sendable {
   init(
     displayMonitor: SystemDisplayMonitor? = nil,
     windowID: String,
+    hostGeneration: UInt64 = 0,
     descriptor: WindowSceneDescriptor,
     host: any LiveWindowHost,
     appState: DesktopWindowAppState,
@@ -272,6 +274,7 @@ internal final class DesktopWindowContext: Sendable {
   ) {
     self.displayMonitor = displayMonitor
     self.windowID = windowID
+    self.hostGeneration = hostGeneration
     self.descriptor = descriptor
     self.host = host
     self.appState = appState

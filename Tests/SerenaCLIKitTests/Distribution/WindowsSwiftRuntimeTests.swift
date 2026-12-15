@@ -4,7 +4,7 @@ import Testing
 
 @Suite("Windows Swift runtime staging")
 struct WindowsSwiftRuntimeTests {
-  private func makeRuntime(_ path: String, files: [String]) throws {
+  internal func makeRuntime(_ path: String, files: [String]) throws {
     try PackageFileSystem.createDirectory(at: path)
     for file in files {
       try PackageFileSystem.writeUTF8(path, to: PackageFileSystem.joinPath(path, file))

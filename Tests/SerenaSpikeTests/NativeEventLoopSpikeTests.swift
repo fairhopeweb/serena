@@ -26,4 +26,31 @@ struct NativeEventLoopSpikeTests {
     loop.prepareWindowClose()
     #expect(loop.pump(timeoutMilliseconds: 200) == 200)
   }
+
+  @Test("Activation wake fires on first provider installation and explicit notifyActivated")
+  func activationWakeLifecycle() {
+    let loop = NativeEventLoopIntegration()
+    let wakeCount = Mutex(0)
+    loop.setActivationWake {
+      wakeCount.withLock { $0 += 1 }
+    }
+
+    // First install triggers activation wake once.
+    loop.install(waylandDisplay: { 456 }, pump: { true }, prepareWindowClose: {})
+    #expect(wakeCount.withLock { $0 } == 1)
+
+    // Duplicate install is ignored and does not trigger another wake.
+    loop.install(waylandDisplay: { 789 }, pump: { false }, prepareWindowClose: {})
+    #expect(wakeCount.withLock { $0 } == 1)
+    #expect(loop.waylandDisplay() == 456)
+
+    // Explicit activation notification wakes the active outer loop.
+    loop.notifyActivated()
+    #expect(wakeCount.withLock { $0 } == 2)
+
+    // Clearing the activation wake stops future notifications cleanly.
+    loop.setActivationWake(nil)
+    loop.notifyActivated()
+    #expect(wakeCount.withLock { $0 } == 2)
+  }
 }

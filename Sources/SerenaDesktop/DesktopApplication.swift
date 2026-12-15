@@ -25,6 +25,14 @@ internal final class DesktopApplicationRequests: Sendable {
     }
   }
 
+  var hasPendingPolicy: Bool {
+    pending.withLock { $0.policy != nil }
+  }
+
+  var hasPendingReopen: Bool {
+    pending.withLock { $0.reopen }
+  }
+
   func takePolicy() -> AppActivationPolicy? {
     pending.withLock {
       let policy = $0.policy

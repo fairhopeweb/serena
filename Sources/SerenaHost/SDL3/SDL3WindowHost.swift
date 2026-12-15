@@ -8,7 +8,7 @@ import Synchronization
 
 /// Live cross-platform desktop window host backed by dynamically loaded `libSDL3`.
 package final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
-  internal static let maxDrainBatchCount = 4_096
+  package static let maxDrainBatchCount = 4_096
 
   internal struct ActiveLease: Sendable {
     let driver: SDL3Driver
@@ -68,6 +68,17 @@ package final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
 
   package var wakeHandle: any WindowWakeHandle {
     SDL3WakeHandle(shared: wakeShared)
+  }
+
+  /// Attaches or detaches an external `MainLoopWakeSink` signaled strictly after committed enqueue
+  /// and outside locks whenever this host wakes or closes with an active pump lease.
+  package func attachExternalWakeSink(_ sink: (any MainLoopWakeSink)?) {
+    wakeShared.setExternalWakeSink(sink)
+  }
+
+  /// Diagnostic count of SDL wake pushes rejected while this host was open.
+  package var droppedWakePushCount: UInt64 {
+    wakeShared.droppedPushCount
   }
 
   package var isQuitRequested: Bool { state.withLock { $0.quitRequested } }
@@ -148,7 +159,18 @@ package final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
         windowState: initialState, translator: translator
       )
     )
-    SDL3EventRouter.shared.register(windowID: windowID)
+    let wakeEventType = driver.wakeEventType
+    let onEvict: (@Sendable (SDL3DecodedEvent) -> Void)?
+    if let orderedInput = macScrollBridge?.orderedInput {
+      onEvict = { event in
+        if case .user(let type, _, let code) = event, type == wakeEventType, code != 0 {
+          orderedInput.discard(code)
+        }
+      }
+    } else {
+      onEvict = nil
+    }
+    SDL3EventRouter.shared.register(windowID: windowID, onEvict: onEvict)
   }
 
   deinit {
@@ -202,23 +224,55 @@ extension SDL3WindowHost {
     #endif
     guard let lease = beginEventPump() else { return [] }
     defer { endEventPump() }
+    return drainNonBlockingCore(maxBatch: Self.maxDrainBatchCount, lease: lease).events
+  }
+
+  /// Drains one bounded nonblocking batch of inbox and SDL events without calling
+  /// `SDL_WaitEventTimeout` or pumping external `NativeEventLoopIntegration` providers.
+  package func drainNonBlockingBatch(
+    maxBatch: Int = SDL3WindowHost.maxDrainBatchCount
+  ) -> NativeEventBatchResult {
+    let effectiveMax = max(min(maxBatch, Self.maxDrainBatchCount), 1)
+    guard let lease = beginEventPump() else {
+      return NativeEventBatchResult(events: [], rawDrainedCount: 0, hasMorePending: false)
+    }
+    defer { endEventPump() }
+    let batch = drainNonBlockingCore(maxBatch: effectiveMax, lease: lease)
+    let hasMore =
+      !isCloseRequested()
+      && (batch.rawCount >= effectiveMax || hasNonEmptyDisplayBacklog(lease: lease))
+    return NativeEventBatchResult(
+      events: batch.events,
+      rawDrainedCount: batch.rawCount,
+      hasMorePending: hasMore
+    )
+  }
+
+  private func drainNonBlockingCore(
+    maxBatch: Int,
+    lease: ActiveLease
+  ) -> (events: [HostEvent], rawCount: Int) {
     sdlClipboard.flushPendingWritesOnMainThread(driver: lease.driver)
     lease.macScrollBridge?.refreshChildFocus()
     var decodedEvents = SDL3EventRouter.shared.drainInbox(
       forWindowID: lease.windowID,
-      maxCount: Self.maxDrainBatchCount
+      maxCount: maxBatch
     )
-    let remaining = Self.maxDrainBatchCount - decodedEvents.count
+    let inboxDrained = decodedEvents.count
+    let remaining = maxBatch - inboxDrained
+    var rawSDLDrained = 0
     if remaining > 0 && !isCloseRequested() {
-      let routed = SDL3EventRouter.shared.drainAndRoute(
+      let routed = SDL3EventRouter.shared.drainAndRouteCounted(
         driver: lease.driver,
         forWindowID: lease.windowID,
         firstEvent: nil,
         maxBatch: remaining,
         shouldContinue: { [weak self] in !(self?.isCloseRequested() ?? true) }
       )
-      decodedEvents.append(contentsOf: routed)
+      decodedEvents.append(contentsOf: routed.events)
+      rawSDLDrained = routed.rawDrained
     }
+    let rawCount = inboxDrained + rawSDLDrained
     if !isCloseRequested() {
       sdlClipboard.flushPendingWritesOnMainThread(driver: lease.driver)
       if Self.shouldRefreshClipboard(for: decodedEvents) {
@@ -227,7 +281,26 @@ extension SDL3WindowHost {
         )
       }
     }
-    return finalizeEventBatch(decodedEvents: decodedEvents, lease: lease)
+    let finalized = finalizeEventBatch(
+      decodedEvents: decodedEvents,
+      lease: lease,
+      maxBatch: maxBatch,
+      rawBatchCount: rawCount
+    )
+    return (events: finalized, rawCount: rawCount)
+  }
+
+  /// Returns whether any registered peer window currently has buffered events awaiting drain.
+  package func hasAnyPeerBufferedEvents() -> Bool {
+    guard
+      let ownID = state.withLock({ current -> UInt32? in
+        guard current.windowState.isOpen && !current.closeRequested else { return nil }
+        return current.windowID
+      })
+    else {
+      return false
+    }
+    return SDL3EventRouter.shared.hasAnyBufferedEvents(excluding: ownID)
   }
 
   package var hasBufferedEvents: Bool {
@@ -279,69 +352,69 @@ extension SDL3WindowHost {
       return []
     }
     lease.macScrollBridge?.refreshChildFocus()
-    var decodedEvents = SDL3EventRouter.shared.drainInbox(
+    let drained = waitAndDrainDecodedEvents(
+      timeoutMilliseconds: timeoutMilliseconds,
+      lease: lease
+    )
+    if !isCloseRequested() {
+      sdlClipboard.flushPendingWritesOnMainThread(driver: lease.driver)
+      if Self.shouldRefreshClipboard(for: drained.decoded) {
+        sdlClipboard.refreshFromOSOnMainThread(
+          driver: lease.driver, offerChanged: drained.decoded.contains(.clipboardUpdate)
+        )
+      }
+    }
+    return finalizeEventBatch(
+      decodedEvents: drained.decoded,
+      lease: lease,
+      preDrainedScrollEvents: drained.preDrainedScroll,
+      maxBatch: Self.maxDrainBatchCount,
+      rawBatchCount: drained.rawCount
+    )
+  }
+
+  private func waitAndDrainDecodedEvents(
+    timeoutMilliseconds: Int32,
+    lease: ActiveLease
+  ) -> (decoded: [SDL3DecodedEvent], rawCount: Int, preDrainedScroll: [HostEvent]) {
+    var decoded = SDL3EventRouter.shared.drainInbox(
       forWindowID: lease.windowID,
       maxCount: Self.maxDrainBatchCount
     )
-    var preDrainedScrollEvents: [HostEvent] = []
-    if !decodedEvents.isEmpty {
-      let remaining = Self.maxDrainBatchCount - decodedEvents.count
-      if remaining > 0 && !isCloseRequested() {
-        decodedEvents.append(
-          contentsOf: SDL3EventRouter.shared.drainAndRoute(
-            driver: lease.driver,
-            forWindowID: lease.windowID,
-            firstEvent: nil,
-            maxBatch: remaining,
-            shouldContinue: { [weak self] in !(self?.isCloseRequested() ?? true) }
-          )
-        )
-      }
-    } else if timeoutMilliseconds == 0 || hasPendingSyntheticEvents() {
-      decodedEvents = SDL3EventRouter.shared.drainAndRoute(
+    let inboxDrained = decoded.count
+    var rawSDLDrained = 0
+    var preDrainedScroll: [HostEvent] = []
+    func drainSDL(firstEvent: SDL3DecodedEvent?, limit: Int) {
+      let routed = SDL3EventRouter.shared.drainAndRouteCounted(
         driver: lease.driver,
         forWindowID: lease.windowID,
-        firstEvent: nil,
-        maxBatch: Self.maxDrainBatchCount,
+        firstEvent: firstEvent,
+        maxBatch: limit,
         shouldContinue: { [weak self] in !(self?.isCloseRequested() ?? true) }
       )
+      decoded.append(contentsOf: routed.events)
+      rawSDLDrained = routed.rawDrained
+    }
+    if inboxDrained > 0 {
+      let remaining = Self.maxDrainBatchCount - inboxDrained
+      if remaining > 0 && !isCloseRequested() {
+        drainSDL(firstEvent: nil, limit: remaining)
+      }
+    } else if timeoutMilliseconds == 0 || hasPendingSyntheticEvents() {
+      drainSDL(firstEvent: nil, limit: Self.maxDrainBatchCount)
     } else {
-      preDrainedScrollEvents = lease.macScrollBridge?.drainEvents() ?? []
-      if !preDrainedScrollEvents.isEmpty {
-        decodedEvents = SDL3EventRouter.shared.drainAndRoute(
-          driver: lease.driver,
-          forWindowID: lease.windowID,
-          firstEvent: nil,
-          maxBatch: Self.maxDrainBatchCount,
-          shouldContinue: { [weak self] in !(self?.isCloseRequested() ?? true) }
-        )
+      preDrainedScroll = lease.macScrollBridge?.drainEvents() ?? []
+      if !preDrainedScroll.isEmpty {
+        drainSDL(firstEvent: nil, limit: Self.maxDrainBatchCount)
       } else if let first = lease.driver.waitEventTimeout(timeoutMilliseconds) {
         if !isCloseRequested() {
-          decodedEvents = SDL3EventRouter.shared.drainAndRoute(
-            driver: lease.driver,
-            forWindowID: lease.windowID,
-            firstEvent: first,
-            maxBatch: Self.maxDrainBatchCount,
-            shouldContinue: { [weak self] in !(self?.isCloseRequested() ?? true) }
-          )
+          drainSDL(firstEvent: first, limit: Self.maxDrainBatchCount)
         } else {
           SDL3EventRouter.shared.routeDecoded(first)
         }
       }
     }
-    if !isCloseRequested() {
-      sdlClipboard.flushPendingWritesOnMainThread(driver: lease.driver)
-      if Self.shouldRefreshClipboard(for: decodedEvents) {
-        sdlClipboard.refreshFromOSOnMainThread(
-          driver: lease.driver, offerChanged: decodedEvents.contains(.clipboardUpdate)
-        )
-      }
-    }
-    return finalizeEventBatch(
-      decodedEvents: decodedEvents,
-      lease: lease,
-      preDrainedScrollEvents: preDrainedScrollEvents
-    )
+    return (decoded, inboxDrained + rawSDLDrained, preDrainedScroll)
   }
 
   package func enqueueSynthetic(_ event: HostEvent) {
@@ -377,13 +450,18 @@ extension SDL3WindowHost {
 
   package func close() {
     var nativeDropBridge: (any NativeDropBridge)?
+    var orderedInputToClear: SDL3NativeInputQueue?
     var shouldWakeBlockedPump = false
     var immediateTeardown: TeardownResources?
     var windowIDToUnregister: UInt32 = 0
-    state.withLock { current in
+    let shouldProceed = state.withLock { current -> Bool in
       guard current.windowState.isOpen || !current.closeRequested || current.driver != nil else {
-        return
+        return false
       }
+      if current.closeRequested && current.activeEventPumpCount > 0 {
+        return false
+      }
+      let wasCloseRequested = current.closeRequested
       windowIDToUnregister = current.windowID
       current.windowID = 0
       current.closeRequested = true
@@ -395,21 +473,27 @@ extension SDL3WindowHost {
       current.syntheticQueue.removeAll(keepingCapacity: false)
       current.translator.setTextInputActive(false)
       current.translator.resetDropBatch()
+      orderedInputToClear = current.macScrollBridge?.orderedInput
       nativeDropBridge = current.nativeDropBridge
       current.nativeDropBridge = nil
       if current.activeEventPumpCount > 0 {
-        shouldWakeBlockedPump = true
+        shouldWakeBlockedPump = !wasCloseRequested
       } else {
         immediateTeardown = Self.takeTeardownResources(from: &current)
       }
+      return true
     }
+    guard shouldProceed else { return }
     nativeDropBridge?.close()
+    orderedInputToClear?.clearOnClose()
     if windowIDToUnregister != 0 {
       SDL3EventRouter.shared.unregister(windowID: windowIDToUnregister)
     }
     if shouldWakeBlockedPump {
-      // Wake before invalidating so Thread 0 exits `SDL_WaitEventTimeout` and performs teardown.
-      wakeShared.wake()
+      // Push wake, signal .stop, and invalidate atomically so Thread 0 exits wait and tears down.
+      wakeShared.wakeForStopAndInvalidate()
+      sdlClipboard.invalidate()
+      return
     }
     if let immediateTeardown {
       // Uninstall macOS scroll monitor before invalidating wake state and before SDL_DestroyWindow.

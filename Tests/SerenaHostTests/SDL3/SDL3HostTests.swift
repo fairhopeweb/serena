@@ -1,6 +1,7 @@
 import SerenaHost
 import SerenaHostSPI
 import SerenaLayout
+import Synchronization
 import Testing
 
 @Suite("SDL3 Host Types & Validation")
@@ -234,5 +235,41 @@ struct SDL3LiveIntegrationTests {
     defer { third.close() }
     #expect(third.videoDriverName == "dummy")
     #expect(third.windowState.isOpen == true)
+  }
+
+  @Test(
+    "Package external event-wait lease defers teardown and signals .stop under concurrent close")
+  func externalEventWaitLeaseAndConcurrentClose() async throws {
+    final class StopSink: MainLoopWakeSink, Sendable {
+      let reasons = Mutex<[MainLoopWakeReason]>([])
+      func signal(_ reason: MainLoopWakeReason) { reasons.withLock { $0.append(reason) } }
+    }
+
+    for _ in 0..<8 {
+      let host = try SDL3WindowHost(
+        config: WindowConfig(title: "Lease Test", width: 320.0, height: 240.0, visible: false),
+        videoDriverOverride: "dummy"
+      )
+      let sink = StopSink()
+      host.attachExternalWakeSink(sink)
+
+      let leasedValue = host.withEventPumpLease { 42 }
+      #expect(leasedValue == 42)
+      #expect(host.beginExternalEventWait() == true)
+
+      await withTaskGroup(of: Void.self) { group in
+        for _ in 0..<8 {
+          group.addTask { host.close() }
+        }
+      }
+
+      let recorded = sink.reasons.withLock { $0 }
+      #expect(recorded == [.stop])
+      #expect(host.windowState.isOpen == false)
+      #expect(host.beginExternalEventWait() == false)
+      #expect(host.withEventPumpLease { 99 } == nil)
+      host.endExternalEventWait()
+      host.endExternalEventWait()
+    }
   }
 }

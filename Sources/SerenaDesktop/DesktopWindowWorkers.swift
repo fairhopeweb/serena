@@ -5,6 +5,36 @@ internal import SerenaHostSPI
 internal import SerenaRender
 internal import SerenaRuntime
 internal import SerenaUI
+private import Synchronization
+
+internal final class DesktopErrorBox: Sendable {
+  private struct State: Sendable {
+    var error: (any Error)?
+    var teardownStarted: Bool = false
+  }
+
+  private let storage = Mutex(State())
+
+  internal func markTeardownStarted() {
+    storage.withLock { $0.teardownStarted = true }
+  }
+
+  internal func storeError(_ error: any Error) {
+    if error is CancellationError { return }
+    storage.withLock { current in
+      guard !current.teardownStarted, current.error == nil else { return }
+      current.error = error
+    }
+  }
+
+  internal func take() -> (any Error)? {
+    storage.withLock { current in
+      let existing = current.error
+      current.error = nil
+      return existing
+    }
+  }
+}
 
 extension DesktopWindowLoop {
   /// Thread 0 retains each handle and cancels and joins it before releasing the window or session.

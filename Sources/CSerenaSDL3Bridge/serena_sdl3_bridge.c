@@ -43,6 +43,7 @@ static const SerenaSDL3SymEntry kSerenaSDL3Symbols[] = {
   SERENA_SDL3_SYM(SDL_GetSystemTheme),
   SERENA_SDL3_SYM(SDL_PollEvent),
   SERENA_SDL3_SYM(SDL_WaitEventTimeout),
+  SERENA_SDL3_SYM(SDL_HasEvents),
   SERENA_SDL3_SYM(SDL_RegisterEvents),
   SERENA_SDL3_SYM(SDL_PushEvent),
   SERENA_SDL3_SYM(SDL_GetTicksNS),

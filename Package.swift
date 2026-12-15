@@ -240,6 +240,7 @@ let package = Package(
           ], on: .windows)
     ),
     module("SerenaHostSPI", ["SerenaCore", "SerenaLayout"]),
+    module("SerenaMainLoop", ["SerenaCore", "SerenaHostSPI"]),
     module(
       "SerenaMacWindow",
       ["SerenaCore", "SerenaLayout", "SerenaHostSPI"],
@@ -289,6 +290,7 @@ let package = Package(
         "SerenaCore", "SerenaLayout", "SerenaRender", "SerenaGPU", "SerenaText",
         "SerenaRuntime", "SerenaA11y", "SerenaHostSPI", "SerenaHost", "SerenaUI",
         macOS("SerenaMacShell"),
+        .target(name: "SerenaMainLoop", condition: .when(platforms: [.linux, .windows])),
         subprocess,
       ],
       linkerSettings: libraries(["comdlg32", "shell32"], on: .windows)
@@ -422,50 +424,45 @@ let package = Package(
     ),
     tests("SerenaA11yTests", ["SerenaA11y", "SerenaLayout", "SerenaCore"]),
     tests("SerenaEditTests", ["SerenaEdit", "SerenaText", "SerenaCore"]),
+    tests("SerenaMainLoopTests", ["SerenaMainLoop", "SerenaHostSPI", "SerenaCore"]),
     tests(
       "SerenaHostTests",
       [
         "SerenaHost", "SerenaHostSPI", "CSDL3", "SerenaRuntime", "SerenaLayout", "SerenaCore",
         macOS("SerenaMacWindow"),
-      ]
-    ),
+      ]),
     tests(
       "SerenaI18nTests", ["SerenaI18n", "SerenaCore", "SerenaUI", "SerenaGPU", "SerenaLayout"]),
     tests(
       "SerenaMermaidTests",
-      ["SerenaMermaid", "SerenaCore", "SerenaUI", "SerenaGPU", "SerenaA11y", "SerenaRuntime"]
-    ),
+      ["SerenaMermaid", "SerenaCore", "SerenaUI", "SerenaGPU", "SerenaA11y", "SerenaRuntime"]),
     tests(
       "SerenaWebViewTests",
       [
         "SerenaWebView", "SerenaHostSPI", "SerenaUI", "SerenaDesktop", "SerenaHost",
         "SerenaRender", "SerenaRuntime", "SerenaA11y", "SerenaLayout", "SerenaCore",
         "SerenaTesting", "SerenaGPU",
-      ]
-    ),
+      ]),
     tests(
       "SerenaDesktopTests",
       [
         "SerenaDesktop", "SerenaUI", "SerenaHostSPI", "SerenaHost", "SerenaA11y",
         "SerenaRuntime", "SerenaRender", "SerenaLayout", "SerenaCore", macOS("SerenaMacWindow"),
         macOS("SerenaMacShell"),
-      ]
-    ),
+      ]),
     tests(
       "SerenaUITests",
       [
         "SerenaImage", "SerenaUI", "SerenaDesktop", "SerenaHost", "SerenaHostSPI", "SerenaEdit",
         "SerenaA11y", "SerenaRuntime", "SerenaGPU", "SerenaRender", "SerenaText",
         "SerenaMotion", "SerenaLayout", "SerenaCore",
-      ]
-    ),
+      ]),
     tests(
       "SerenaCodeTests",
       [
         "SerenaCode", "SerenaUI", "SerenaRuntime", "SerenaGPU", "SerenaRender", "SerenaText",
         "SerenaLayout", "SerenaCore",
-      ]
-    ),
+      ]),
     tests(
       "SerenaMarkdownTests",
       [

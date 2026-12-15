@@ -83,11 +83,11 @@ jobs:
         run: |
           swift format lint --strict --recursive Sources Tests Examples Plugins Macros Package.swift
 
-      - name: Install Vulkan software driver (Lavapipe ICD)
+      - name: Install Vulkan software driver (Lavapipe ICD) and Xvfb
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            ca-certificates libvulkan1 mesa-vulkan-drivers
+            ca-certificates libvulkan1 mesa-vulkan-drivers xvfb libx11-6
 
       - name: Build (bundled SE-0482 deps)
         run: swift build -debug-info-format none
@@ -97,10 +97,12 @@ jobs:
           SERENA_REQUIRE_GPU: "1"
         run: swift test -debug-info-format none
 
-      - name: Verify the synchronous SDL bridge
+      - name: Verify the synchronous MainActor desktop loop (dummy and X11/Xvfb)
         env:
           SERENA_LIFECYCLE_PROBE: "1"
-        run: swift run -debug-info-format none serena-lifecycle
+        run: |
+          SERENA_LIFECYCLE_VIDEO_DRIVER=dummy swift run -debug-info-format none serena-lifecycle
+          SERENA_LIFECYCLE_VIDEO_DRIVER=x11 xvfb-run -a swift run -debug-info-format none serena-lifecycle
 
       - name: Release benchmark & 0-alloc steady-frame gate
         run: |
@@ -188,7 +190,7 @@ jobs:
           rm -rf /tmp/serena-umbrella
 
           swift build -debug-info-format none --scratch-path /tmp/serena-ui-purity --target SerenaUI
-          for forbidden_mod in SerenaHost SerenaGPU SerenaMetal SerenaMacWindow SerenaRef CSDL3 CSerenaSDL3Bridge Subprocess NIOCore; do
+          for forbidden_mod in SerenaMainLoop SerenaHost SerenaGPU SerenaMetal SerenaMacWindow SerenaRef CSDL3 CSerenaSDL3Bridge Subprocess NIOCore; do
             if find /tmp/serena-ui-purity \( -name "${forbidden_mod}.swiftmodule" -o -name "${forbidden_mod}-*.pcm" -o -name "${forbidden_mod}.build" \) | grep -q .; then
               echo "ERROR: Target SerenaUI unexpectedly compiled ${forbidden_mod}"
               exit 1
@@ -197,7 +199,7 @@ jobs:
           rm -rf /tmp/serena-ui-purity
 
           swift build -debug-info-format none --scratch-path /tmp/serena-testing-purity --target SerenaTesting
-          for forbidden_mod in NIOCore Subprocess ArgumentParser ServiceLifecycle; do
+          for forbidden_mod in SerenaMainLoop NIOCore Subprocess ArgumentParser ServiceLifecycle; do
             if find /tmp/serena-testing-purity -name "${forbidden_mod}*.swiftmodule" | grep -q .; then
               echo "ERROR: Target SerenaTesting unexpectedly compiled ${forbidden_mod}"
               exit 1
@@ -205,12 +207,12 @@ jobs:
           done
           rm -rf /tmp/serena-testing-purity
 
-      - name: Verify CLI builds without the testing harness or GPU backends
+      - name: Verify CLI builds without the testing harness, pump, or GPU backends
         run: |
           scratch=$(mktemp -d)
           trap 'rm -rf "$scratch"' EXIT
           swift build -debug-info-format none --scratch-path "$scratch" --product serena-cli
-          for module in SerenaTesting SerenaGPU SerenaRef SerenaMetal; do
+          for module in SerenaMainLoop SerenaTesting SerenaGPU SerenaRef SerenaMetal; do
             if find "$scratch" -name "$module.swiftmodule" | grep -q .; then
               echo "ERROR: serena-cli unexpectedly compiled $module"
               exit 1

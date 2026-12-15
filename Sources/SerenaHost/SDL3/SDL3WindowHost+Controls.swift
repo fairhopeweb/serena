@@ -214,6 +214,27 @@ extension SDL3WindowHost {
 
 extension SDL3WindowHost {
 
+  /// Acquires an event-pump lease keeping native window and display resources alive across an
+  /// external Thread-0 wait or asynchronous display-source retirement. Returns `false` if closed.
+  /// Every `true` return must be balanced by exactly one call to `endExternalEventWait()`.
+  package func beginExternalEventWait() -> Bool {
+    beginEventPump() != nil
+  }
+
+  /// Releases an event-pump lease previously acquired by `beginExternalEventWait()`, performing
+  /// deferred native teardown if `close()` was requested while the lease was active.
+  package func endExternalEventWait() {
+    endEventPump()
+  }
+
+  /// Executes `body` while holding an event-pump lease, returning `nil` if the host is already
+  /// closed. Any `close()` requested during `body` signals `.stop` and defers teardown until exit.
+  package func withEventPumpLease<R>(_ body: () throws -> R) rethrows -> R? {
+    guard beginExternalEventWait() else { return nil }
+    defer { endExternalEventWait() }
+    return try body()
+  }
+
   internal func beginEventPump() -> ActiveLease? {
     state.withLock { current in
       guard
@@ -239,7 +260,8 @@ extension SDL3WindowHost {
   internal func endEventPump() {
     var deferredTeardown: TeardownResources?
     state.withLock { current in
-      current.activeEventPumpCount = max(current.activeEventPumpCount - 1, 0)
+      guard current.activeEventPumpCount > 0 else { return }
+      current.activeEventPumpCount -= 1
       if current.activeEventPumpCount == 0 && current.closeRequested {
         deferredTeardown = Self.takeTeardownResources(from: &current)
       }
@@ -287,13 +309,19 @@ extension SDL3WindowHost {
   internal func pushSDLEvent(_ event: SDL3DecodedEvent) -> Bool {
     guard let lease = beginEventPump() else { return false }
     defer { endEventPump() }
-    return lease.driver.pushDecodedEvent(event)
+    let pushed = lease.driver.pushDecodedEvent(event)
+    if pushed {
+      wakeShared.signalFallbackWake()
+    }
+    return pushed
   }
 
   internal func finalizeEventBatch(
     decodedEvents: [SDL3DecodedEvent],
     lease: ActiveLease,
-    preDrainedScrollEvents: [HostEvent] = []
+    preDrainedScrollEvents: [HostEvent] = [],
+    maxBatch: Int = SDL3WindowHost.maxDrainBatchCount,
+    rawBatchCount: Int? = nil
   ) -> [HostEvent] {
     sampleOverlayFade(lease)
     let queries = SDL3WindowEventQueries(
@@ -304,6 +332,7 @@ extension SDL3WindowHost {
     )
     let nativeScrollEvents = lease.macScrollBridge?.drainEvents() ?? []
     let liveResizeEvents = lease.liveResizeWatcher?.syncAndDrainEvents() ?? []
+    let shouldDrainOverflow = (rawBatchCount ?? decodedEvents.count) < maxBatch
     return state.withLock { current in
       guard current.windowState.isOpen && !current.closeRequested else { return [] }
       var output: [HostEvent] = []
@@ -324,7 +353,8 @@ extension SDL3WindowHost {
         output.append(event)
       }
       let sawGeometryChange = Self.appendDecodedEvents(
-        decodedEvents, lease: lease, queries: queries, current: &current, output: &output)
+        decodedEvents, lease: lease, queries: queries,
+        shouldDrainOverflow: shouldDrainOverflow, current: &current, output: &output)
       if sawGeometryChange {
         let nextInsets = Self.querySafeAreaInsets(
           driver: lease.driver,
@@ -351,7 +381,7 @@ extension SDL3WindowHost {
 
   private static func appendDecodedEvents(
     _ decodedEvents: [SDL3DecodedEvent], lease: ActiveLease, queries: SDL3WindowEventQueries,
-    current: inout InternalState, output: inout [HostEvent]
+    shouldDrainOverflow: Bool, current: inout InternalState, output: inout [HostEvent]
   ) -> Bool {
     var sawGeometryChange = false
     let ordered = lease.macScrollBridge?.orderedInput
@@ -380,7 +410,7 @@ extension SDL3WindowHost {
         output.append(event)
       }
     }
-    if decodedEvents.count < Self.maxDrainBatchCount, let ordered {
+    if shouldDrainOverflow, let ordered {
       for sample in ordered.drainOverflow() {
         Self.appendNativeInput(sample, current: &current, output: &output)
       }

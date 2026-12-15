@@ -192,20 +192,73 @@ private struct LazyPanelsApp: App {
   }
 }
 
+private struct ReopenApp: App {
+  var body: some Scene {
+    Window("Primary", id: "primary", width: 180, height: 120) { Text("Primary") }
+      .keepAliveWhenAllWindowsClosed()
+  }
+}
+
 extension SessionLifecycleTests {
-  @Test("An SDL-only pump rejects suspension before it registers an outstanding command")
-  func unsupportedSuspension() async {
-    let commands = DesktopThreadCommands<Void>(allowsSuspension: false)
-    await MainThreadBridge.$local.withValue(commands) {
-      await #expect(throws: MainThreadBridge.Error.unsupportedPlatform) {
-        try await MainThreadBridge.runAsync {
-          await Task.yield()
-          Issue.record("An unsupported SDK call ran")
-        }
-      }
-      #expect(!commands.hasPending)
-      #expect(commands.finish())
+  @Test("Same-ID reopen increments primary generation and dynamic open failure rolls back cleanly")
+  func sameIDReopenAndDynamicFailureCleanup() async throws {
+    let hosts = Mutex<[MockDesktopWindowHost]>([])
+    let controller = DesktopAppController()
+    let failSecond = Mutex(false)
+
+    // Same-ID reopen produces distinct host instances with independent lifecycle.
+    let stats = try await runOffCooperativePool(name: "test.reopen.generation") {
+      try DesktopAppLauncher.run(
+        makeApp: { ReopenApp() },
+        options: Self.options, controller: controller,
+        windowFactory: { config in
+          let host = MockDesktopWindowHost(config: config)
+          hosts.withLock { $0.append(host) }
+          return host
+        },
+        onWindowsReady: { handles in
+          defer { controller.requestStop() }
+          let first = handles[0]
+          let openWindow = await first.appHost.environment.openWindow
+          first.host.enqueueSynthetic(.closeRequested)
+          let closed = await waitUntilDesktopCondition(timeoutMilliseconds: 2_000) {
+            !first.host.windowState.isOpen
+          }
+          #expect(closed)
+          await openWindow(id: "primary")
+          let reopened = await waitUntilDesktopCondition(timeoutMilliseconds: 2_000) {
+            hosts.withLock { $0.count == 2 && $0[1].presentCount > 0 }
+          }
+          #expect(reopened)
+        })
     }
+    let opened = hosts.withLock { $0 }
+    #expect(stats.windowsOpened == 2)
+    #expect(opened.count == 2)
+    #expect(ObjectIdentifier(opened[0]) != ObjectIdentifier(opened[1]))
+    #expect(opened.allSatisfy { $0.closeCount == 1 })
+
+    // Dynamic open failure cleans up already-active primary host with zero leaks.
+    let primaryBox = Mutex<MockDesktopWindowHost?>(nil)
+    await #expect(throws: TestWindowError.secondWindowFailed) {
+      try await runOffCooperativePool(name: "test.dynamic.rollback") {
+        try DesktopAppLauncher.run(
+          makeApp: { LifecycleApp() }, options: Self.options,
+          windowFactory: { config in
+            if failSecond.withLock({ $0 }) {
+              throw TestWindowError.secondWindowFailed
+            }
+            failSecond.withLock { $0 = true }
+            let host = MockDesktopWindowHost(config: config)
+            primaryBox.withLock { $0 = host }
+            return host
+          },
+          onWindowsReady: { handles in
+            await handles[0].appHost.environment.openWindow(id: "detail")
+          })
+      }
+    }
+    #expect(primaryBox.withLock { $0?.closeCount } == 1)
   }
 
   @Test("Pending and partially drained panel batches survive closing the last window")

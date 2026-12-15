@@ -23,6 +23,16 @@ internal struct DesktopWindowSlot {
     self.context = context
   }
 
+  var hasPendingShellUpdates: Bool {
+    let pendingEscape =
+      context.descriptor.isSettings && !context.host.hasAttachedSheet
+      && context.shellControls.hasPendingSettingsEscape
+    return pendingEscape
+      || context.appState.backdrop.hasPending
+      || context.shellControls.hasPendingUpdate(since: lastAppliedRevision)
+      || context.nativeSurfaceReconciler.hasPendingCommands
+  }
+
   mutating func startWorkers(reportingTo errorBox: DesktopErrorBox) {
     workersTask = DesktopWindowWorkers(context: context).start(reportingTo: errorBox)
   }

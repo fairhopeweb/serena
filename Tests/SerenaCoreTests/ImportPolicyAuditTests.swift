@@ -16,18 +16,8 @@ struct ImportPolicyAuditTests {
 
   /// Apple / legacy frameworks banned across every module including macOS leaf targets.
   private static let globallyBannedModules: Set<String> = [
-    "UIKit",
-    "Cocoa",
-    "CoreFoundation",
-    "CoreText",
-    "CoreAnimation",
-    "Combine",
-    "SwiftUI",
-    "ObjectiveC",
-    "AVFoundation",
-    "CoreMedia",
-    "CoreVideo",
-    "FoundationNetworking",
+    "UIKit", "Cocoa", "CoreFoundation", "CoreText", "CoreAnimation", "Combine", "SwiftUI",
+    "ObjectiveC", "AVFoundation", "CoreMedia", "CoreVideo", "FoundationNetworking",
     "FoundationXML",
   ]
 
@@ -159,21 +149,25 @@ struct ImportPolicyAuditTests {
     }
   }
 
-  private enum GuardKind {
+  internal enum GuardKind {
     case feIf
     case feElse
     case platformGuard(String)
     case other
   }
 
-  private struct ParsedImport {
+  internal struct ParsedImport {
     let module: String
     let isNonExportedLeafImport: Bool
+    let isPrivateImport: Bool
   }
 
   static func auditFile(relativePath: String, contents: String) -> [String] {
-    let path = relativePath.split(separator: "/")
-    let sourceModule = path.count >= 3 && path[0] == "Sources" ? String(path[1]) : ""
+    let path = relativePath.split(separator: "/", omittingEmptySubsequences: false)
+    let isSourceSwift =
+      path.count >= 3 && path[0] == "Sources" && relativePath.hasSuffix(".swift")
+      && !path.contains("..") && !path.contains(".") && !path.contains("")
+    let sourceModule = isSourceSwift ? String(path[1]) : ""
     var violations: [String] = []
     var importPrefix = ""
     var scanner = SourceScanner()
@@ -223,16 +217,23 @@ struct ImportPolicyAuditTests {
         return false
       }
       if insideFEElse { return nil }
+      if Self.mainLoopFoundationLeaves.contains(relativePath) {
+        return Self.mainLoopImportViolation(for: parsed, guards: guards, requireCanImport: false)
+      }
       return "bare import Foundation; guard with #if canImport(FoundationEssentials) ... #else"
     }
 
     let isAppleFramework = restrictedAppleModules.contains(module)
     switch module {
     case "Dispatch":
+      if Self.mainLoopDispatchLeaves.contains(relativePath) {
+        return Self.mainLoopImportViolation(for: parsed, guards: guards, requireCanImport: true)
+      }
       let isBlockingIO = isBlockingFileIO(relativePath)
       let isHeadlessMain = relativePath == "Sources/SerenaAppTooling/AppRunner+HeadlessMain.swift"
       guard isBlockingIO || isHeadlessMain || leafAllowlist[sourceModule] != nil else {
-        return "import Dispatch is restricted to blocking I/O, headless main and macOS leaves"
+        return "import Dispatch is restricted to blocking I/O, headless main, SerenaMainLoop"
+          + " leaves and macOS leaves"
       }
     case "FoundationInternationalization":
       guard sourceModule == "SerenaI18n" else {
@@ -249,13 +250,17 @@ struct ImportPolicyAuditTests {
       return "leaf import \(module) must be non-public (internal/private) without @_exported"
     }
     let availability = "canImport(\(module))"
-    let allowed = isAppleFramework ? [availability, "os(macOS)"] : [availability]
-    let guarded = guards.contains {
+    let allowed: Set<String> = isAppleFramework ? [availability, "os(macOS)"] : [availability]
+    if Self.guardsGuarantee(guards, allowed: allowed) { return nil }
+    let expected = isAppleFramework ? "\(availability) or #if os(macOS)" : availability
+    return "import \(module) must be guarded by #if \(expected)"
+  }
+
+  internal static func guardsGuarantee(_ guards: [GuardKind], allowed: Set<String>) -> Bool {
+    guards.contains {
       guard case .platformGuard(let condition) = $0 else { return false }
-      return conditionGuaranteesPlatform(condition, allowed: allowed)
+      return Self.conditionGuaranteesPlatform(condition, allowed: allowed)
     }
-    if guarded { return nil }
-    return "import \(module) must be guarded by #if \(allowed.joined(separator: " or #if "))"
   }
 }
 
@@ -287,21 +292,35 @@ extension ImportPolicyAuditTests {
   }
 
   /// A positive, allowed guard must hold on every side of `||`.
-  private static func conditionGuaranteesPlatform(_ rawExpr: String, allowed: [String]) -> Bool {
-    let disjuncts = Self.splitTopLevel(rawExpr, separator: "||")
-    guard !disjuncts.isEmpty else { return false }
-    for disjunct in disjuncts {
-      let conjuncts = Self.splitTopLevel(disjunct, separator: "&&")
-      let hasPositiveMatch = conjuncts.contains { atom in
-        let cleaned = Self.stripOuterParens(atom)
-        if cleaned.hasPrefix("!") { return false }
-        return allowed.contains(cleaned)
-      }
-      if !hasPositiveMatch {
-        return false
+  private static func conditionGuaranteesPlatform(
+    _ rawExpr: String, allowed: Set<String>
+  ) -> Bool {
+    let expr = Self.stripOuterParens(rawExpr)
+    guard !expr.isEmpty, Self.hasBalancedParens(expr) else { return false }
+    let disjuncts = Self.splitTopLevel(expr, separator: "||")
+    if disjuncts.count > 1 {
+      return disjuncts.allSatisfy { Self.conditionGuaranteesPlatform($0, allowed: allowed) }
+    }
+    let conjuncts = Self.splitTopLevel(expr, separator: "&&")
+    if conjuncts.count > 1 {
+      guard !conjuncts.contains(where: \.isEmpty) else { return false }
+      return conjuncts.contains { Self.conditionGuaranteesPlatform($0, allowed: allowed) }
+    }
+    if expr.hasPrefix("!") { return false }
+    return allowed.contains(expr)
+  }
+
+  private static func hasBalancedParens(_ text: String) -> Bool {
+    var depth = 0
+    for ch in text {
+      if ch == "(" {
+        depth += 1
+      } else if ch == ")" {
+        depth -= 1
+        if depth < 0 { return false }
       }
     }
-    return true
+    return depth == 0
   }
 
   private static func stripOuterParens(_ input: String) -> String {
@@ -329,6 +348,7 @@ extension ImportPolicyAuditTests {
     var current = ""
     var depth = 0
     var i = 0
+    var split = false
     while i < chars.count {
       if chars[i] == "(" {
         depth += 1
@@ -343,6 +363,7 @@ extension ImportPolicyAuditTests {
       {
         out.append(current.trimmingASCIIWhitespace())
         current = ""
+        split = true
         i += sep.count
       } else {
         current.append(chars[i])
@@ -350,7 +371,7 @@ extension ImportPolicyAuditTests {
       }
     }
     let tail = current.trimmingASCIIWhitespace()
-    if !tail.isEmpty { out.append(tail) }
+    if split || !tail.isEmpty { out.append(tail) }
     return out
   }
 
@@ -361,13 +382,13 @@ extension ImportPolicyAuditTests {
       stack.append(Self.classifyCondition(String(trimmed.dropFirst(directive.count))))
     } else if directive == "#elseif", !stack.isEmpty {
       stack[stack.count - 1] = Self.classifyCondition(String(trimmed.dropFirst(directive.count)))
-    } else if trimmed == "#else", !stack.isEmpty {
+    } else if directive == "#else", !stack.isEmpty {
       if case .feIf = stack[stack.count - 1] {
         stack[stack.count - 1] = .feElse
       } else {
         stack[stack.count - 1] = .other
       }
-    } else if trimmed == "#endif", !stack.isEmpty {
+    } else if directive == "#endif", !stack.isEmpty {
       stack.removeLast()
     }
   }
@@ -377,10 +398,7 @@ extension ImportPolicyAuditTests {
     if clean == "canImport(FoundationEssentials)" {
       return .feIf
     }
-    if clean.contains("os(macOS)") || clean.contains("canImport(") {
-      return .platformGuard(clean)
-    }
-    return .other
+    return clean.isEmpty ? .other : .platformGuard(clean)
   }
 
   private static func isBlockingFileIO(_ path: String) -> Bool {
@@ -403,9 +421,11 @@ extension ImportPolicyAuditTests {
       idx += 1
     }
     var explicitlyScoped = false
+    var isPrivate = false
     let modifiers: Set<Substring> = ["public", "package", "internal", "private", "fileprivate"]
     if idx < tokens.count && modifiers.contains(tokens[idx]) {
-      explicitlyScoped = tokens[idx] == "private" || tokens[idx] == "internal"
+      isPrivate = tokens[idx] == "private"
+      explicitlyScoped = isPrivate || tokens[idx] == "internal"
       idx += 1
     }
     if idx == tokens.count {
@@ -428,7 +448,9 @@ extension ImportPolicyAuditTests {
     let module = name.prefix { $0.isLetter || $0.isNumber || $0 == "_" }
     guard !module.isEmpty else { return nil }
     return ParsedImport(
-      module: String(module), isNonExportedLeafImport: explicitlyScoped && !isExported
+      module: String(module),
+      isNonExportedLeafImport: explicitlyScoped && !isExported,
+      isPrivateImport: isPrivate && !isExported
     )
   }
 

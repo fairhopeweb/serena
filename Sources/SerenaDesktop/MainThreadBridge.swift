@@ -8,49 +8,50 @@ public enum MainThreadBridge {
   public enum Error: Swift.Error, Sendable, Equatable {
     /// No desktop event loop is accepting work.
     case inactive
-    /// The native pump cannot service suspended Swift main-actor tasks.
-    case unsupportedPlatform
   }
 
-  /// Enqueues work without waiting. Returns false outside a desktop session.
+  /// Enqueues work without waiting. Returns `false` outside an accepting desktop session.
   @discardableResult
   public static func run(_ operation: @escaping @MainActor @Sendable () -> Void) -> Bool {
-    current?.submit { done in
+    guard let sink = current else { return false }
+    return sink.submit { done in
       operation()
       done()
-    } ?? false
+    }
   }
 
-  /// Waits asynchronously for an SDK operation, propagating its result or error.
-  /// Native macOS sessions can resume suspended work on the Cocoa main executor.
-  /// Synchronous Linux and Windows launches throw `Error.unsupportedPlatform` before
-  /// queueing work. Use `run(_:)` for synchronous SDK calls on those platforms.
-  /// Throws `Error.inactive` outside a session. Accepted work is joined before launch returns.
+  /// Waits asynchronously for an SDK operation on the main actor, propagating its result,
+  /// error, or cooperative cancellation. Throws `Error.inactive` outside an accepting session.
+  /// Accepted work is joined before the desktop launch returns.
   public static func runAsync<Value: Sendable>(
     _ operation: @escaping @MainActor @Sendable () async throws -> Value
   ) async throws -> Value {
-    guard let queue = current else { throw Error.inactive }
-    guard queue.allowsSuspension else { throw Error.unsupportedPlatform }
+    guard let sink = current else { throw Error.inactive }
     let cancellation = SDKCancellation()
     return try await withTaskCancellationHandler {
       try Task.checkCancellation()
       return try await withCheckedThrowingContinuation { continuation in
-        let accepted = queue.submit { done in
-          guard !cancellation.isCancelled else {
-            continuation.resume(throwing: CancellationError())
-            done()
-            return
-          }
-          let work = Task.immediate { @MainActor in
-            defer { done() }
-            do {
-              continuation.resume(returning: try await operation())
-            } catch {
-              continuation.resume(throwing: error)
+        let accepted = sink.submit(
+          { done in
+            guard !cancellation.isCancelled else {
+              continuation.resume(throwing: CancellationError())
+              done()
+              return
             }
+            let work = Task.immediate { @MainActor in
+              defer { done() }
+              do {
+                continuation.resume(returning: try await operation())
+              } catch {
+                continuation.resume(throwing: error)
+              }
+            }
+            cancellation.register(work)
+          },
+          onAbort: {
+            continuation.resume(throwing: Error.inactive)
           }
-          cancellation.register(work)
-        }
+        )
         if !accepted { continuation.resume(throwing: Error.inactive) }
       }
     } onCancel: {
@@ -58,13 +59,21 @@ public enum MainThreadBridge {
     }
   }
 
-  // Native SDK delegates may originate outside the app's task tree. Test hosts may each
-  // own a dedicated event thread, so their queues are addressed only through task locals.
+  // Native SDK delegates may originate outside the app's task tree. Dedicated mock hosts
+  // run on their own event threads, so task-local sinks take strict precedence when present
+  // and a closed task-local sink never falls through to a native session.
   @TaskLocal static var local: (any DesktopCommandSink)?
   private static let native = Mutex<(any DesktopCommandSink)?>(nil)
 
   private static var current: (any DesktopCommandSink)? {
-    local ?? native.withLock { $0 }
+    if let local { return local }
+    return native.withLock { $0 }
+  }
+
+  /// Captures the active sink once so an external delegate remains bound to the session it
+  /// registered against rather than re-reading static state across launches.
+  internal static func captureCurrentSink() -> (any DesktopCommandSink)? {
+    current
   }
 
   static func withSession<T>(
@@ -86,52 +95,124 @@ public enum MainThreadBridge {
 }
 
 internal protocol DesktopCommandSink: Sendable {
-  var allowsSuspension: Bool { get }
-
   func submit(
-    _ command: @escaping @MainActor @Sendable (_ done: @escaping @Sendable () -> Void) -> Void
+    _ command: @escaping @MainActor @Sendable (_ done: @escaping @Sendable () -> Void) -> Void,
+    onAbort: (@Sendable () -> Void)?
   ) -> Bool
 }
 
+extension DesktopCommandSink {
+  func submit(
+    _ command: @escaping @MainActor @Sendable (_ done: @escaping @Sendable () -> Void) -> Void
+  ) -> Bool {
+    submit(command, onAbort: nil)
+  }
+}
+
 /// All state changes occur on the loop's stack. Background tasks send immutable replies.
-/// Neither commands nor wake handlers are called under the queue lock.
+/// Neither commands, continuations, cancellation, nor wake handlers run under the queue lock.
 internal final class DesktopThreadCommands<Output: Sendable>: DesktopCommandSink {
   typealias Command = @Sendable (DesktopLifecycle<Output>) -> Void
 
+  internal static var defaultSliceCount: Int { 64 }
+
+  private struct Entry: Sendable {
+    let command: Command
+    let onAbort: (@Sendable () -> Void)?
+    let isSDKCall: Bool
+  }
+
   private struct Storage: Sendable {
-    var commands: [Command] = []
+    var entries: [Entry?] = []
+    var headIndex = 0
     var activeSDKCalls = 0
     var closed = false
+
+    var hasQueuedCommands: Bool { headIndex < entries.count }
+
+    mutating func append(_ entry: Entry) {
+      entries.append(entry)
+    }
+
+    mutating func drainSlice(maxCount: Int) -> [Command] {
+      guard hasQueuedCommands else { return [] }
+      let limit = max(maxCount, 1)
+      let count = min(limit, entries.count - headIndex)
+      var batch: [Command] = []
+      batch.reserveCapacity(count)
+      let end = headIndex + count
+      for index in headIndex..<end {
+        if let entry = entries[index] {
+          batch.append(entry.command)
+          entries[index] = nil
+        }
+      }
+      headIndex = end
+      if headIndex == entries.count {
+        entries.removeAll(keepingCapacity: entries.capacity <= 256)
+        headIndex = 0
+      } else if headIndex >= 64 && headIndex * 2 >= entries.count {
+        entries.removeFirst(headIndex)
+        headIndex = 0
+      }
+      return batch
+    }
+
+    mutating func closeAndAbortQueued(keepInternalCommands: Bool) -> [@Sendable () -> Void] {
+      closed = true
+      guard hasQueuedCommands else { return [] }
+      var aborted: [@Sendable () -> Void] = []
+      var retained: [Entry?] = []
+      for index in headIndex..<entries.count {
+        guard let entry = entries[index] else { continue }
+        entries[index] = nil
+        if entry.isSDKCall {
+          activeSDKCalls = max(activeSDKCalls - 1, 0)
+          if let onAbort = entry.onAbort {
+            aborted.append(onAbort)
+          }
+        } else if keepInternalCommands {
+          retained.append(entry)
+        }
+      }
+      entries = retained
+      headIndex = 0
+      return aborted
+    }
   }
 
   let wake = ActiveWakeProxy()
-  let allowsSuspension: Bool
   private let storage = Mutex(Storage())
 
-  init(allowsSuspension: Bool) {
-    self.allowsSuspension = allowsSuspension
-  }
+  init() {}
 
   func submit(
-    _ command: @escaping @MainActor @Sendable (_ done: @escaping @Sendable () -> Void) -> Void
+    _ command: @escaping @MainActor @Sendable (_ done: @escaping @Sendable () -> Void) -> Void,
+    onAbort: (@Sendable () -> Void)? = nil
   ) -> Bool {
     let accepted = storage.withLock { state in
       guard !state.closed else { return false }
       state.activeSDKCalls += 1
-      state.commands.append { lifecycle in
-        let done: @Sendable () -> Void = { [self] in
-          let last = storage.withLock { state in
-            state.activeSDKCalls -= 1
-            return state.closed && state.activeSDKCalls == 0
-          }
-          if last { wake.wake() }
-        }
-        if lifecycle.nativeSession {
-          MainActor.assumeIsolated { command(done) }
-        } else {
-          Task { @MainActor in command(done) }
-        }
-      }
+      state.append(
+        Entry(
+          command: { lifecycle in
+            let done: @Sendable () -> Void = { [self] in
+              let last = storage.withLock { state in
+                state.activeSDKCalls -= 1
+                return state.closed && state.activeSDKCalls == 0
+              }
+              if last { wake.wake() }
+            }
+            if lifecycle.nativeSession {
+              MainActor.assumeIsolated { command(done) }
+            } else {
+              Task { @MainActor in command(done) }
+            }
+          },
+          onAbort: onAbort,
+          isSDKCall: true
+        )
+      )
       return true
     }
     if accepted { wake.wake() }
@@ -139,26 +220,51 @@ internal final class DesktopThreadCommands<Output: Sendable>: DesktopCommandSink
   }
 
   func enqueue(_ command: @escaping Command) {
-    storage.withLock { $0.commands.append(command) }
+    storage.withLock { $0.append(Entry(command: command, onAbort: nil, isSDKCall: false)) }
     wake.wake()
   }
 
-  var hasPending: Bool { storage.withLock { !$0.commands.isEmpty } }
-
-  func drain() -> [Command] {
-    storage.withLock { state in
-      guard !state.commands.isEmpty else { return [] }
-      var batch: [Command] = []
-      swap(&batch, &state.commands)
-      return batch
-    }
+  /// Whether buffered commands await execution on the event-loop thread right now.
+  var hasQueuedCommands: Bool {
+    storage.withLock { $0.hasQueuedCommands }
   }
 
+  /// Whether any queued commands (including sliced leftovers) or active SDK calls remain.
+  var hasPending: Bool {
+    storage.withLock { $0.hasQueuedCommands || $0.activeSDKCalls > 0 }
+  }
+
+  /// Drains at most `maxCount` commands in strict FIFO order, preserving leftovers ahead of
+  /// newly enqueued commands without shifting the full backing array on each slice.
+  func drainSlice(maxCount: Int = DesktopThreadCommands.defaultSliceCount) -> [Command] {
+    storage.withLock { $0.drainSlice(maxCount: maxCount) }
+  }
+
+  func drain() -> [Command] {
+    drainSlice(maxCount: Int.max)
+  }
+
+  /// Closes admission for new SDK calls atomically and returns `true` only once all queued
+  /// commands (including buffered leftovers) and accepted SDK calls have completed.
   func finish() -> Bool {
     storage.withLock {
       $0.closed = true
-      return $0.commands.isEmpty && $0.activeSDKCalls == 0
+      return !$0.hasQueuedCommands && $0.activeSDKCalls == 0
     }
+  }
+
+  /// Closes SDK admission and fails unstarted queued SDK continuations with `Error.inactive`
+  /// while preserving internal lifecycle teardown commands. Safe outside mutexes and idempotent.
+  func closeAdmissionAndAbortPendingSDKCalls() {
+    let aborted = storage.withLock { $0.closeAndAbortQueued(keepInternalCommands: true) }
+    for handler in aborted { handler() }
+  }
+
+  /// Closes admission, discards all remaining queued commands, and resumes any unstarted
+  /// `runAsync` continuations with `Error.inactive` outside the mutex. Idempotent.
+  func abortPendingForShutdown() {
+    let aborted = storage.withLock { $0.closeAndAbortQueued(keepInternalCommands: false) }
+    for handler in aborted { handler() }
   }
 }
 

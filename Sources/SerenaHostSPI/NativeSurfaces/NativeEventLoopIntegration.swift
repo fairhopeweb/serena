@@ -12,16 +12,30 @@ package final class NativeEventLoopIntegration: Sendable {
   }
 
   private let hooks = Mutex<Hooks?>(nil)
+  private let activationWake = Mutex<(@Sendable () -> Void)?>(nil)
   package init() {}
+
+  package func setActivationWake(_ wake: (@Sendable () -> Void)?) {
+    activationWake.withLock { $0 = wake }
+  }
+
+  /// Notifies the active outer event loop that an external provider has new work or surfaces.
+  package func notifyActivated() {
+    let wake = activationWake.withLock { $0 }
+    wake?()
+  }
 
   package func install(
     waylandDisplay: @escaping @Sendable () -> UInt, pump: @escaping @Sendable () -> Bool,
     prepareWindowClose: @escaping @Sendable () -> Void
   ) {
-    hooks.withLock { current in
-      if current == nil {
-        current = Hooks(display: waylandDisplay, pump: pump, prepareWindowClose: prepareWindowClose)
-      }
+    let installed = hooks.withLock { current -> Bool in
+      guard current == nil else { return false }
+      current = Hooks(display: waylandDisplay, pump: pump, prepareWindowClose: prepareWindowClose)
+      return true
+    }
+    if installed {
+      notifyActivated()
     }
   }
 

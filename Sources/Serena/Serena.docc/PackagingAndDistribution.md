@@ -198,10 +198,13 @@ func startUpdates(bypass: String?) async throws {
 
 Call `startUpdates` from a live macOS session when updates are enabled.
 A menu action can enqueue `MainThreadBridge.run { AppUpdates.shared.check() }`.
-The bridge returns `false` for a synchronous request outside a session, and
-`runAsync` throws `inactive`. Accepted async work must finish before the session
-returns. A native synchronous launcher on Linux or Windows supports `run` and
-rejects suspended main-actor SDK work with `unsupportedPlatform`.
+
+Every supported live desktop launch (macOS, Linux `x86_64` glibc, and Windows `x64`) services
+`@MainActor` automatically from app resolution through shutdown. Application code can use
+direct `await` calls into `@MainActor` SDKs as well as `MainThreadBridge.run` and
+`MainThreadBridge.runAsync`. Outside an accepting session, `MainThreadBridge.run` returns
+`false` and `MainThreadBridge.runAsync` throws `MainThreadBridge.Error.inactive`. Accepted
+async work completes before the desktop session returns.
 
 ### Linux packaging tools
 
@@ -225,13 +228,30 @@ rejects suspended main-actor SDK work with `unsupportedPlatform`.
 Release packaging strips local symbols by default (`--strip`) and verifies output integrity (`--verify`) through `DynamicDependencyAudit`:
 
 - **macOS (`otool -L` and `codesign`)**: Confirms every linked library lives under `/System/Library/` or `/usr/lib/` (or bundle-relative `@rpath/` for explicitly embedded frameworks) and runs `codesign --verify --deep --strict` on signed bundles.
-- **Linux (`ldd` and `readelf`)**: Checks dynamic Swift libraries against their staged copies.
-  The packager accepts `libdispatch.so` only within the verified Swift runtime bundle. The
-  Swift concurrency runtime and `libswiftDispatch.so` can depend on it. If the executable
-  imports `libdispatch.so` directly, it must also import `libswiftDispatch.so`. The audit
-  rejects unbundled Dispatch, full Foundation, Foundation ICU, and hard links to SDL3,
-  WebGPU, AccessKit, Wayland, X11, or Vulkan.
-- **Windows (`llvm-readobj --coff-imports` / `dumpbin /dependents`)**: Verifies only Windows system DLLs and staged Swift runtime DLLs are imported.
+- **Linux (`ldd` and `readelf`)**: Walks ELF `DT_NEEDED` edges from the executable through the
+  matching toolchain's runtime libraries (`swiftc -print-target-info`) and checks that each staged
+  library resolves to its exact bundle path. Desktop executables can stage a verified
+  `libFoundation.so`, `libFoundationInternationalization.so`, `lib_FoundationICU.so`, and
+  `libdispatch.so` closure when provenance edges match: `lib_FoundationICU.so` may be imported
+  only by `libFoundation.so` or `libFoundationInternationalization.so`,
+  `libFoundationInternationalization.so` requires `libFoundation.so`, and direct
+  `libdispatch.so` imports from the executable require `libswiftDispatch.so` or
+  `libFoundation.so` whose own ELF imports require `libdispatch.so`. The audit rejects host
+  copies, spoofed or path-qualified SONAMEs, direct ICU or unpaired Dispatch imports,
+  unverified Foundation or Dispatch imports outside a verified staged closure (including
+  non-desktop consumers), build-machine paths, and hard links to SDL3, WebGPU, AccessKit,
+  Wayland, X11, or Vulkan.
+- **Windows (`llvm-readobj --coff-imports` / `dumpbin /dependents`)**: Verifies that only
+  Windows system DLLs and byte-identical staged Swift runtime DLLs from the matching toolchain
+  are imported. Desktop executables can stage a verified `Foundation.dll`,
+  `FoundationInternationalization.dll`, `_FoundationICU.dll`, and `dispatch.dll` closure under
+  the same provenance rules: `_FoundationICU.dll` may be imported only by `Foundation.dll` or
+  `FoundationInternationalization.dll`, `FoundationInternationalization.dll` requires
+  `Foundation.dll`, and direct `dispatch.dll` imports require `swiftDispatch.dll` or
+  `Foundation.dll` that imports `dispatch.dll`. Verification rejects tampered or missing DLLs,
+  spoofed or path-qualified names, direct ICU or unpaired Dispatch imports, unverified
+  Foundation or Dispatch imports outside a verified staged closure (including non-desktop
+  consumers), and dynamic links to SDL3, WebGPU, or AccessKit.
 
 Review the notices for the libraries and assets in your build. Bundled fonts use SIL OFL 1.1.
 Lucide `1.89.0` uses the ISC license, with an MIT notice for Feather-derived icons in

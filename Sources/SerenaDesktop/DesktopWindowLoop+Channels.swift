@@ -123,6 +123,16 @@ internal final class DesktopShellControlStore: Sendable {
     }
   }
 
+  internal var hasPendingSettingsEscape: Bool {
+    storage.withLock { $0.settingsEscape }
+  }
+
+  internal func hasPendingUpdate(since revision: UInt64) -> Bool {
+    storage.withLock { current in
+      current.snapshot.revision != revision || current.pendingSemanticTree != nil
+    }
+  }
+
   internal var isCloseRequested: Bool {
     storage.withLock { $0.snapshot.isCloseRequested }
   }

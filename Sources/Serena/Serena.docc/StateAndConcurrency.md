@@ -84,6 +84,70 @@ struct RepositorySearchView: View {
 }
 ```
 
+## Interoperating with @MainActor SDKs and stores
+
+Own Serena presentation state, view models, bindings, and `View.body` evaluation on `@AppActor`
+so reads during a view build stay synchronous. Keep existing `@MainActor` stores, native
+delegates, and main-only SDKs on `@MainActor`, and cross the boundary asynchronously with
+`Sendable` values. Every supported live desktop launch (macOS, Linux `x86_64` glibc, and
+Windows `x64`) services `@MainActor` automatically from app resolution through shutdown.
+
+For an `@AppActor @Observable` model calling a `@MainActor` SDK, use `await` and fence replies
+with a request token so out-of-order completions cannot overwrite newer state:
+
+```swift
+import Observation
+import Serena
+
+@MainActor
+final class AccountSDK {
+  func displayName() async throws -> String { "Ada" }
+}
+
+@AppActor
+@Observable
+final class Profile {
+  private(set) var name = ""
+  private var request = 0
+
+  func reload(from sdk: AccountSDK) async throws {
+    request += 1
+    let token = request
+    let value = try await sdk.displayName()
+    try Task.checkCancellation()
+    guard request == token else { return }
+    name = value
+  }
+}
+```
+
+When bridging an authoritative `@MainActor` `@Observable` store into Serena views, subscribe to
+narrow `Sendable` display snapshots inside `.task(id:)` using `Observations { @MainActor ... }`
+and send commands back to the store asynchronously:
+
+```swift
+.task(id: threadKey) {
+  let updates = Observations { @MainActor [store, threadKey] in
+    store.liveSnapshot(for: threadKey)
+  }
+  for await next in updates {
+    guard !Task.isCancelled else { return }
+    liveSnapshot = next
+  }
+}
+```
+
+Use `MainThreadBridge.run` to enqueue short synchronous `@MainActor` SDK callbacks between
+desktop event batches and check its returned `Bool`. Use `try await MainThreadBridge.runAsync`
+when you need a `Sendable` result, error propagation, cooperative cancellation, and guaranteed
+completion before session shutdown. Outside an accepting desktop session, `MainThreadBridge.run`
+returns `false` and `MainThreadBridge.runAsync` throws `MainThreadBridge.Error.inactive`.
+
+Never block `@AppActor` waiting synchronously for `@MainActor` or block `@MainActor` waiting
+synchronously for `@AppActor`. Do not run a nested desktop event loop or call a `@MainActor`
+initializer synchronously during `View.body` evaluation; load data from a lifecycle `.task`
+instead.
+
 ## Separate CPU work from blocking I/O
 
 Serena enables `NonisolatedNonsendingByDefault`. For CPU work such as searching an in-memory

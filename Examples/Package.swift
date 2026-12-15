@@ -125,9 +125,19 @@ let package = Package(
       ],
       swiftSettings: strictSettings
     ),
+    .target(
+      name: "MainActorSDKFixture",
+      dependencies: [],
+      path: "MainActorSDKFixture",
+      swiftSettings: strictSettings
+    ),
     .testTarget(
       name: "SerenaConsumerTests",
-      dependencies: [.product(name: "Serena", package: "serena")],
+      dependencies: [
+        .product(name: "Serena", package: "serena"),
+        .target(name: "MainActorSDKFixture"),
+        .product(name: "Subprocess", package: "swift-subprocess"),
+      ],
       swiftSettings: strictSettings
     ),
   ],

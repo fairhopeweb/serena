@@ -14,6 +14,19 @@ internal enum DesktopWindowLoop {
     let descriptor: WindowSceneDescriptor
     let windowID: String
     let host: any LiveWindowHost
+    let hostGeneration: UInt64
+
+    init(
+      descriptor: WindowSceneDescriptor,
+      windowID: String,
+      host: any LiveWindowHost,
+      hostGeneration: UInt64 = 0
+    ) {
+      self.descriptor = descriptor
+      self.windowID = windowID
+      self.host = host
+      self.hostGeneration = hostGeneration
+    }
   }
 
   internal struct SessionState: Sendable {
@@ -93,6 +106,7 @@ extension DesktopWindowLoop {
   internal static func prepareSingleWindowSlot(
     descriptor: WindowSceneDescriptor,
     windowID: String,
+    hostGeneration: UInt64 = 0,
     host: any LiveWindowHost,
     makeRootOverride: (@AppActor () -> AnyView)?,
     session: SessionState,
@@ -152,8 +166,8 @@ extension DesktopWindowLoop {
       )
 
       let context = DesktopWindowContext(
-        displayMonitor: monitor, windowID: windowID, descriptor: descriptor, host: host,
-        appState: appState,
+        displayMonitor: monitor, windowID: windowID, hostGeneration: hostGeneration,
+        descriptor: descriptor, host: host, appState: appState,
         shellControls: shellControls, appChannel: appChannel, renderChannel: renderChannel,
         a11yBridge: a11yBridge, nativeSurfaceReconciler: nativeSurfaceReconciler,
         controller: session.controller, statsStore: session.statsStore, options: session.options,
@@ -199,18 +213,25 @@ extension DesktopWindowLoop {
       }
     }
   }
-
 }
 
-// MARK: - Native Event Pump
+// MARK: - Native Event Pump & Fair Turn Coordination
 
 extension DesktopLifecycle {
   struct PumpTarget {
     let windowID: String
     let host: any LiveWindowHost
+    let generation: UInt64
+
+    var identity: DesktopPrimaryIdentity {
+      DesktopPrimaryIdentity(windowID: windowID, host: host, generation: generation)
+    }
   }
 
   var idleWakeHandle: any WindowWakeHandle {
+    if let mainLoop, !mainLoopUnavailable {
+      return MainLoopReasonWakeHandle(sink: mainLoop.wakeSink, reason: .command)
+    }
     #if os(macOS)
       if nativeSession { return MacCocoaDaemonWakeHandle() }
     #endif
@@ -218,20 +239,23 @@ extension DesktopLifecycle {
   }
 
   /// SDL owns the process queue while any native host is open. Only an active window
-  /// may forward events to a worker. Before the first window, Cocoa owns the top-level wait.
+  /// may forward events to a worker. Before the first window, the native run loop waits.
   var pumpTarget: PumpTarget? {
     if let primary = activeSlots.first?.context,
-      machine.state.isLive || primary.host is SDL3WindowHost
+      machine.state.isLive || primary.host is any DesktopDisplaySourceHost
     {
-      return PumpTarget(windowID: primary.windowID, host: primary.host)
+      return PumpTarget(
+        windowID: primary.windowID, host: primary.host, generation: primary.hostGeneration)
     }
-    if let opening, opening.host is SDL3WindowHost, opening.host.windowState.isOpen {
-      return PumpTarget(windowID: opening.windowID, host: opening.host)
+    if let opening, opening.host is any DesktopDisplaySourceHost, opening.host.windowState.isOpen {
+      return PumpTarget(
+        windowID: opening.windowID, host: opening.host, generation: opening.hostGeneration)
     }
     if let context = closing.first?.context ?? draining.first?.context,
-      context.host is SDL3WindowHost, context.host.windowState.isOpen
+      context.host is any DesktopDisplaySourceHost, context.host.windowState.isOpen
     {
-      return PumpTarget(windowID: context.windowID, host: context.host)
+      return PumpTarget(
+        windowID: context.windowID, host: context.host, generation: context.hostGeneration)
     }
     return nil
   }
@@ -241,7 +265,18 @@ extension DesktopLifecycle {
   func bootstrapEvents(for context: DesktopWindowContext) -> [HostEvent] {
     let host = context.host
     var events = stagedEvents.removeValue(forKey: context.windowID) ?? []
-    events += activeSlots.isEmpty ? host.pollEvents() : DesktopWindowLoop.drainPeerEvents(host)
+    if activeSlots.isEmpty {
+      if mainLoop != nil, let sourceHost = host as? any DesktopDisplaySourceHost {
+        events +=
+          sourceHost.drainDesktopNonBlockingBatch(
+            maxBatch: DesktopTurnPlanner.defaultNativeEventBatchLimit
+          ).events
+      } else {
+        events += host.pollEvents()
+      }
+    } else {
+      events += DesktopWindowLoop.drainPeerEvents(host)
+    }
     observeQuit(host)
     var startup: [HostEvent] = []
     for event in events {
@@ -263,64 +298,213 @@ extension DesktopLifecycle {
     controller.requestStop()
   }
 
-  func waitForEvents(_ primary: PumpTarget?) {
-    var timeout: Int32 = -1
-    if let session, machine.state.isLive || startup != nil, !controller.isStopRequested {
-      guard let remaining = DesktopWindowLoop.resolveWaitTimeout(session: session) else {
-        controller.requestStop()
-        return
-      }
-      timeout = remaining
-      if machine.state.isLive
-        && (DesktopWindowLoop.hasBufferedEvents(in: activeSlots)
-          || activeSlots.contains { $0.context.appState.windowBridge.hasPending }
-          || (!activeSlots.isEmpty && session.daemon.shellServices.hasPendingOpenURLs)
-          || (machine.state == .available(.active)
-            && (session.openWindowQueue.hasPending || session.daemon.panelQueue.hasPending)))
-      {
-        timeout = 0
-      }
+  func drainNativeEventBatch(expectedPrimary: DesktopPrimaryIdentity?) -> Bool {
+    guard let target = pumpTarget else { return false }
+    if let expectedPrimary, target.identity != expectedPrimary {
+      return false
     }
-    if commands.hasPending { timeout = 0 }
-    if timeout < 0 || timeout > 8,
-      activeSlots.contains(where: { $0.context.host.hasActiveOverlayFade })
-    {
-      timeout = 8
-    }
-    if machine.state == .available(.active), timeout != 0 {
-      session?.statsStore.incrementIdleWaits()
-    }
-    guard let primary else {
-      guard timeout != 0 else { return }
-      #if os(macOS)
-        if nativeSession {
-          DesktopAppRunLoop.waitAppEvents(timeoutMilliseconds: timeout)
-          return
-        }
-      #endif
-      gate.wait(timeoutMilliseconds: timeout)
-      return
-    }
+    guard target.host.windowState.isOpen else { return false }
 
-    let events = primary.host.waitEvents(timeoutMilliseconds: timeout)
-    observeQuit(primary.host)
-    guard machine.state.isLive, let first = activeSlots.first,
-      first.context.windowID == primary.windowID
-    else {
-      if !events.isEmpty,
-        opening?.windowID == primary.windowID
-          || activeSlots.first?.context.windowID == primary.windowID
-      {
-        stagedEvents[primary.windowID, default: []].append(contentsOf: events)
-      }
-      return
+    let events: [HostEvent]
+    var hasMore = false
+    if let sourceHost = target.host as? any DesktopDisplaySourceHost {
+      let batch = sourceHost.drainDesktopNonBlockingBatch(
+        maxBatch: DesktopTurnPlanner.defaultNativeEventBatchLimit)
+      events = batch.events
+      hasMore = batch.hasMorePending
+    } else {
+      events = target.host.pollEvents()
+      hasMore = (target.host as? any BufferedMultiWindowHost)?.hasBufferedEvents == true
     }
-    for index in activeSlots.indices {
-      let context = activeSlots[index].context
-      guard !context.shouldStop else { continue }
-      let batch = index == 0 ? events : DesktopWindowLoop.drainPeerEvents(context.host)
-      DesktopWindowLoop.forwardPumpedEventsAndState(events: batch, slot: &activeSlots[index])
-    }
+    observeQuit(target.host)
+    let peerHasMore = deliverOrStageEvents(events, from: target)
+    return hasMore || peerHasMore
   }
 
+  @discardableResult
+  private func deliverOrStageEvents(_ events: [HostEvent], from target: PumpTarget) -> Bool {
+    guard machine.state.isLive, let first = activeSlots.first,
+      first.context.windowID == target.windowID,
+      first.context.hostGeneration == target.generation
+    else {
+      if !events.isEmpty,
+        (opening?.windowID == target.windowID && opening?.hostGeneration == target.generation)
+          || (activeSlots.first?.context.windowID == target.windowID
+            && activeSlots.first?.context.hostGeneration == target.generation)
+      {
+        stagedEvents[target.windowID, default: []].append(contentsOf: events)
+      }
+      return false
+    }
+    var peerHasMore = false
+    for index in activeSlots.indices {
+      let context = activeSlots[index].context
+      guard !context.shouldStop, context.host.windowState.isOpen else { continue }
+      let batch = index == 0 ? events : DesktopWindowLoop.drainPeerEvents(context.host)
+      DesktopWindowLoop.forwardPumpedEventsAndState(events: batch, slot: &activeSlots[index])
+      if index > 0, (context.host as? any BufferedMultiWindowHost)?.hasBufferedEvents == true {
+        peerHasMore = true
+      }
+    }
+    return peerHasMore
+  }
+
+  func makeTurnInput(
+    previousPrimary: DesktopPrimaryIdentity?,
+    currentPrimary: PumpTarget?,
+    providerTimeoutCap: Int32?,
+    nativeBatchHasMore: Bool
+  ) -> DesktopTurnPlanner.Input {
+    let isLive = machine.state.isLive
+    let isAvailableActive = machine.state == .available(.active)
+    let canProcessRequests = isAvailableActive && !hasPendingHostClosures
+    let hasShellUpdates =
+      isLive
+      && (activeSlots.contains { $0.hasPendingShellUpdates }
+        || (session?.daemon.applicationRequests.hasPendingPolicy == true)
+        || (canProcessRequests && session?.daemon.applicationRequests.hasPendingReopen == true))
+    let hasOpenURLs =
+      isLive && !activeSlots.isEmpty && (session?.daemon.shellServices.hasPendingOpenURLs == true)
+    let hasOpenRequests =
+      canProcessRequests
+      && ((session?.openWindowQueue.hasPending == true) || !openRequests.isEmpty)
+    let hasPanelRequests =
+      canProcessRequests
+      && ((session?.daemon.panelQueue.hasPending == true) || !panelRequests.isEmpty)
+    let usesMacCocoa: Bool
+    #if os(macOS)
+      usesMacCocoa = nativeSession && mainLoop == nil
+    #else
+      usesMacCocoa = false
+    #endif
+    return DesktopTurnPlanner.Input(
+      hasSession: session != nil,
+      isLive: isLive,
+      isAvailableActive: isAvailableActive,
+      hasStartupTask: startup != nil,
+      isStopRequested: controller.isStopRequested,
+      hasPendingStopOrLifecycleWork: hasPendingStopOrLifecycleWork(),
+      isReadyToExit: outcome != nil && !commands.hasPending && !hasPendingRetirements,
+      maxDurationSeconds: session?.options.maxDurationSeconds,
+      elapsedSeconds: session?.elapsedSeconds() ?? 0,
+      previousPrimary: previousPrimary,
+      currentPrimary: currentPrimary?.identity,
+      hasPendingCommands: commands.hasQueuedCommands,
+      hasBufferedWindowEvents: isLive && DesktopWindowLoop.hasBufferedEvents(in: activeSlots),
+      hasPendingWindowBridgeRequests: isLive
+        && activeSlots.contains { $0.context.appState.windowBridge.hasPending },
+      hasPendingShellUpdates: hasShellUpdates,
+      hasPendingOpenURLs: hasOpenURLs,
+      hasPendingOpenWindowRequests: hasOpenRequests,
+      hasPendingPanelRequests: hasPanelRequests,
+      hasPendingNativeBacklog: hasPendingNativeBacklog(
+        for: currentPrimary, nativeBatchHasMore: nativeBatchHasMore),
+      hasPendingRetirements: hasPendingRetirementTransition,
+      hasActiveOverlayFade: activeSlots.contains { $0.context.host.hasActiveOverlayFade },
+      providerTimeoutCapMilliseconds: providerTimeoutCap,
+      hasActiveMainLoop: mainLoop != nil && !mainLoopUnavailable,
+      usesMacCocoaRunLoop: usesMacCocoa
+    )
+  }
+
+  func hasPreSleepWorkOrChange(expectedPrimary: DesktopPrimaryIdentity?) -> Bool {
+    let input = makeTurnInput(
+      previousPrimary: expectedPrimary,
+      currentPrimary: pumpTarget,
+      providerTimeoutCap: nil,
+      nativeBatchHasMore: false
+    )
+    return input.previousPrimary != input.currentPrimary
+      || DesktopTurnPlanner.hasRunnableWork(input)
+  }
+
+  private func hasPendingNativeBacklog(
+    for primary: PumpTarget?,
+    nativeBatchHasMore: Bool
+  ) -> Bool {
+    if nativeBatchHasMore { return true }
+    guard mainLoop != nil, let primary, primary.host.windowState.isOpen else { return false }
+    if let sourceHost = primary.host as? any DesktopDisplaySourceHost,
+      sourceHost.hasNonEmptyDesktopDisplayBacklog
+    {
+      return true
+    }
+    return false
+  }
+
+  private func hasPendingStopOrLifecycleWork() -> Bool {
+    guard outcome == nil else { return false }
+    guard let session else {
+      if controller.isStopRequested, let startup, !startup.isCancelled {
+        return true
+      }
+      return false
+    }
+    guard machine.state != .finished else { return false }
+    if case .tearingDown = machine.state { return false }
+    let stopping = failure != nil || DesktopWindowLoop.shouldStopGlobal(session: session)
+    let openingClosing = opening.map { controller.isCloseRequested(for: $0.windowID) } == true
+    if stopping || openingClosing {
+      if let opening, opening.host.windowState.isVisible { return true }
+      if let startup, !startup.isCancelled { return true }
+    }
+    if stopping {
+      if case .available = machine.state { return true }
+      return !activeSlots.isEmpty
+    }
+    if machine.state.isLive || machine.state == .available(.startup) {
+      if activeSlots.contains(where: {
+        $0.context.shouldStop
+          || ($0.workersTask == nil && $0.context.host.windowState.hasPendingCloseRequest)
+      }) {
+        return true
+      }
+    }
+    guard case .available(let mode) = machine.state else { return false }
+    if !closing.isEmpty || mode == .startup { return true }
+    return mode == .active && canExitAfterLastClose(session)
+  }
+
+  func waitForEvents(
+    previousPrimary: DesktopPrimaryIdentity?,
+    providerTimeoutCap: Int32?,
+    nativeBatchHasMore: Bool,
+    turnEpoch: UInt64?
+  ) {
+    let currentPrimary = pumpTarget
+    let input = makeTurnInput(
+      previousPrimary: previousPrimary,
+      currentPrimary: currentPrimary,
+      providerTimeoutCap: providerTimeoutCap,
+      nativeBatchHasMore: nativeBatchHasMore
+    )
+    let plan = DesktopTurnPlanner.plan(input)
+    switch plan.strategy {
+    case .stopDueToDurationExpiry:
+      controller.requestStop()
+    case .continueImmediately:
+      return
+    case .waitMainLoop(let timeout):
+      waitOnMainLoop(
+        timeoutMilliseconds: timeout,
+        shouldRecordIdleWait: plan.shouldRecordIdleWait,
+        expectedPrimary: currentPrimary?.identity,
+        turnEpoch: turnEpoch
+      )
+    case .waitPrimaryHost(let timeout):
+      guard let currentPrimary else { return }
+      if plan.shouldRecordIdleWait { session?.statsStore.incrementIdleWaits() }
+      let events = currentPrimary.host.waitEvents(timeoutMilliseconds: timeout)
+      observeQuit(currentPrimary.host)
+      deliverOrStageEvents(events, from: currentPrimary)
+    case .waitMacCocoaAppLoop(let timeout):
+      if plan.shouldRecordIdleWait { session?.statsStore.incrementIdleWaits() }
+      #if os(macOS)
+        DesktopAppRunLoop.waitAppEvents(timeoutMilliseconds: timeout)
+      #endif
+    case .waitDaemonGate(let timeout):
+      if plan.shouldRecordIdleWait { session?.statsStore.incrementIdleWaits() }
+      gate.wait(timeoutMilliseconds: timeout)
+    }
+  }
 }

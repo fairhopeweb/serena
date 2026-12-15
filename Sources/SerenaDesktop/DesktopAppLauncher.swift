@@ -176,6 +176,7 @@ public struct DesktopLaunchOptions: Sendable {
   package var onShortcutCenterReady: (@Sendable (GlobalShortcutCenter) -> Void)?
   package var appMetadata: AppMetadata?
   package var appStorageProvider: (any AppStorageProvider)?
+  package var useMockLaunchContext: Bool
 
   package init(
     preferNativeWebGPU: Bool = true,
@@ -189,7 +190,8 @@ public struct DesktopLaunchOptions: Sendable {
     displayLinkPacerFactory: (@Sendable (NativeSurfaceHandle?) -> DisplayLinkPacer)? = nil,
     onShortcutCenterReady: (@Sendable (GlobalShortcutCenter) -> Void)? = nil,
     appMetadata: AppMetadata? = nil,
-    appStorageProvider: (any AppStorageProvider)? = nil
+    appStorageProvider: (any AppStorageProvider)? = nil,
+    useMockLaunchContext: Bool = false
   ) {
     self.preferNativeWebGPU = preferNativeWebGPU
     self.visible = visible
@@ -203,6 +205,7 @@ public struct DesktopLaunchOptions: Sendable {
     self.onShortcutCenterReady = onShortcutCenterReady
     self.appMetadata = appMetadata
     self.appStorageProvider = appStorageProvider
+    self.useMockLaunchContext = useMockLaunchContext
   }
 }
 
@@ -298,7 +301,7 @@ package struct DesktopWindowHandle: Sendable {
 /// Synchronous OS Thread-0 launcher powering `App.main()` with zero server or CLI dependencies.
 public enum DesktopAppLauncher {
   /// Launches the application produced by `makeApp` synchronously on OS Thread 0.
-  /// The Cocoa pump can service main-actor work while the app factory suspends.
+  /// The desktop event loop services main-actor work while the app factory suspends.
   @available(*, noasync, message: "Launch from synchronous main on OS Thread 0.")
   public static func launch<A: App>(
     makeApp: @escaping @AppActor () async throws -> A, options: DesktopLaunchOptions = .init()

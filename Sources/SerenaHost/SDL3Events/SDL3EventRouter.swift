@@ -63,12 +63,15 @@ internal final class SDL3EventRouter: Sendable {
   static let defaultMaxInboxPerWindow = 4_096
   static let defaultMaxDrainBatch = 4_096
 
+  internal typealias EvictionDispatch = (@Sendable (SDL3DecodedEvent) -> Void, SDL3DecodedEvent)
+
   private struct WindowEntry: Sendable {
     var inbox: [SDL3DecodedEvent] = []
     var headIndex = 0
     var overflowQuit: SDL3DecodedEvent?
     var overflowCloseRequested: SDL3DecodedEvent?
     var onWake: (@Sendable () -> Void)?
+    var onEvict: (@Sendable (SDL3DecodedEvent) -> Void)?
 
     var stickyCount: Int {
       (overflowQuit != nil ? 1 : 0) + (overflowCloseRequested != nil ? 1 : 0)
@@ -82,15 +85,23 @@ internal final class SDL3EventRouter: Sendable {
       overflowQuit == nil && overflowCloseRequested == nil && headIndex >= inbox.count
     }
 
-    mutating func enqueue(_ event: SDL3DecodedEvent, maxCapacity: Int) {
+    mutating func enqueue(
+      _ event: SDL3DecodedEvent,
+      maxCapacity: Int,
+      evictions: inout [EvictionDispatch]
+    ) {
       guard maxCapacity > 0 else { return }
       while (inbox.count - headIndex) + stickyCount >= maxCapacity && headIndex < inbox.count {
         let evicted = inbox[headIndex]
         headIndex += 1
-        preserveIfCritical(evicted)
+        if !preserveIfCritical(evicted), let onEvict {
+          evictions.append((onEvict, evicted))
+        }
       }
       if (inbox.count - headIndex) + stickyCount >= maxCapacity {
-        preserveIfCritical(event)
+        if !preserveIfCritical(event), let onEvict {
+          evictions.append((onEvict, event))
+        }
         return
       }
       inbox.append(event)
@@ -128,18 +139,23 @@ internal final class SDL3EventRouter: Sendable {
       return output
     }
 
-    private mutating func preserveIfCritical(_ event: SDL3DecodedEvent) {
+    @discardableResult
+    private mutating func preserveIfCritical(_ event: SDL3DecodedEvent) -> Bool {
       switch event {
       case .quit:
         if overflowQuit == nil {
           overflowQuit = event
+          return true
         }
+        return false
       case .windowCloseRequested:
         if overflowCloseRequested == nil {
           overflowCloseRequested = event
+          return true
         }
+        return false
       default:
-        break
+        return false
       }
     }
   }
@@ -156,11 +172,16 @@ internal final class SDL3EventRouter: Sendable {
     self.state = Mutex(RouterState())
   }
 
-  /// Registers a live SDL3 window ID with a bounded inbox and optional peer-wake callback.
-  func register(windowID: UInt32, onWake: (@Sendable () -> Void)? = nil) {
+  /// Registers a live SDL3 window ID with a bounded inbox and optional peer-wake / eviction
+  /// callbacks invoked strictly outside the router lock.
+  func register(
+    windowID: UInt32,
+    onWake: (@Sendable () -> Void)? = nil,
+    onEvict: (@Sendable (SDL3DecodedEvent) -> Void)? = nil
+  ) {
     guard windowID != 0 else { return }
     state.withLock { current in
-      current.entries[windowID] = WindowEntry(onWake: onWake)
+      current.entries[windowID] = WindowEntry(onWake: onWake, onEvict: onEvict)
     }
   }
 
@@ -184,6 +205,16 @@ internal final class SDL3EventRouter: Sendable {
     state.withLock { $0.entries[windowID]?.count ?? 0 }
   }
 
+  /// Returns whether any registered window (optionally excluding `excludedWindowID`) currently
+  /// has buffered events in its router inbox.
+  func hasAnyBufferedEvents(excluding excludedWindowID: UInt32 = 0) -> Bool {
+    state.withLock { current in
+      current.entries.contains { id, entry in
+        id != excludedWindowID && !entry.isEmpty
+      }
+    }
+  }
+
   /// Drains up to `maxCount` previously routed events from `windowID`'s inbox in FIFO order.
   func drainInbox(
     forWindowID windowID: UInt32,
@@ -196,14 +227,16 @@ internal final class SDL3EventRouter: Sendable {
   }
 
   /// Routes a single decoded event into the matching window inbox (or all live inboxes for global
-  /// events) and invokes affected windows' `onWake` callbacks outside the lock.
+  /// events) and invokes affected windows' eviction and `onWake` callbacks outside the lock.
   func routeDecoded(_ event: SDL3DecodedEvent) {
-    let wakes = state.withLock { current -> [@Sendable () -> Void] in
+    let (wakes, evictions) = state.withLock {
+      current -> ([@Sendable () -> Void], [EvictionDispatch]) in
       var wokenIDs: Set<UInt32> = []
       var callbacks: [@Sendable () -> Void] = []
+      var dropped: [EvictionDispatch] = []
       switch event.routeTarget {
       case .ignore:
-        return []
+        return ([], [])
       case .broadcast:
         let allIDs = Array(current.entries.keys)
         for targetID in allIDs {
@@ -213,6 +246,7 @@ internal final class SDL3EventRouter: Sendable {
             maxInboxPerWindow: maxInboxPerWindow,
             wokenIDs: &wokenIDs,
             wakes: &callbacks,
+            evictions: &dropped,
             state: &current
           )
         }
@@ -224,15 +258,62 @@ internal final class SDL3EventRouter: Sendable {
             maxInboxPerWindow: maxInboxPerWindow,
             wokenIDs: &wokenIDs,
             wakes: &callbacks,
+            evictions: &dropped,
             state: &current
           )
         }
       }
-      return callbacks
+      return (callbacks, dropped)
+    }
+    for (onEvict, evicted) in evictions {
+      onEvict(evicted)
     }
     for wake in wakes {
       wake()
     }
+  }
+}
+
+extension SDL3EventRouter {
+  /// Drains `pollEvent` up to `maxBatch` (optionally preceded by `firstEvent`), routes events
+  /// across registered windows, and returns both the events targeting `forWindowID` and the
+  /// exact count of raw events drained (including peer-routed, ignored, and sentinel events).
+  func drainAndRouteCounted(
+    forWindowID windowID: UInt32,
+    firstEvent: SDL3DecodedEvent? = nil,
+    maxBatch: Int = defaultMaxDrainBatch,
+    shouldContinue: () -> Bool = { true },
+    pollEvent: () -> SDL3DecodedEvent?
+  ) -> (events: [SDL3DecodedEvent], rawDrained: Int) {
+    var polled: [SDL3DecodedEvent] = []
+    if let firstEvent {
+      polled.append(firstEvent)
+    }
+    let limit = max(maxBatch, 0)
+    while polled.count < limit && shouldContinue(), let next = pollEvent() {
+      polled.append(next)
+    }
+    let routed = routePolledBatch(polled, forWindowID: windowID)
+    return (events: routed, rawDrained: polled.count)
+  }
+
+  /// Drains `SDL_PollEvent` up to `maxBatch` (optionally preceded by `firstEvent`), routes events
+  /// across registered windows, and returns both the events targeting `forWindowID` and the exact
+  /// raw SDL event count drained.
+  func drainAndRouteCounted(
+    driver: SDL3Driver,
+    forWindowID windowID: UInt32,
+    firstEvent: SDL3DecodedEvent? = nil,
+    maxBatch: Int = defaultMaxDrainBatch,
+    shouldContinue: () -> Bool = { true }
+  ) -> (events: [SDL3DecodedEvent], rawDrained: Int) {
+    drainAndRouteCounted(
+      forWindowID: windowID,
+      firstEvent: firstEvent,
+      maxBatch: maxBatch,
+      shouldContinue: shouldContinue,
+      pollEvent: { driver.pollEvent() }
+    )
   }
 
   /// Drains `SDL_PollEvent` once (optionally preceded by `firstEvent` from `SDL_WaitEventTimeout`),
@@ -245,15 +326,13 @@ internal final class SDL3EventRouter: Sendable {
     maxBatch: Int = defaultMaxDrainBatch,
     shouldContinue: () -> Bool = { true }
   ) -> [SDL3DecodedEvent] {
-    var polled: [SDL3DecodedEvent] = []
-    if let firstEvent {
-      polled.append(firstEvent)
-    }
-    let limit = max(maxBatch, 0)
-    while polled.count < limit && shouldContinue(), let next = driver.pollEvent() {
-      polled.append(next)
-    }
-    return routePolledBatch(polled, forWindowID: windowID)
+    drainAndRouteCounted(
+      driver: driver,
+      forWindowID: windowID,
+      firstEvent: firstEvent,
+      maxBatch: maxBatch,
+      shouldContinue: shouldContinue
+    ).events
   }
 
   /// Routes a pre-decoded batch as if drained on behalf of `windowID`, returning events for
@@ -262,11 +341,12 @@ internal final class SDL3EventRouter: Sendable {
     _ polled: [SDL3DecodedEvent],
     forWindowID windowID: UInt32
   ) -> [SDL3DecodedEvent] {
-    let (result, wakes) = state.withLock {
-      current -> ([SDL3DecodedEvent], [@Sendable () -> Void]) in
+    let (result, wakes, evictions) = state.withLock {
+      current -> ([SDL3DecodedEvent], [@Sendable () -> Void], [EvictionDispatch]) in
       var direct: [SDL3DecodedEvent] = []
       var wokenIDs: Set<UInt32> = []
       var callbacks: [@Sendable () -> Void] = []
+      var dropped: [EvictionDispatch] = []
       let callerRegistered = current.entries[windowID] != nil
       if callerRegistered {
         let pendingCount = current.entries[windowID]?.count ?? 0
@@ -282,10 +362,14 @@ internal final class SDL3EventRouter: Sendable {
           direct: &direct,
           wokenIDs: &wokenIDs,
           wakes: &callbacks,
+          evictions: &dropped,
           state: &current
         )
       }
-      return (direct, callbacks)
+      return (direct, callbacks, dropped)
+    }
+    for (onEvict, evicted) in evictions {
+      onEvict(evicted)
     }
     for wake in wakes {
       wake()
@@ -301,6 +385,7 @@ internal final class SDL3EventRouter: Sendable {
     direct: inout [SDL3DecodedEvent],
     wokenIDs: inout Set<UInt32>,
     wakes: inout [@Sendable () -> Void],
+    evictions: inout [EvictionDispatch],
     state: inout RouterState
   ) {
     switch event.routeTarget {
@@ -318,6 +403,7 @@ internal final class SDL3EventRouter: Sendable {
           maxInboxPerWindow: maxInboxPerWindow,
           wokenIDs: &wokenIDs,
           wakes: &wakes,
+          evictions: &evictions,
           state: &state
         )
       }
@@ -333,6 +419,7 @@ internal final class SDL3EventRouter: Sendable {
           maxInboxPerWindow: maxInboxPerWindow,
           wokenIDs: &wokenIDs,
           wakes: &wakes,
+          evictions: &evictions,
           state: &state
         )
       }
@@ -345,9 +432,14 @@ internal final class SDL3EventRouter: Sendable {
     maxInboxPerWindow: Int,
     wokenIDs: inout Set<UInt32>,
     wakes: inout [@Sendable () -> Void],
+    evictions: inout [EvictionDispatch],
     state: inout RouterState
   ) {
-    state.entries[targetID]?.enqueue(event, maxCapacity: maxInboxPerWindow)
+    state.entries[targetID]?.enqueue(
+      event,
+      maxCapacity: maxInboxPerWindow,
+      evictions: &evictions
+    )
     if wokenIDs.insert(targetID).inserted, let cb = state.entries[targetID]?.onWake {
       wakes.append(cb)
     }

@@ -89,6 +89,33 @@ struct LinuxRuntimePackagingTests {
   }
 
   #if os(Linux)
+    private static func dynamicTarballFixture(
+      for mode: String
+    ) -> (source: String, options: [String]) {
+      switch mode {
+      case "overlay":
+        return ("import Dispatch\nprint(DispatchTime.now().uptimeNanoseconds > 0)", [])
+      case "foundation":
+        return (
+          """
+          import Dispatch
+          import Foundation
+          import Synchronization
+          let ran = Mutex(false)
+          DispatchQueue.main.async { ran.withLock { $0 = true } }
+          _ = RunLoop.main.run(mode: .default, before: Date())
+          print(ran.withLock { $0 })
+          """, []
+        )
+      default:
+        return (
+          """
+          @main struct Main { static func main() async { print(true) } }
+          """, ["-parse-as-library"]
+        )
+      }
+    }
+
     @Test("Installed binaries must find the staged Swift libraries without AppRun")
     func installedRuntimeLookup() async throws {
       let root = PackageFileSystem.makeTemporaryPath(in: "/tmp", prefix: "installed-runtime")
@@ -126,21 +153,18 @@ struct LinuxRuntimePackagingTests {
       #expect(installed.bundleRelativeDependencies.count == copied.count)
     }
 
-    @Test("Extract and run a dynamic Swift tarball", arguments: [false, true])
-    func dynamicTarball(overlay: Bool) async throws {
+    @Test(
+      "Extract and run a dynamic Swift tarball",
+      arguments: ["concurrency", "overlay", "foundation"]
+    )
+    func dynamicTarball(mode: String) async throws {
       let root = PackageFileSystem.makeTemporaryPath(in: "/tmp", prefix: "runtime-test")
       try PackageFileSystem.createDirectory(at: root)
       defer { try? PackageFileSystem.removeItemIfExists(at: root) }
-      let source =
-        overlay
-        ? "import Dispatch\nprint(DispatchTime.now().uptimeNanoseconds > 0)"
-        : """
-        @main struct Main { static func main() async { print(true) } }
-        """
-      try PackageFileSystem.writeUTF8(source, to: "\(root)/probe.swift")
-      let options = overlay ? [] : ["-parse-as-library"]
+      let fixture = Self.dynamicTarballFixture(for: mode)
+      try PackageFileSystem.writeUTF8(fixture.source, to: "\(root)/probe.swift")
       _ = try await PackageCommandRunner.run(
-        "swiftc", arguments: options + ["\(root)/probe.swift", "-o", "\(root)/Probe"]
+        "swiftc", arguments: fixture.options + ["\(root)/probe.swift", "-o", "\(root)/Probe"]
       )
       let result = try await AppPackager.package(
         PackageOptions(
@@ -149,7 +173,13 @@ struct LinuxRuntimePackagingTests {
         )
       )
       #expect(result.verified && result.auditReport?.isPure == true)
-      #expect(result.embeddedLibraries.contains("libswiftDispatch.so") == overlay)
+      #expect(result.embeddedLibraries.contains("libswiftDispatch.so") == (mode != "concurrency"))
+      #expect(result.embeddedLibraries.contains("libFoundation.so") == (mode == "foundation"))
+      #expect(
+        result.embeddedLibraries.contains("libFoundationInternationalization.so")
+          == (mode == "foundation")
+      )
+      #expect(result.embeddedLibraries.contains("lib_FoundationICU.so") == (mode == "foundation"))
       #expect(result.embeddedLibraries.contains("libBlocksRuntime.so"))
       #expect(result.embeddedLibraries.contains("libdispatch.so"))
       _ = try await PackageCommandRunner.run(

@@ -94,6 +94,7 @@ package final class SDL3MacScrollBridge: Sendable {
       return old
     }
     existing?.uninstall()
+    orderedInput.clearOnClose()
   }
 
   // MARK: - Pure Sample Translation

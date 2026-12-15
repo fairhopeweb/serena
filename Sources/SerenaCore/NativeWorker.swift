@@ -39,9 +39,27 @@ package final class NativeWorker: @unchecked Sendable {
     }
   }
 
+  private static let activeWorkerThreadIDs = Mutex<Set<UInt64>>([])
+
+  /// Returns `true` when the calling OS thread is a `NativeWorker` thread spawned by Serena.
+  package static var isManagedWorkerThread: Bool {
+    let tid = currentThreadID
+    guard tid != 0 else { return false }
+    return activeWorkerThreadIDs.withLock { $0.contains(tid) }
+  }
+
   /// `body` can begin before this initializer returns. Publish owner state under its own lock.
   package init?(name: String, body: @escaping @Sendable () -> Void) {
     let entry = Entry {
+      let tid = NativeWorker.currentThreadID
+      if tid != 0 {
+        NativeWorker.activeWorkerThreadIDs.withLock { _ = $0.insert(tid) }
+      }
+      defer {
+        if tid != 0 {
+          NativeWorker.activeWorkerThreadIDs.withLock { _ = $0.remove(tid) }
+        }
+      }
       NativeWorker.setCurrentThreadName(name)
       body()
     }

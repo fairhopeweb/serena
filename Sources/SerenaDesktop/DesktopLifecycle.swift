@@ -35,11 +35,16 @@ extension DesktopAppLauncher {
     resolve: @escaping @Sendable () async throws -> DesktopLaunchPlan<Output>
   ) throws -> Output {
     try DesktopWindowLoop.validateOptions(options)
+    let nativeSession =
+      !options.useMockLaunchContext && MainThreadAwaiter.canBlockForLaunch(nativeWindow: true)
+    let mainLoop = try makeNativeMainLoopIfNeeded(nativeSession: nativeSession)
+    defer { mainLoop?.shutdown() }
     SerenaGPUBackend.registerAsDefaultPipelineBackend()
     DesktopOSDrivers.registerDefaultFactories()
     let loop = DesktopLifecycle<Output>(
       options: options, controller: controller, windowFactory: windowFactory,
-      accessKitDriverFactory: accessKitDriverFactory)
+      accessKitDriverFactory: accessKitDriverFactory, nativeSession: nativeSession,
+      mainLoop: mainLoop)
     return try MainThreadBridge.withSession(loop.commands, nativeSession: loop.nativeSession) {
       try loop.run(resolve)
     }
@@ -55,8 +60,9 @@ internal final class DesktopLifecycle<Output: Sendable> {
   let controller: DesktopAppController
   let windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)?
   let accessKitDriverFactory: (@Sendable () -> AccessKitLiveDriver?)?
-  let nativeSession = MainThreadAwaiter.canBlockForLaunch(nativeWindow: true)
-  let commands: DesktopThreadCommands<Output>
+  let nativeSession: Bool
+  let mainLoop: (any DesktopMainLoopOwner)?
+  let commands = DesktopThreadCommands<Output>()
   private let launchURLBridge: MacOpenURLBridge?
   private let useLiveOSDrivers: Bool
   let gate = DaemonWakeGate()
@@ -78,19 +84,25 @@ internal final class DesktopLifecycle<Output: Sendable> {
   var draining: [DesktopWindowSlot] = []
   var panelRequests: ArraySlice<PanelControlRequest> = []
   var openRequests: ArraySlice<PendingOpenWindowRequest> = []
+  var nextHostGeneration: UInt64 = 0
+  var registeredDisplaySources: [ObjectIdentifier: RegisteredDisplaySource] = [:]
+  var deferredCloseHosts: [any LiveWindowHost] = []
+  var deferredLeaseReleaseHosts: [any DesktopDisplaySourceHost] = []
+  var retirementInitiatedThisTurn = false
+  var mainLoopUnavailable = false
 
   init(
     options: DesktopLaunchOptions, controller: DesktopAppController,
     windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)?,
     accessKitDriverFactory: (@Sendable () -> AccessKitLiveDriver?)?,
-    launchURLBridge: MacOpenURLBridge? = nil
+    launchURLBridge: MacOpenURLBridge? = nil,
+    nativeSession: Bool? = nil,
+    mainLoop: (any DesktopMainLoopOwner)? = nil
   ) {
-    #if os(macOS)
-      commands = DesktopThreadCommands(allowsSuspension: true)
-    #else
-      // Dedicated test shells leave the Swift main executor available on its own thread.
-      commands = DesktopThreadCommands(allowsSuspension: !nativeSession)
-    #endif
+    self.nativeSession =
+      nativeSession
+      ?? (!options.useMockLaunchContext && MainThreadAwaiter.canBlockForLaunch(nativeWindow: true))
+    self.mainLoop = mainLoop
     useLiveOSDrivers =
       options.videoDriverOverride == nil && windowFactory == nil
       && options.trayDriverFactory == nil && options.shortcutDriverFactory == nil
@@ -105,6 +117,8 @@ internal final class DesktopLifecycle<Output: Sendable> {
     throws -> Output
   {
     defer {
+      commands.abortPendingForShutdown()
+      cleanupMainLoopOnExit()
       application?.shutdown()
       launchURLBridge?.uninstall()
       controller.detach()
@@ -113,10 +127,11 @@ internal final class DesktopLifecycle<Output: Sendable> {
     guard case .one(.resolve(let token)) = machine.send(.launch) else {
       throw DesktopAppError.invalidConfiguration("Desktop session has already started")
     }
+    installMainLoopIntegrationIfNeeded()
     // The first Cocoa wait can deliver kAEGetURL before the catalog and its schemes exist.
     // Share the bounded native inbox with the shell and defer validation until resolution.
     launchURLBridge?.install { [commands] in commands.wake.wake() }
-    controller.attach(wakeHandle: commands.wake)
+    attachControllerToSessionWake()
     startup = Task(priority: .userInitiated) { [commands] in
       do {
         let plan = try await resolve()
@@ -126,18 +141,74 @@ internal final class DesktopLifecycle<Output: Sendable> {
       }
     }
     while true {
-      let primary = pumpTarget
-      commands.wake.setPrimary(primary?.host.wakeHandle ?? idleWakeHandle)
-      for command in commands.drain() { command(self) }
-      if let outcome, commands.finish() { return try outcome.get() }
-      if let session {
-        advance(session)
-      } else if controller.isStopRequested {
-        startup?.cancel()
+      if let result = executeFairDesktopTurn() {
+        return try result.get()
       }
-      // After a handoff, re-check every queue under the new primary before sleeping.
-      if primary?.windowID != pumpTarget?.windowID { continue }
-      waitForEvents(primary)
+    }
+  }
+
+  private func executeFairDesktopTurn() -> Result<Output, any Error>? {
+    let initialPrimary = pumpTarget
+    let initialIdentity = initialPrimary?.identity
+    retirementInitiatedThisTurn = false
+
+    publishActiveWakeDestination(initialPrimary)
+    if let mainLoop, !mainLoopUnavailable {
+      if case .modeUnavailable = mainLoop.serviceReadyMainJobs() {
+        handleMainLoopModeUnavailable()
+      }
+    }
+    let turnEpoch =
+      (mainLoop != nil && !mainLoopUnavailable)
+      ? mainLoop?.captureEpochAndConsumeReasons().epoch : nil
+    for command in commands.drainSlice(maxCount: DesktopTurnPlanner.defaultCommandSliceLimit) {
+      command(self)
+    }
+    closeDeferredHostsIfReady()
+    if let session {
+      advance(session)
+    } else if controller.isStopRequested {
+      startup?.cancel()
+    }
+    closeDeferredHostsIfReady()
+
+    let providerTimeoutCap = serviceDueProviders()
+    if mainLoopUnavailable {
+      if let outcome {
+        closeDeferredHostsIfReady()
+        return outcome
+      }
+      if !commands.hasQueuedCommands {
+        gate.wait(timeoutMilliseconds: -1)
+      }
+      return nil
+    }
+    if let outcome, commands.finish(), !hasPendingRetirements {
+      closeDeferredHostsIfReady()
+      return outcome
+    }
+
+    var nativeBatchHasMore = false
+    if mainLoop != nil {
+      nativeBatchHasMore = drainNativeEventBatch(expectedPrimary: initialIdentity)
+      closeDeferredHostsIfReady()
+    }
+    waitForEvents(
+      previousPrimary: initialIdentity,
+      providerTimeoutCap: providerTimeoutCap,
+      nativeBatchHasMore: nativeBatchHasMore,
+      turnEpoch: turnEpoch
+    )
+    return nil
+  }
+
+  private func publishActiveWakeDestination(_ primary: PumpTarget?) {
+    if mainLoopUnavailable {
+      commands.wake.setPrimary(gate)
+    } else if let mainLoop {
+      commands.wake.setPrimary(MainLoopReasonWakeHandle(sink: mainLoop.wakeSink, reason: .command))
+    } else {
+      commands.wake.setPrimary(primary?.host.wakeHandle ?? idleWakeHandle)
     }
   }
 
@@ -166,9 +237,23 @@ internal final class DesktopLifecycle<Output: Sendable> {
       }
       let hosts: [Entry]
       do {
-        hosts = try DesktopWindowLoop.openAllHostsOnMainThread(
+        let rawHosts = try DesktopWindowLoop.openAllHostsOnMainThread(
           descriptors: descriptors, usedIDs: &usedIDs, options: options, hooks: plan.hooks,
           windowFactory: windowFactory)
+        hosts = rawHosts.map {
+          Entry(
+            descriptor: $0.descriptor, windowID: $0.windowID, host: $0.host,
+            hostGeneration: allocateHostGeneration())
+        }
+        do {
+          try registerInitialHosts(hosts)
+        } catch {
+          for entry in hosts.reversed() {
+            closeHostSafely(entry.host)
+            usedIDs.remove(entry.windowID)
+          }
+          throw error
+        }
       } catch {
         shell.shutdown()
         throw error
@@ -183,7 +268,7 @@ internal final class DesktopLifecycle<Output: Sendable> {
       installApplication(session, hosts: hosts)
       clock.reset()
       let registry = session.channelRegistry
-      controller.attach(wakeHandle: commands.wake) { registry.finishAll() }
+      attachControllerToSessionWake { registry.finishAll() }
     } catch {
       outcome = .failure(error)
     }
@@ -239,7 +324,7 @@ internal final class DesktopLifecycle<Output: Sendable> {
     }
   }
 
-  private func canExitAfterLastClose(_ session: Session) -> Bool {
+  func canExitAfterLastClose(_ session: Session) -> Bool {
     activeSlots.isEmpty && opening == nil && !session.daemon.keepsRunning
       && !session.openWindowQueue.hasPending && openRequests.isEmpty
       && !session.daemon.panelQueue.hasPending && panelRequests.isEmpty
@@ -401,13 +486,13 @@ extension DesktopLifecycle {
       slot.context.a11yBridge?.teardown(recording: session.statsStore)
     }
     if machine.state == .finished {
-      for entry in initialHosts.reversed() { entry.host.close() }
+      for entry in initialHosts.reversed() { closeHostSafely(entry.host) }
       initialHosts = []
     }
     for slot in draining {
       let context = slot.context
       if slot.isTextInputActive { context.host.stopTextInput() }
-      context.host.close()
+      closeHostSafely(context.host)
       controller.clearCloseRequest(for: context.windowID)
       usedIDs.remove(context.windowID)
     }

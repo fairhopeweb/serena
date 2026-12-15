@@ -80,6 +80,8 @@ internal typealias SerenaSDLProcGetWindowPosition =
   ) -> Bool
 internal typealias SerenaSDLProcSetWindowFullscreen =
   @convention(c) (UnsafeMutableRawPointer?, Bool) -> Bool
+internal typealias SerenaSDLProcHasEvents =
+  @convention(c) (UInt32, UInt32) -> Bool
 
 /// `@safe` ref-counted leaf owning either a dynamically opened `libSDL3` handle via
 /// `SerenaCore.DynamicLibrary` or a statically linked bundled `libSDL3.a` proc-table bridge.
@@ -201,6 +203,7 @@ internal struct SDL3NativeProcs: Sendable {
   let setWindowPosition: SerenaSDLProcSetWindowPosition?
   let getWindowPosition: SerenaSDLProcGetWindowPosition?
   let setWindowFullscreen: SerenaSDLProcSetWindowFullscreen?
+  let hasEvents: SerenaSDLProcHasEvents?
 
   static func load(from box: SDL3LibraryBox) throws(SDL3HostError) -> Self {
     let core = try loadCoreProcs(from: box)
@@ -263,7 +266,8 @@ internal struct SDL3NativeProcs: Sendable {
       setWindowSize: box.loadSymbol("SDL_SetWindowSize"),
       setWindowPosition: box.loadSymbol("SDL_SetWindowPosition"),
       getWindowPosition: box.loadSymbol("SDL_GetWindowPosition"),
-      setWindowFullscreen: box.loadSymbol("SDL_SetWindowFullscreen")
+      setWindowFullscreen: box.loadSymbol("SDL_SetWindowFullscreen"),
+      hasEvents: box.loadSymbol("SDL_HasEvents")
     )
   }
 

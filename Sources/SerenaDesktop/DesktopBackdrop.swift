@@ -90,6 +90,14 @@ internal final class DesktopBackdrop: Sendable {
 
   var initialTransparency: Bool { storage.withLock { $0.current?.transparent ?? false } }
 
+  var hasPending: Bool {
+    storage.withLock { state in
+      guard state.current == nil else { return false }
+      if case .applying = state.installation { return false }
+      return true
+    }
+  }
+
   func request(_ material: BehindWindowMaterial, mask: BackdropMask?) {
     storage.withLock {
       $0.requested.material = Request.sanitized(material)

@@ -295,17 +295,6 @@ extension DesktopWindowLoop {
     return false
   }
 
-  internal static func resolveWaitTimeout(session: SessionState) -> Int32? {
-    guard let maxDuration = session.options.maxDurationSeconds else { return -1 }
-    let remaining = maxDuration - session.elapsedSeconds()
-    guard remaining > 0 else { return nil }
-    let rawMillis = (remaining * 1000.0).rounded(.up)
-    if !rawMillis.isFinite || rawMillis >= Double(Int32.max) {
-      return Int32.max
-    }
-    return Int32(max(rawMillis, 1.0))
-  }
-
   private static func findPanelSlot(
     id: String,
     in slots: [DesktopWindowSlot]

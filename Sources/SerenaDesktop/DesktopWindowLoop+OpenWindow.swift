@@ -7,35 +7,6 @@ internal import SerenaRuntime
 internal import SerenaUI
 private import Synchronization
 
-internal final class DesktopErrorBox: Sendable {
-  private struct State: Sendable {
-    var error: (any Error)?
-    var teardownStarted: Bool = false
-  }
-
-  private let storage = Mutex(State())
-
-  internal func markTeardownStarted() {
-    storage.withLock { $0.teardownStarted = true }
-  }
-
-  internal func storeError(_ error: any Error) {
-    if error is CancellationError { return }
-    storage.withLock { current in
-      guard !current.teardownStarted, current.error == nil else { return }
-      current.error = error
-    }
-  }
-
-  internal func take() -> (any Error)? {
-    storage.withLock { current in
-      let existing = current.error
-      current.error = nil
-      return existing
-    }
-  }
-}
-
 extension DesktopWindowLoop {
   internal final class SessionClock: Sendable {
     private let clock = ContinuousClock()
@@ -396,6 +367,7 @@ extension DesktopLifecycle {
   /// A panel request that opens a new host is a FIFO barrier. Frame, input-region and
   /// visibility changes behind it apply only after that panel finishes bootstrap.
   func processRequests(_ session: Session) {
+    guard !hasPendingHostClosures else { return }
     if panelRequests.isEmpty { panelRequests = session.daemon.panelQueue.drain()[...] }
     while let request = panelRequests.popFirst() {
       if let id = DesktopWindowLoop.processPanelRequest(
@@ -437,13 +409,14 @@ extension DesktopLifecycle {
       root = nil
     }
     do {
-      let host = try DesktopWindowLoop.openHostForDescriptor(
-        descriptor, options: options, windowFactory: windowFactory)
+      let host = try openAndRegisterHost(for: descriptor)
       let id = DesktopWindowLoop.allocateUniqueWindowID(descriptor.id, used: &usedIDs)
       session.statsStore.incrementWindowsOpened()
       open(
-        Entry(descriptor: descriptor, windowID: id, host: host), session: session,
-        root: root, reveal: reveal)
+        Entry(
+          descriptor: descriptor, windowID: id, host: host,
+          hostGeneration: allocateHostGeneration()),
+        session: session, root: root, reveal: reveal)
     } catch {
       failure = error
       controller.requestStop()
@@ -456,8 +429,8 @@ extension DesktopLifecycle {
     guard case .one(.open(let token)) = machine.send(.open) else { return }
     opening = entry
     DesktopWindowLoop.prepareSingleWindowSlot(
-      descriptor: entry.descriptor, windowID: entry.windowID, host: entry.host,
-      makeRootOverride: root, session: session
+      descriptor: entry.descriptor, windowID: entry.windowID, hostGeneration: entry.hostGeneration,
+      host: entry.host, makeRootOverride: root, session: session
     ) { [commands] context, hardware in
       commands.enqueue {
         $0.bootstrap(context, hardware: hardware, reveal: reveal, token: token, session: session)

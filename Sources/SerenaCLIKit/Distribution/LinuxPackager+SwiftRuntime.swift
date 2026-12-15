@@ -36,15 +36,43 @@ extension LinuxPackager {
     binary: String, candidates: [String: String], destination: String
   ) async throws(PackageError) -> [String] {
     let roots = try await Self.runtimeDirectories()
-    var pending = [(importer: String?.none, path: binary)]
-    var copied: Set<String> = []
-    while let (importer, path) = pending.popLast() {
+    return try await Self.stageSwiftRuntime(
+      binary: binary, candidates: candidates, destination: destination, runtimeRoots: roots
+    ) { path async throws(PackageError) in
       let output = try await PackageCommandRunner.run(
         "readelf", arguments: ["--wide", "--dynamic", path], environmentOverrides: ["LC_ALL": "C"]
       )
-      let imports = try Self.swiftRuntimeImports(from: output.stdout, importer: importer)
+      return output.stdout
+    }
+  }
+
+  internal static func stageSwiftRuntime(
+    binary: String, candidates: [String: String], destination: String,
+    runtimeRoots: [String],
+    inspect: (String) async throws(PackageError) -> String
+  ) async throws(PackageError) -> [String] {
+    var pending = [(importer: String?.none, path: binary)]
+    var copied: Set<String> = []
+    var directDispatch = false
+    var directOverlay = false
+    var directFoundation = false
+    var overlayImportsDispatch = false
+    var foundationImportsDispatch = false
+    while let (importer, path) = pending.popLast() {
+      let stdout = try await inspect(path)
+      let imports = try Self.swiftRuntimeImports(from: stdout, importer: importer)
+      if importer == nil {
+        directDispatch = imports.contains("libdispatch.so")
+        directOverlay = imports.contains("libswiftDispatch.so")
+        directFoundation = imports.contains("libFoundation.so")
+      } else if importer == "libswiftDispatch.so", imports.contains("libdispatch.so") {
+        overlayImportsDispatch = true
+      } else if importer == "libFoundation.so", imports.contains("libdispatch.so") {
+        foundationImportsDispatch = true
+      }
       for name in imports where copied.insert(name).inserted {
-        guard let source = candidates[name], roots.contains(where: { source == "\($0)/\(name)" }),
+        guard let source = candidates[name],
+          runtimeRoots.contains(where: { source == "\($0)/\(name)" }),
           let attributes = try? FileManager.default.attributesOfItem(atPath: source),
           attributes[.type] as? FileAttributeType == .typeRegular
         else {
@@ -54,6 +82,14 @@ extension LinuxPackager {
         let dest = PackageFileSystem.joinPath(destination, name)
         try PackageFileSystem.copyRegularFileFollowingSymlinks(from: source, to: dest)
         pending.append((name, dest))
+      }
+    }
+    if directDispatch {
+      let authorized =
+        (directOverlay && overlayImportsDispatch)
+        || (directFoundation && foundationImportsDispatch)
+      guard authorized else {
+        throw .auditFailed(violations: ["\(binary) imports libdispatch.so"])
       }
     }
     let unexplained = Set(candidates.keys).subtracting(copied)
@@ -78,13 +114,30 @@ extension LinuxPackager {
     guard !imports.isEmpty else {
       throw .verificationFailed(reason: "No ELF imports recognized for \(importer ?? "executable")")
     }
-    // Swift imports the C library directly alongside its overlay. Without that pairing only
-    // the toolchain's concurrency runtime and overlay can request it.
-    let pairedOverlay = importer == nil && imports.contains("libswiftDispatch.so")
-    if imports.contains("libdispatch.so"), !pairedOverlay,
-      importer != "libswift_Concurrency.so", importer != "libswiftDispatch.so"
-    {
-      throw .auditFailed(violations: ["\(importer ?? "executable") imports libdispatch.so"])
+    // Enforce measured ELF provenance edges for Dispatch and full Foundation runtime graphs.
+    let directOverlay = importer == nil && imports.contains("libswiftDispatch.so")
+    let directFoundation = importer == nil && imports.contains("libFoundation.so")
+    let allowedEdges: [String: Bool] = [
+      "libFoundation.so": importer == nil,
+      "libFoundationInternationalization.so":
+        directFoundation || importer == "libFoundation.so",
+      "lib_FoundationICU.so":
+        importer == "libFoundation.so" || importer == "libFoundationInternationalization.so",
+      "libdispatch.so":
+        directOverlay || directFoundation
+        || importer == "libswift_Concurrency.so"
+        || importer == "libswiftDispatch.so"
+        || importer == "libFoundation.so",
+    ]
+    for name in imports {
+      if DynamicDependencyAudit.isRuntimeFamily(name),
+        !DynamicDependencyAudit.isLinuxSwiftRuntime(name)
+      {
+        throw .auditFailed(violations: ["\(importer ?? "executable") imports \(name)"])
+      }
+      if let permitted = allowedEdges[name], !permitted {
+        throw .auditFailed(violations: ["\(importer ?? "executable") imports \(name)"])
+      }
     }
     return imports.filter(DynamicDependencyAudit.isLinuxSwiftRuntime)
   }

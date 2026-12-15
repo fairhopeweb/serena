@@ -63,12 +63,15 @@ Serena is pre-1.0 and has no compatibility obligations. Prefer clean architectur
 
 1. **Portable Swift and explicit platform boundaries**: Prefer Swift concurrency, `Synchronization`,
    `Observation`, Swift System, and the Swift server libraries. Use `FoundationEssentials` under
-   `#if canImport(FoundationEssentials)` with `Foundation` only in the fallback branch. Restrict
+   `#if canImport(FoundationEssentials)` with `Foundation` only in the fallback branch, except in
+   approved non-Apple leaf files under `SerenaMainLoop` where `private import Foundation` drives
+   `RunLoop.main` for `@MainActor` progress on Linux and Windows. Restrict
    `FoundationInternationalization` to opt-in `SerenaI18n`. Keep Dispatch out of app and view code.
    Use `private` or `internal` imports under `#if canImport(Dispatch)` only at the blocking I/O
-   boundary in `SerenaCore`, the headless CLI entry point in `SerenaAppTooling`, and designated
-   Apple leaf targets. A serial queue doesn't guarantee thread affinity. Verify runtime dependencies
-   on each desktop platform before widening the policy.
+   boundary in `SerenaCore`, the headless CLI entry point in `SerenaAppTooling`, designated
+   non-Apple leaf files in `SerenaMainLoop`, and designated Apple leaf targets. A serial queue
+   doesn't guarantee thread affinity. Verify runtime dependencies on each desktop platform before
+   widening the policy.
    Keep Apple types out of public and package signatures. Guard Apple frameworks in `SerenaMetal`
    (Metal, QuartzCore, CoreGraphics, IOSurface), `SerenaMetalInterop` (Metal, IOSurface),
    `SerenaMacWindow` (AppKit, QuartzCore), `SerenaMacShell`
