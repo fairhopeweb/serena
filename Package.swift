@@ -62,6 +62,7 @@ let libraryNames = [
   "Serena", "SerenaCore", "SerenaMotion", "SerenaLayout", "SerenaRender",
   "SerenaUI", "SerenaDesktop", "SerenaCode", "SerenaMarkdown", "SerenaI18n", "SerenaMermaid",
   "SerenaWebView", "SerenaTesting", "SerenaAppTooling", "SerenaInspector", "SerenaPerf",
+  "SerenaMetalInterop", "SerenaGPU",
 ]
 
 let stageHarfBuzz = Context.environment["SERENA_BUNDLED_HARFBUZZ"] == "1"
@@ -139,9 +140,13 @@ let package = Package(
     module(
       "SerenaMetal",
       ["SerenaCore", "SerenaRender"],
-      linkerSettings: ["Metal", "QuartzCore", "CoreGraphics"].map {
+      linkerSettings: ["Metal", "QuartzCore", "CoreGraphics", "IOSurface"].map {
         .linkedFramework($0, .when(platforms: [.macOS, .iOS], traits: ["SerenaMetal"]))
       }
+    ),
+    module(
+      "SerenaMetalInterop", ["SerenaCore", "SerenaRender", macOS("SerenaMetal")],
+      linkerSettings: frameworks(["Metal", "IOSurface"], on: .macOS)
     ),
     .target(name: "CWebGPU", publicHeadersPath: "include"),
     .target(
@@ -305,7 +310,8 @@ let package = Package(
     module("SerenaI18n", ["SerenaCore", "SerenaLayout", "SerenaUI"]),
     .target(
       name: "CSerenaWebView",
-      linkerSettings: libraries(["dl"], on: .linux) + libraries(["ole32", "user32"], on: .windows)
+      linkerSettings: libraries(["dl"], on: .linux)
+        + libraries(["ole32", "user32", "gdi32"], on: .windows)
     ),
     module(
       "SerenaWebView",
@@ -519,8 +525,8 @@ let package = Package(
         "SerenaLayout",
         "SerenaA11y", "SerenaMotion", "SerenaRender", "SerenaGPU", "SerenaRuntime",
         "SerenaEndurance", "SerenaText", "SerenaImage", "SerenaHost", "SerenaHostSPI",
-        "SerenaTesting", macOS("SerenaMacWebView"), macOS("SerenaMacWindow"),
-        macOS("SerenaMacShell"), nioCore, nioPosix,
+        "SerenaTesting", "CSDL3", macOS("SerenaMacWebView"), macOS("SerenaMacWindow"),
+        macOS("SerenaMacShell"), macOS("SerenaMetalInterop"), nioCore, nioPosix,
       ]
     ),
   ]

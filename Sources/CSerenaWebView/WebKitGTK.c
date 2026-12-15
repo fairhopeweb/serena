@@ -115,7 +115,12 @@ struct SerenaNativeWeb {
   XID xid;
   uintptr_t parent;
   SerenaWebCallbacks callbacks;
+  P input_region;
+  SerenaWebBand *bands;
+  size_t band_count;
 };
+
+#include "GTKForeground.h"
 
 static void wayland_global(P data, P registry, uint32_t name, Text interface, uint32_t version) {
   (void)data;
@@ -161,6 +166,7 @@ static bool initialize(int backend) {
     }
   }
   if (!library || (api.gtk4 && backend != SERENA_WEB_X11)) return false;
+  if (!bind_foreground(library, backend)) return false;
   COMMON_API(LOAD)
   api.gdk_set_allowed_backends(backend == SERENA_WEB_X11 ? "x11" : "wayland");
   if (api.gtk4) {
@@ -279,6 +285,7 @@ SerenaNativeWeb *serena_web_create(int backend, uintptr_t display, uintptr_t par
   web->window = api.gtk4 ? api.gtk4_window_new() : api.gtk_window_new(1);
   if (!web->window) { free(web); return NULL; }
   api.gtk_window_set_decorated(web->window, 0);
+  prepare_foreground(web);
   // Only the overlay contributes to the outer window's preferred size. A larger
   // document in the fixed layer can scroll past the clip without a viewport resize.
   web->overlay = api.gtk_overlay_new();
@@ -467,6 +474,9 @@ static void destroy(SerenaNativeWeb *web) {
   // Disconnect this lease's signal data before dropping the final reference.
   api.g_signal_handlers_disconnect_matched(web->view, 1u << 4, 0, 0, NULL, NULL, web);
   api.webkit_web_view_stop_loading(web->view);
+  api.g_signal_handlers_disconnect_matched(web->window, 1u << 4, 0, 0, NULL, NULL, web);
+  if (web->input_region) foreground.cairo_region_destroy(web->input_region);
+  free(web->bands);
   api.gtk_widget_destroy(web->window);
   if (web->xid) api.XFlush(api.display);
   web->callbacks.release(web->callbacks.token);

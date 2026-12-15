@@ -17,6 +17,9 @@ package struct NodeEffectSpec: Sendable, Equatable {
   package var color2: Color
   package var color3: Color
   package var liveUniforms: LiveUniforms?
+  package var uniforms: EffectUniforms?
+  package var auxiliary0: ExternalTextureID?
+  package var auxiliary1: ExternalTextureID?
   package var liveBars: LiveBars?
   package var glassContainerID: NodeID?
   package var glassContainerSpacing: Float
@@ -38,6 +41,9 @@ package struct NodeEffectSpec: Sendable, Equatable {
     color2: Color = .clear,
     color3: Color = .clear,
     liveUniforms: LiveUniforms? = nil,
+    uniforms: EffectUniforms? = nil,
+    auxiliary0: ExternalTextureID? = nil,
+    auxiliary1: ExternalTextureID? = nil,
     liveBars: LiveBars? = nil,
     glassContainerID: NodeID? = nil,
     glassContainerSpacing: Float = 0.0,
@@ -58,6 +64,9 @@ package struct NodeEffectSpec: Sendable, Equatable {
     self.color2 = color2
     self.color3 = color3
     self.liveUniforms = liveUniforms
+    self.uniforms = uniforms
+    self.auxiliary0 = auxiliary0
+    self.auxiliary1 = auxiliary1
     self.liveBars = liveBars
     self.glassContainerID = glassContainerID
     self.glassContainerSpacing =
@@ -93,6 +102,9 @@ package struct NodeEffectSpec: Sendable, Equatable {
       && lhs.color2 == rhs.color2
       && lhs.color3 == rhs.color3
       && lhs.liveUniforms === rhs.liveUniforms
+      && lhs.uniforms === rhs.uniforms
+      && lhs.auxiliary0 == rhs.auxiliary0
+      && lhs.auxiliary1 == rhs.auxiliary1
       && lhs.liveBars === rhs.liveBars
       && lhs.glassContainerID == rhs.glassContainerID
       && lhs.glassContainerSpacing == rhs.glassContainerSpacing

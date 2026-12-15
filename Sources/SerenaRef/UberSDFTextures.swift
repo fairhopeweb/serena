@@ -108,15 +108,40 @@ extension UberSDF {
     return clamp01(d * 0.5 - abs(m) + 0.5)
   }
 
+}
+
+extension UberSDF {
+  private static func externalTexel(
+    _ raw: SIMD4<Float>, premultiplied: Bool, encoded: Bool, srgbBlend: Bool
+  ) -> SIMD4<Float> {
+    guard raw.w > 0 else { return .zero }
+    func channel(_ value: Float) -> Float {
+      let straight = premultiplied ? value / raw.w : value
+      if encoded == srgbBlend { return straight * raw.w }
+      let converted =
+        encoded
+        ? RGBA8Framebuffer.srgbToLinear(straight)
+        : RGBA8Framebuffer.linearToSRGB(straight)
+      return converted * raw.w
+    }
+    return SIMD4(channel(raw.x), channel(raw.y), channel(raw.z), raw.w)
+  }
+
   static func evalImage(
     _ i: GPUInstance,
     at p: SIMD2<Float>,
     globals: GlobalsUniform,
-    images: [RGBA8Framebuffer]
+    resources: AtlasResources
   ) -> SIMD4<Float> {
-    let pageIndex = clampedInt(i.params.x, min: -1, max: images.count)
-    guard pageIndex >= 0 && pageIndex < images.count else { return .zero }
-    let page = images[pageIndex]
+    let page: RGBA8Framebuffer
+    if let id = i.externalTextureID {
+      guard let image = resources.externalImages[id] else { return .zero }
+      page = image
+    } else {
+      let index = clampedInt(i.params.x, min: -1, max: resources.images.count)
+      guard resources.images.indices.contains(index) else { return .zero }
+      page = resources.images[index]
+    }
     guard page.width > 0 && page.height > 0 && i.rect.z > 0.0 && i.rect.w > 0.0,
       i.uv.z.isFinite && i.uv.w.isFinite && i.uv.z > 0.0 && i.uv.w > 0.0
     else {
@@ -161,8 +186,15 @@ extension UberSDF {
     let hiX = clampedInt(i.uv.x + i.uv.z - 1.0, min: loX, max: max(page.width - 1, loX))
     let hiY = clampedInt(i.uv.y + i.uv.w - 1.0, min: loY, max: max(page.height - 1, loY))
 
+    let external = i.params.x == -2
+    let encoded = (clampedInt(i.params.z, min: 0, max: 255) & 16) != 0
     func fetch(_ tx: Int, _ ty: Int) -> SIMD4<Float> {
-      imageTexel(
+      if external {
+        let raw = page.linearPixel(x: tx, y: ty, srgbDecode: false)
+        return externalTexel(
+          raw, premultiplied: premultiplied, encoded: encoded, srgbBlend: srgbBlend)
+      }
+      return imageTexel(
         page: page, x: tx, y: ty, premultiplied: premultiplied,
         displayP3: displayP3, srgbBlend: srgbBlend
       )
@@ -228,6 +260,9 @@ extension UberSDF {
     return mix4(top, bot, t: ly - Float(by))
   }
 
+}
+
+extension UberSDF {
   static func evalGlyph(
     _ i: GPUInstance,
     at p: SIMD2<Float>,

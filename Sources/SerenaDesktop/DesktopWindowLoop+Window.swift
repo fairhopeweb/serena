@@ -347,6 +347,15 @@ extension DesktopWindowLoop {
       appStorageProvider: shellServices?.appStorageProvider
     )
     appHost.attachNativeSurfaceReconciler(nativeSurfaceReconciler, parentWindow: parentWindow)
+    if let layer = nativeSurfaceReconciler?.frontChromeLayer,
+      let monitor = nativeSurfaceReconciler?.monitor
+    {
+      await appHost.pipeline.attachFrontChrome(layer: layer) { monitor.presentChrome($0) }
+    } else if let reconciler = nativeSurfaceReconciler, reconciler.parentDescriptor != nil {
+      await appHost.pipeline.attachFrontChrome(layer: nil) { [weak reconciler] in
+        reconciler?.presentChrome($0)
+      }
+    }
     appHost.applySceneEnvironment { env in
       env.openWindow = openWindowAction
       env.panelController = panelController
@@ -385,7 +394,8 @@ extension DesktopWindowLoop {
       descriptor = nil
     #endif
     return NativeSurfaceReconciler(
-      wakeHandle: session.activeWakeProxy, parentDescriptor: descriptor)
+      wakeHandle: session.activeWakeProxy, parentDescriptor: descriptor,
+      monitor: host.nativeSurfaceMonitor)
   }
 
   internal static func swapchainSurface(

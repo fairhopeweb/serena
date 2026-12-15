@@ -7,6 +7,7 @@ package enum WholeFrameReason: Sendable, Equatable {
   case unsupportedClearColor
   case backdropBlurPresent
   case effectSlotPresent
+  case externalTexturePresent
   case turnedLayerPresent
   case blurredLayerPresent
   case unbalancedLayers
@@ -237,6 +238,8 @@ package struct DamagePlanner: ~Copyable {
         return .backdropBlurPresent
       case .effect:
         return .effectSlotPresent
+      case .image where inst.externalTextureID != nil:
+        return .externalTexturePresent
       case .layer:
         depth += 1
         if inst.border.y.isFinite && inst.border.y != 0.0 {

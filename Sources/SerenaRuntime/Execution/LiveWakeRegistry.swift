@@ -1,4 +1,5 @@
 import SerenaCore
+internal import SerenaRender
 private import Synchronization
 
 private protocol LiveWakeSource: AnyObject, Sendable {
@@ -9,6 +10,22 @@ private protocol LiveWakeSource: AnyObject, Sendable {
 extension Live: LiveWakeSource {}
 extension LiveUniforms: LiveWakeSource {}
 extension LiveBars: LiveWakeSource {}
+
+extension EffectUniforms: LiveWakeSource {
+  fileprivate func addWakeObserver(_ handler: @escaping @Sendable () -> Void) -> LiveWakeToken {
+    wake.add(handler)
+  }
+
+  fileprivate func removeWakeObserver(_ token: LiveWakeToken) { wake.remove(token) }
+}
+
+extension ExternalTexture: LiveWakeSource {
+  fileprivate func addWakeObserver(_ handler: @escaping @Sendable () -> Void) -> LiveWakeToken {
+    wake.add(handler)
+  }
+
+  fileprivate func removeWakeObserver(_ token: LiveWakeToken) { wake.remove(token) }
+}
 
 /// Thread-safe registry tracking active `Live<T>`, `LiveUniforms`, and `LiveBars` wake observers
 /// bound to mounted nodes in `RenderPipeline`. Retains only weak references and invokes observer
@@ -68,6 +85,11 @@ internal final class LiveWakeRegistry: Sendable {
       for background in payload.sharedTextInstances.backgrounds {
         if let s = background.hover?.target { active[ObjectIdentifier(s)] = s }
       }
+      if let id = payload.resolvedImage?.externalTextureID,
+        let stream = ExternalTextureRegistry.shared.texture(id)
+      {
+        active[ObjectIdentifier(stream)] = stream
+      }
       let v = payload.visual
       guard v.hasColdState else { continue }
       if let s = v.liveBackground { active[ObjectIdentifier(s)] = s }
@@ -78,6 +100,15 @@ internal final class LiveWakeRegistry: Sendable {
       if let s = v.liveScale { active[ObjectIdentifier(s)] = s }
       if let s = v.liveCornerRadii { active[ObjectIdentifier(s)] = s }
       if let s = v.effectSpec?.liveUniforms { active[ObjectIdentifier(s)] = s }
+      if let s = v.effectSpec?.uniforms { active[ObjectIdentifier(s)] = s }
+      if let spec = v.effectSpec {
+        if let id = spec.auxiliary0, let s = ExternalTextureRegistry.shared.texture(id) {
+          active[ObjectIdentifier(s)] = s
+        }
+        if let id = spec.auxiliary1, let s = ExternalTextureRegistry.shared.texture(id) {
+          active[ObjectIdentifier(s)] = s
+        }
+      }
       if let s = v.effectSpec?.liveBars { active[ObjectIdentifier(s)] = s }
     }
 

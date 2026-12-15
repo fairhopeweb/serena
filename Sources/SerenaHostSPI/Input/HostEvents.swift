@@ -260,6 +260,10 @@ public enum HostEvent: Sendable, Equatable, Hashable {
   case resize(width: Float, height: Float)
   case scaleChange(Float)
   case focusChange(Bool)
+  /// A child responder now owns keyboard input inside this key window.
+  case nativeSurfaceFocused
+  /// A declared window chord intercepted before dispatch to the native responder.
+  case nativeSurfaceShortcut(KeyEvent)
   case closeRequested
   case themeChange(HostTheme)
   case fileDragHover(FileDragEvent)

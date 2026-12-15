@@ -97,11 +97,19 @@ extension WebGPURenderer {
     )
     let passSlice = try uniformArena.write(passUniform)
     let payloadSlice = try uniformArena.write(payload)
+    guard let effectSlice = frame.effectSlice else {
+      throw .deviceError("Missing WebGPU effect arena")
+    }
+    func auxiliary(_ slot: Int) -> TextureViewHandle {
+      let texture = payload.auxiliary(slot).flatMap { resources.external[$0]?.texture }
+      return (texture ?? resources.dummyImageTexture).view
+    }
     let bg = try pipelines.makeEffectBindGroup(
       passSlice: passSlice,
       payloadSlice: payloadSlice,
       backdropView: backdropView,
-      blurredView: blurredView
+      blurredView: blurredView,
+      effectSlice: effectSlice, auxiliary0: auxiliary(0), auxiliary1: auxiliary(1)
     )
     ephemeralBindGroups.append(bg)
     withExtendedLifetime(context.libraryBox) {
@@ -121,10 +129,10 @@ extension WebGPURenderer {
         ?? EffectRegistry.shared.shader(for: payload.customShaderID),
       let wgslBody = custom.wgslFunction
     {
-      let failKey = "\(payload.customShaderID):\(wgslBody)"
+      let failKey = custom.pipelineKey
       if !failedCustomEffectKeys.contains(failKey) {
         do {
-          return try pipelines.customEffect(shaderID: payload.customShaderID, wgslBody: wgslBody)
+          return try pipelines.customEffect(key: custom.pipelineKey, wgslBody: wgslBody)
         } catch {
           failedCustomEffectKeys.insert(failKey)
         }

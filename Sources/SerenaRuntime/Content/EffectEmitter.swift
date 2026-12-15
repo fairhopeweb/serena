@@ -21,7 +21,7 @@ internal struct PendingGlassPairSlot {
 /// pointer reflection, and sibling glass union pairing.
 @RenderActor
 internal final class EffectEmitter {
-  internal var payloadsScratch: [GPUEffectPayload] = []
+  internal let effects = EffectFrame()
   private var pendingGlassByContainerScratch: [NodeID: PendingGlassPairSlot] = [:]
   internal var activePointerPositionPt: SIMD2<Float>? = nil
   internal var hasAnimatedEffects: Bool = false
@@ -35,7 +35,7 @@ internal final class EffectEmitter {
   }
 
   internal func beginFrame() {
-    payloadsScratch.removeAll(keepingCapacity: true)
+    effects.reset()
     pendingGlassByContainerScratch.removeAll(keepingCapacity: true)
     hasAnimatedEffects = false
   }
@@ -78,9 +78,9 @@ internal final class EffectEmitter {
       radiiPx: radiiPx, clipPx: clipPx, opacity: opacity, scale: scale,
       timestamp: timestamp, worldTransform: context.transform
     )
-    let payloadIndex = payloadsScratch.count
+    let payloadIndex = effects.append(
+      payload, uniforms: spec.uniforms, auxiliary0: spec.auxiliary0, auxiliary1: spec.auxiliary1)
     let instanceIndex = instances.count
-    payloadsScratch.append(payload)
     instances.append(
       GPUInstance.effect(payloadIndex: payloadIndex, payload: payload, fade: clipFade)
     )
@@ -120,7 +120,7 @@ internal final class EffectEmitter {
     }
     let spacingPx = max(max(prev.spacingPx, spec.glassContainerSpacing * scale), 0.0)
     guard spacingPx > 0.0,
-      prev.payloadIndex < payloadsScratch.count,
+      prev.payloadIndex < effects.count,
       prev.instanceIndex < instances.count
     else {
       return false
@@ -133,7 +133,7 @@ internal final class EffectEmitter {
     )
     guard (dx * dx + dy * dy).squareRoot() <= spacingPx * 2.5 else { return false }
 
-    var merged = payloadsScratch[prev.payloadIndex]
+    var merged = effects[prev.payloadIndex]
     merged.siblingRect = rectPx
     merged.siblingRadii = radiiPx
     merged.params.y = spacingPx * 2.5
@@ -150,7 +150,7 @@ internal final class EffectEmitter {
       merged.params.z = uv.x
       merged.params.w = uv.y
     }
-    payloadsScratch[prev.payloadIndex] = merged
+    effects.updateGlass(at: prev.payloadIndex, with: merged)
 
     var inst = instances[prev.instanceIndex]
     inst.rect = merged.drawBounds

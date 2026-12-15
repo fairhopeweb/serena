@@ -17,9 +17,13 @@ package struct SDL3WakeHandle: WindowWakeHandle, Sendable {
     }
 
     func wake() {
+      _ = post(ticket: 0)
+    }
+
+    func post(ticket: Int32) -> Bool {
       storage.withLock { current in
-        guard let driver = current.driver else { return }
-        _ = driver.pushWakeEvent(windowID: current.windowID)
+        guard let driver = current.driver else { return false }
+        return driver.pushWakeEvent(windowID: current.windowID, code: ticket)
       }
     }
 

@@ -80,6 +80,15 @@ extension MetalRenderer {
     enc.setVertexBytes(payload, index: 1)
     enc.setFragmentBytes(passUniform, index: 0)
     enc.setFragmentBytes(payload, index: 1)
+    if let buffer = frame.effectBuffer {
+      enc.setFragmentBuffer(buffer, index: 2)
+    } else {
+      enc.setFragmentBytes(SIMD4<Float>.zero, index: 2)
+    }
+    for slot in 0..<2 {
+      let image = payload.auxiliary(slot).flatMap { resources.external[$0]?.active }
+      enc.setFragmentTexture(image ?? resources.dummyImageTexture, index: UInt32(slot + 2))
+    }
     enc.setFragmentTexture(backdrop, index: 0)
     enc.setFragmentTexture(blurred, index: 1)
     enc.setFragmentSampler(context.linearSampler, index: 0)
@@ -95,11 +104,11 @@ extension MetalRenderer {
         ?? EffectRegistry.shared.shader(for: payload.customShaderID),
       let mslBody = custom.mslFunction
     {
-      let failKey = MetalLibraryCacheKey.fnv1a64("\(payload.customShaderID):\(mslBody)")
+      let failKey = custom.pipelineKey
       if !failedCustomEffectKeys.contains(failKey) {
         do {
           return try context.pipelines.customEffectPipeline(
-            shaderID: payload.customShaderID, mslFunction: mslBody
+            shader: custom, mslFunction: mslBody
           )
         } catch {
           failedCustomEffectKeys.insert(failKey)

@@ -361,7 +361,8 @@ struct MailAndSettingsTests {
     #expect(visitedFocusIDs.count >= 5)
 
     // Verify clean RFC 8259 semantic JSON export via SerenaAppRunner.
-    let treePath = "/tmp/serena-p34b-mail-replica-tree.json"
+    let treePath = FileManager.default.temporaryDirectory
+      .appendingPathComponent("serena-mail-\(UUID().uuidString).json").path
     defer { try? FileManager.default.removeItem(atPath: treePath) }
     let treeResult = try await SerenaAppRunner.run(
       MailReplicaTestApp.self,

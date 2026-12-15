@@ -176,7 +176,7 @@ extension GPUPreparedLayers {
     range: Range<Int>,
     clear: Bool,
     instances: borrowing [GPUInstance],
-    effects: [GPUEffectPayload],
+    effects: EffectFrame,
     encode: (GPUTargetStep) throws(SerenaGPUError) -> Void
   ) throws(SerenaGPUError) {
     let bounds = range.clamped(to: 0..<instances.count)
@@ -196,7 +196,9 @@ extension GPUPreparedLayers {
       case .backdropBlur:
         step = .blur(cursor)
       case .effect:
-        guard let slot = instance.effectSlot(in: effects), effects[slot].needsBackdrop else {
+        guard let slot = instance.effectSlot(count: effects.count),
+          effects[slot].needsBackdrop
+        else {
           cursor += 1
           continue
         }
@@ -220,11 +222,11 @@ extension GPUPreparedLayers {
 }
 
 extension GPUInstance {
-  fileprivate func effectSlot(in effects: [GPUEffectPayload]) -> Int? {
+  package func effectSlot(count: Int) -> Int? {
     let raw = Double(params.x)
-    guard raw.isFinite, raw >= -0.5, raw < Double(effects.count) else { return nil }
+    guard raw.isFinite, raw >= -0.5, raw < Double(count) else { return nil }
     let slot = Int(raw.rounded())
-    return effects.indices.contains(slot) ? slot : nil
+    return slot >= 0 && slot < count ? slot : nil
   }
 }
 
@@ -286,33 +288,40 @@ package enum GPUFramePasses {
 /// Draws are emitted directly to the active pass, without allocating an intermediate run list.
 package enum GPUActiveDraw<Texture> {
   case primitives(Range<Int>, glyphPage: Int, imagePage: Int)
+  case external(Int, ExternalTextureID)
   case composite(Int, Texture, isDstIn: Bool)
   case effect(Int, slot: Int)
 }
 
+/// Keep mutable batching state on the stack, including in unoptimized builds.
+private struct PrimitiveRun {
+  var start: Int
+  var glyphPage: Int?
+  var imagePage: Int?
+
+  mutating func flush<Texture>(
+    until cursor: Int, _ encode: (GPUActiveDraw<Texture>) throws(SerenaGPUError) -> Void
+  ) throws(SerenaGPUError) {
+    if start < cursor {
+      try encode(.primitives(start..<cursor, glyphPage: glyphPage ?? 0, imagePage: imagePage ?? 0))
+    }
+    glyphPage = nil
+    imagePage = nil
+  }
+}
+
 extension GPUPreparedLayers {
   package func encodeActivePass(
-    range: Range<Int>, instances: borrowing [GPUInstance], effects: [GPUEffectPayload],
+    range: Range<Int>, instances: borrowing [GPUInstance], effects: EffectFrame,
     encode: (GPUActiveDraw<Texture>) throws(SerenaGPUError) -> Void
   ) throws(SerenaGPUError) {
     let bounds = range.clamped(to: 0..<instances.count)
     var cursor = bounds.lowerBound
-    var start = cursor
-    var glyphPage: Int?
-    var imagePage: Int?
-
-    func flush() throws(SerenaGPUError) {
-      if start < cursor {
-        try encode(
-          .primitives(start..<cursor, glyphPage: glyphPage ?? 0, imagePage: imagePage ?? 0))
-      }
-      glyphPage = nil
-      imagePage = nil
-    }
+    var run = PrimitiveRun(start: cursor)
 
     while cursor < bounds.upperBound {
       if let index = scopeByBegin[cursor] {
-        try flush()
+        try run.flush(until: cursor, encode)
         let scope = layerPlan.scopes[index]
         switch scope.disposition {
         case .inline:
@@ -326,40 +335,47 @@ extension GPUPreparedLayers {
           }
           cursor = min(scope.endIndex + 1, bounds.upperBound)
         }
-        start = cursor
+        run.start = cursor
         continue
       }
       let instance = instances[cursor]
       switch PinnedSpanPlanner.decodeKind(instance) {
       case .layer, .layerEnd, .backdropBlur:
         // Unplanned structural markers never draw as ordinary textured quads.
-        try flush()
-        start = cursor + 1
+        try run.flush(until: cursor, encode)
+        run.start = cursor + 1
       case .effect:
-        try flush()
-        if let slot = instance.effectSlot(in: effects), !effects[slot].needsBackdrop {
+        try run.flush(until: cursor, encode)
+        if let slot = instance.effectSlot(count: effects.count), !effects[slot].needsBackdrop {
           try encode(.effect(cursor, slot: slot))
         }
-        start = cursor + 1
+        run.start = cursor + 1
       case .glyph where instance.radii.w <= 0:
         let page = clampedInt(instance.params.z, min: -1, max: 1_000_000)
-        if let glyphPage, glyphPage != page {
-          try flush()
-          start = cursor
+        if let glyphPage = run.glyphPage, glyphPage != page {
+          try run.flush(until: cursor, encode)
+          run.start = cursor
         }
-        glyphPage = page
+        run.glyphPage = page
       case .image:
-        let page = clampedInt(instance.params.x, min: -1, max: 1_000_000)
-        if let imagePage, imagePage != page {
-          try flush()
-          start = cursor
+        if let id = instance.externalTextureID {
+          try run.flush(until: cursor, encode)
+          try encode(.external(cursor, id))
+          cursor += 1
+          run.start = cursor
+          continue
         }
-        imagePage = page
+        let page = clampedInt(instance.params.x, min: -1, max: 1_000_000)
+        if let imagePage = run.imagePage, imagePage != page {
+          try run.flush(until: cursor, encode)
+          run.start = cursor
+        }
+        run.imagePage = page
       default:
         break
       }
       cursor += 1
     }
-    try flush()
+    try run.flush(until: cursor, encode)
   }
 }

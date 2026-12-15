@@ -147,14 +147,14 @@ struct MailTests {
     }
     #expect(try await session.focus(id: "mail-quick-reply-field"))
     try await session.type("Private")
-    try await session.key(.a, modifiers: [.meta])
+    try await session.key(.a, modifiers: .primaryEditing)
     try await session.key(.backspace)
     #expect(model.replyText(for: "msg-1").wrappedValue.isEmpty)
     let firstReply = model.replyText(for: "msg-1")
     try await click("mail-row-msg-2", in: session)
     #expect(model.activeMessage?.id == "msg-2")
     #expect(try await session.focus(id: "mail-quick-reply-field"))
-    try await session.key(.z, modifiers: [.meta])
+    try await session.key(.z, modifiers: .primaryEditing)
     firstReply.wrappedValue = "Pending"
     #expect(model.replyText(for: "msg-2").wrappedValue.isEmpty)
     #expect(!((try await session.treeJSON()).contains("Private")))

@@ -69,6 +69,8 @@ extension SerenaAppHost {
     case .ime(let ime):
       keyboardRouter.handleIME(ime, at: resolvedTime)
       notifyWakeNeeded()
+    case .nativeSurfaceFocused, .nativeSurfaceShortcut:
+      dispatchNativeSurfaceInput(event)
     case .focusChange(let isWindowFocused):
       if !isWindowFocused {
         pointerArena.gestureHost.consumesNextTextCommit = false
@@ -87,6 +89,25 @@ extension SerenaAppHost {
       notifyWakeNeeded()
     default:
       dispatchWindowOrEnvironmentEvent(event)
+    }
+  }
+
+  private func dispatchNativeSurfaceInput(_ event: HostEvent) {
+    switch event {
+    case .nativeSurfaceFocused:
+      pointerArena.gestureHost.consumesNextTextCommit = false
+      if tables.focusState.focusedNodeID != nil {
+        tables.stepFocus(
+          .blur, session: session, subtreeCache: subtreeCache, textSelection: textSelection
+        )
+        notifyWakeNeeded()
+      }
+    case .nativeSurfaceShortcut(let key):
+      _ = tables.visitWindowInput(session: session, subtreeCache: subtreeCache) { handlers in
+        handlers.keys.contains { $0.handle(key, priority: .intercept, child: true) }
+      }
+      notifyWakeNeeded()
+    default: break
     }
   }
 
@@ -131,7 +152,8 @@ extension SerenaAppHost {
       handleScenePhaseChange(phase)
     case .openURL(let urlString):
       _ = dispatchOpenURL(urlString)
-    case .pointer, .key, .modifiersChanged, .scroll, .ime, .focusChange, .magnify, .fileDrop,
+    case .nativeSurfaceFocused, .nativeSurfaceShortcut, .pointer, .key, .modifiersChanged,
+      .scroll, .ime, .focusChange, .magnify, .fileDrop,
       .fileDragHover, .fileDragLeave:
       break
     }

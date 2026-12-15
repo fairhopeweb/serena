@@ -16,11 +16,13 @@ internal final class MetalResourcePool {
 
   var glyphTextures: [MetalOwnedTexture] = []
   var imageTextures: [MetalOwnedTexture] = []
+  var external: [ExternalTextureID: MetalExternalCache] = [:]
   var outlineTexture: MetalOwnedTexture?
   var mainLinearTarget: MetalOwnedTexture?
   var readbackTarget: MetalOwnedTexture?
   var privateOffscreenTarget: MetalOwnedTexture?
   private(set) var instanceBufferRing: [MetalOwnedBuffer?] = [nil, nil, nil]
+  private var effectBuffers = InlineArray<3, MetalOwnedBuffer?>(repeating: nil)
   private(set) var inFlightCommands: [MetalCommandBuffer?] = [nil, nil, nil]
   private var instanceRingSlot = 0
   var composites: [GPUInstance] = []
@@ -115,6 +117,20 @@ internal final class MetalResourcePool {
     return (buf, slot, upload.instances)
   }
 
+  /// Acquiring the instance slot has already waited for every read of this buffer.
+  func uploadEffectArena(
+    _ values: borrowing UniqueArray<SIMD4<Float>>, slot: Int
+  ) throws(SerenaGPUError) -> MetalOwnedBuffer? {
+    guard !values.isEmpty else { return nil }
+    let size = values.span.bytes.byteCount
+    if (effectBuffers[slot]?.byteLength ?? 0) < size {
+      effectBuffers[slot] = try MetalOwnedBuffer(
+        context: context, owner: owner, byteLength: max(size, 1_024))
+    }
+    effectBuffers[slot]?.write(bytes: values.span.bytes)
+    return effectBuffers[slot]
+  }
+
   func markSlotInFlight(
     _ slot: Int, commandBuffer: MetalCommandBuffer, layerPlan: LayerFramePlan = .empty
   ) {
@@ -123,7 +139,8 @@ internal final class MetalResourcePool {
     commandBuffer.submission = GPUFrameResources(
       layers: layerTargetCache.filter { active.contains($0.key) },
       glyphs: glyphTextures, images: imageTextures, outline: outlineTexture,
-      main: mainLinearTarget, instance: instanceBufferRing[slot], scratch: scratch)
+      main: mainLinearTarget, instance: instanceBufferRing[slot], scratch: scratch,
+      external: externalImages, effectArena: effectBuffers[slot])
     inFlightCommands[slot] = commandBuffer
   }
 
@@ -135,11 +152,15 @@ internal final class MetalResourcePool {
   }
 
   func releaseFrameTargets() {
+    external.removeAll()
     invalidateInstanceUploads(releasingStorage: true)
     mainLinearTarget = nil
     readbackTarget = nil
     privateOffscreenTarget = nil
-    for index in instanceBufferRing.indices { instanceBufferRing[index] = nil }
+    for index in instanceBufferRing.indices {
+      instanceBufferRing[index] = nil
+      effectBuffers[index] = nil
+    }
   }
 
   func waitAllInFlight(
@@ -208,7 +229,14 @@ extension MetalResourcePool {
       layers: layerTargetCache, glyphs: glyphTextures, images: imageTextures,
       outline: outlineTexture, main: mainLinearTarget, instance: nil, scratch: scratch)
     pool.record(in: &result, inFlight: false)
-    for buffer in instanceBufferRing { result.record(buffer) }
+    for cache in external.values {
+      result.record(cache.active)
+      for slot in cache.slots.values { result.record(slot) }
+    }
+    for index in instanceBufferRing.indices {
+      result.record(instanceBufferRing[index])
+      result.record(effectBuffers[index])
+    }
     result.record(dummyGlyphTexture)
     result.record(dummyImageTexture)
     result.record(dummyOutlineTexture)

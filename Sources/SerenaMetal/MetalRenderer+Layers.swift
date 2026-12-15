@@ -61,7 +61,7 @@ extension MetalRenderer {
       : SIMD4<Float>(targetOrigin.x, targetOrigin.y, targetSize.x, targetSize.y)
     try frame.layers.encodeTarget(
       range: range, clear: clearTarget, instances: frame.instances,
-      effects: frame.effectPayloads
+      effects: frame.effects
     ) { step throws(SerenaGPUError) in
       switch step {
       case .draw(let subRange, let clear):
@@ -125,9 +125,15 @@ extension MetalRenderer {
     frame: MetalFrameContext
   ) throws(SerenaGPUError) {
     try frame.layers.encodeActivePass(
-      range: range, instances: frame.instances, effects: frame.effectPayloads
+      range: range, instances: frame.instances, effects: frame.effects
     ) { draw throws(SerenaGPUError) in
       switch draw {
+      case .external(let index, let id):
+        guard let texture = resources.external[id]?.active else { return }
+        try drawPrimitiveRun(
+          enc: enc, range: index..<(index + 1), glyphPage: 0, imagePage: 0,
+          projection: projection, additive: additive, isMainTarget: isMainTarget, frame: frame,
+          external: texture)
       case .primitives(let range, let glyphPage, let imagePage):
         try drawPrimitiveRun(
           enc: enc, range: range, glyphPage: glyphPage, imagePage: imagePage,
@@ -140,7 +146,7 @@ extension MetalRenderer {
         )
       case .effect(let index, let slot):
         try drawEffectInActivePass(
-          enc: enc, effectIndex: index, payload: frame.effectPayloads[slot],
+          enc: enc, effectIndex: index, payload: frame.effects[slot],
           backdrop: resources.dummyImageTexture, blurred: resources.dummyImageTexture,
           backdropPlace: SIMD4(0.0, 0.0, 1.0, 1.0), projection: projection, frame: frame
         )
@@ -156,7 +162,8 @@ extension MetalRenderer {
     projection: SIMD4<Float>,
     additive: Bool,
     isMainTarget: Bool,
-    frame: MetalFrameContext
+    frame: MetalFrameContext,
+    external: MetalOwnedTexture? = nil
   ) throws(SerenaGPUError) {
     let blendMode: MetalBlendMode
     if additive {
@@ -174,7 +181,7 @@ extension MetalRenderer {
       frame: frame,
       projection: projection,
       glyphTexture: resources.glyphTexture(at: glyphPage),
-      imageTexture: resources.imageTexture(at: imagePage)
+      imageTexture: external ?? resources.imageTexture(at: imagePage)
     )
     let spanPlan = PinnedSpanPlanner.plan(
       instances: frame.instances.span,

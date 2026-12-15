@@ -60,6 +60,7 @@ internal struct EmitFrame {
   let canPaint: Bool
   let isNodeExiting: Bool
   let openedLayer: Bool
+  var layerIndex: Int = 0
   let pushedScrollOrigin: Bool
   let depth: Int
   var childIDs: [NodeID]

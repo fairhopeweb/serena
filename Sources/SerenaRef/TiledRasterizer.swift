@@ -91,7 +91,9 @@ package enum TiledRasterizer {
     var resolvedResources = resources
     if !effectPayloads.isEmpty {
       resolvedResources.effectPayloads = effectPayloads
+      resolvedResources.effectArena = nil
     }
+    resolvedResources.resolveExternalImages(instances)
     let plan = TilePlanner.buildPlan(
       width: framebuffer.width, height: framebuffer.height, origin: .zero,
       globals: globals, instances: instances, resources: resolvedResources
@@ -209,7 +211,9 @@ package enum TiledRasterizer {
     var resolvedResources = resources
     if !effectPayloads.isEmpty {
       resolvedResources.effectPayloads = effectPayloads
+      resolvedResources.effectArena = nil
     }
+    resolvedResources.resolveExternalImages(instances)
     let finalResources = resolvedResources
     let plan = TilePlanner.buildPlan(
       width: width, height: height, origin: .zero,
@@ -406,7 +410,7 @@ package enum TiledRasterizer {
           $0 < effectBackdrops.count ? effectBackdrops[$0] : nil
         }
         rasterizeEffectOp(
-          payload: payload, backdrop: effBackdrop, registry: resources.effectRegistry,
+          payload: payload, backdrop: effBackdrop, resources: resources,
           clip: clip, region: bounds.intersected(with: tileRect),
           tileRect: tileRect, origin: origin, target: &target, stack: &stack
         )

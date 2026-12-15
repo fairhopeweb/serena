@@ -164,7 +164,8 @@ extension WebGPUPipelineCache {
     passSlice: UniformSlice,
     payloadSlice: UniformSlice,
     backdropView: TextureViewHandle,
-    blurredView: TextureViewHandle
+    blurredView: TextureViewHandle,
+    effectSlice: UniformSlice, auxiliary0: TextureViewHandle, auxiliary1: TextureViewHandle
   ) throws(SerenaGPUError) -> OwnedBindGroup {
     try unsafe createBindGroup(
       label: "serena.bg.effect",
@@ -175,6 +176,9 @@ extension WebGPUPipelineCache {
         textureBGEntry(binding: 2, view: backdropView),
         textureBGEntry(binding: 3, view: blurredView),
         samplerBGEntry(binding: 4, sampler: linearSampler),
+        bufferBGEntry(binding: 5, slice: effectSlice),
+        textureBGEntry(binding: 6, view: auxiliary0),
+        textureBGEntry(binding: 7, view: auxiliary1),
       ]
     )
   }
@@ -189,11 +193,16 @@ extension WebGPUPipelineCache {
       context: context,
       label: "serena.bgl.effect",
       entries: [
-        uniformEntry(binding: 0, visibility: vsFs),
-        uniformEntry(binding: 1, visibility: vsFs),
+        bufferEntry(binding: 0, visibility: vsFs),
+        bufferEntry(binding: 1, visibility: vsFs),
         texture2DEntry(binding: 2, sampleType: WGPUTextureSampleType_Float),
         texture2DEntry(binding: 3, sampleType: WGPUTextureSampleType_Float),
         samplerEntry(binding: 4),
+        bufferEntry(
+          binding: 5, visibility: WGPUShaderStage_Fragment,
+          type: WGPUBufferBindingType_ReadOnlyStorage),
+        texture2DEntry(binding: 6, sampleType: WGPUTextureSampleType_Float),
+        texture2DEntry(binding: 7, sampleType: WGPUTextureSampleType_Float),
       ]
     )
   }

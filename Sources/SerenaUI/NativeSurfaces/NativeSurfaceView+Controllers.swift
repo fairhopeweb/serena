@@ -100,6 +100,7 @@ internal struct NativeSurfaceMountEntry {
     @AppActor () -> (driver: any NativeSurfaceDriver, handle: EmbeddedSurfaceHandle)?
   let onPlacementChange: (@AppActor (NativeSurfacePlacement) -> Void)?
   let onPollEvents: (@AppActor () -> Void)?
+  var scrollPolicy: NativeSurfaceScrollPassthroughPolicy = .none
 }
 
 /// Protocol adopted by `ViewStateStore`-retained native surface controllers so unmounted entries
@@ -168,8 +169,11 @@ package final class NativeSurfaceFallbackTeardown: Sendable {
       return copy
     }
     guard record.handle.isValid, let driver = record.driver else { return }
-    record.reconciler?.unbind(id: record.surfaceID, destroy: false)
-    driver.destroySurface(record.handle)
+    if let reconciler = record.reconciler {
+      reconciler.unbind(id: record.surfaceID, destroy: true)
+    } else {
+      driver.destroySurface(record.handle)
+    }
   }
 }
 
@@ -181,6 +185,9 @@ internal final class RepresentableSurfaceController: PrunableNativeSurfaceContro
   var coordinator: Any?
   var dismantleAction: (@AppActor (EmbeddedSurfaceHandle, Any, any NativeSurfaceDriver) -> Void)?
   var lastError: NativeSurfaceError?
+  var scrollPolicy: NativeSurfaceScrollPassthroughPolicy = .none
+  private var mountToken: NativeSurfaceMount?
+  private var parent: NativeSurfaceHandle?
   var isDismantled: Bool = false
   weak var reconciler: NativeSurfaceReconciler?
   private let fallbackTeardown = NativeSurfaceFallbackTeardown()
@@ -197,21 +204,34 @@ internal final class RepresentableSurfaceController: PrunableNativeSurfaceContro
     _ representable: R,
     environment: EnvironmentValues,
     parentWindow: NativeSurfaceHandle?,
-    reconciler: NativeSurfaceReconciler?
+    reconciler: NativeSurfaceReconciler?,
+    wake: @escaping @Sendable () -> Void
   ) {
     isDismantled = false
-    self.reconciler = reconciler
     let resolvedDriver = representable.surfaceDriver(in: environment)
-    if let existingDriver = driver, existingDriver !== resolvedDriver, handle.isValid {
-      dismantleActiveHandle()
+    if driver !== resolvedDriver || self.reconciler !== reconciler || parent != parentWindow {
+      if handle.isValid { dismantleActiveHandle() }
+      lastError = nil
+    }
+    self.reconciler = reconciler
+    self.parent = parentWindow
+    scrollPolicy = representable.scrollPassthroughPolicy
+    if !handle.isValid && lastError == nil {
+      mountToken = NativeSurfaceMount(
+        reconciler: reconciler, id: surfaceID, driver: resolvedDriver, invalidate: wake
+      )
+      if let reconciler, mountToken == nil {
+        if reconciler.isClosed { lastError = .unavailable("Window closed") }
+        return
+      }
     }
     let context = NativeSurfaceContext(
       surfaceID: surfaceID,
       parentWindow: parentWindow,
       environment: environment,
-      driver: resolvedDriver
+      driver: resolvedDriver, scrollPassthroughPolicy: scrollPolicy, mount: mountToken
     )
-    if !handle.isValid && (lastError == nil || driver !== resolvedDriver) {
+    if !handle.isValid && lastError == nil {
       let coord: R.Coordinator =
         (coordinator as? R.Coordinator) ?? representable.makeCoordinator()
       coordinator = coord
@@ -223,23 +243,29 @@ internal final class RepresentableSurfaceController: PrunableNativeSurfaceContro
           activeDriver.destroySurface(activeHandle)
         }
       }
-      do {
+      do throws(NativeSurfaceError) {
         let created = try representable.makeSurface(context: context)
+        guard created.isValid else { throw NativeSurfaceError.invalidHandle }
         handle = created
         lastError = nil
-        if created.isValid {
-          fallbackTeardown.set(
-            surfaceID: surfaceID,
-            driver: resolvedDriver,
-            handle: created,
-            reconciler: reconciler
-          )
-          reconciler?.bind(id: surfaceID, driver: resolvedDriver, handle: created)
+        fallbackTeardown.set(
+          surfaceID: surfaceID,
+          driver: resolvedDriver,
+          handle: created,
+          reconciler: reconciler
+        )
+        reconciler?.bind(id: surfaceID, driver: resolvedDriver, handle: created)
+        if mountToken?.isCurrent != false {
           representable.updateSurface(created, context: context)
+        } else {
+          dismantleActiveHandle()
+          lastError = .unavailable("Window closed")
         }
       } catch let error {
         handle = .invalid
         lastError = error
+        reconciler?.unbind(id: surfaceID)
+        mountToken = nil
         fallbackTeardown.clear()
       }
       return
@@ -266,13 +292,20 @@ internal final class RepresentableSurfaceController: PrunableNativeSurfaceContro
     let activeCoord = coordinator
     let activeDismantle = dismantleAction
     handle = .invalid
+    mountToken = nil
     fallbackTeardown.clear()
-    reconciler?.unbind(id: surfaceID, destroy: false)
     guard activeHandle.isValid, let activeDriver else { return }
-    if let activeDismantle, let activeCoord {
-      activeDismantle(activeHandle, activeCoord, activeDriver)
+    let action: @AppActor @Sendable () -> Void = {
+      if let activeDismantle, let activeCoord {
+        activeDismantle(activeHandle, activeCoord, activeDriver)
+      } else {
+        activeDriver.destroySurface(activeHandle)
+      }
+    }
+    if let reconciler {
+      reconciler.dismantle(id: surfaceID, action: action)
     } else {
-      activeDriver.destroySurface(activeHandle)
+      action()
     }
   }
 }

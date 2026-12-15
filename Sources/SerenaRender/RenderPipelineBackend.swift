@@ -54,27 +54,27 @@ package protocol RenderPipelineBackend: AnyObject {
   func submit(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    effectPayloads: [GPUEffectPayload]
+    effects: EffectFrame
   ) throws(SerenaGPUError)
 
   func submitWithoutReadback(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    effectPayloads: [GPUEffectPayload]
+    effects: EffectFrame
   ) throws(SerenaGPUError)
 
   /// Materializes an encoded surface frame in `framebuffer` without another presentation.
   func readbackSurfaceFrame(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    effectPayloads: [GPUEffectPayload]
+    effects: EffectFrame
   ) throws(SerenaGPUError)
 
   func present(
     to surface: borrowing GPUSurfaceTarget,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    effectPayloads: [GPUEffectPayload]
+    effects: EffectFrame
   ) throws(SerenaGPUError) -> SurfaceFrameStatus
 }
 
@@ -87,23 +87,23 @@ extension RenderPipelineBackend {
   package func readbackSurfaceFrame(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    effectPayloads: [GPUEffectPayload]
+    effects: EffectFrame
   ) throws(SerenaGPUError) {
-    try submit(globals: globals, instances: instances, effectPayloads: effectPayloads)
+    try submit(globals: globals, instances: instances, effects: effects)
   }
 
   package func submit(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>
   ) throws(SerenaGPUError) {
-    try submit(globals: globals, instances: instances, effectPayloads: [])
+    try submit(globals: globals, instances: instances, effects: [])
   }
 
   package func submitWithoutReadback(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>
   ) throws(SerenaGPUError) {
-    try submitWithoutReadback(globals: globals, instances: instances, effectPayloads: [])
+    try submitWithoutReadback(globals: globals, instances: instances, effects: [])
   }
 
   package func createSurfaceTarget(
@@ -127,7 +127,7 @@ extension RenderPipelineBackend {
     globals: GlobalsUniform,
     instances: Span<GPUInstance>
   ) throws(SerenaGPUError) -> SurfaceFrameStatus {
-    try present(to: surface, globals: globals, instances: instances, effectPayloads: [])
+    try present(to: surface, globals: globals, instances: instances, effects: [])
   }
 }
 

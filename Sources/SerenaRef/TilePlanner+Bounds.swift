@@ -261,11 +261,8 @@ extension TilePlanner {
     _ instance: GPUInstance,
     in payloads: [GPUEffectPayload]
   ) -> GPUEffectPayload? {
-    let raw = Double(instance.params.x)
-    guard raw.isFinite && raw >= -0.5 && raw < Double(payloads.count) else { return nil }
-    let idx = Int(raw.rounded())
-    guard idx >= 0 && idx < payloads.count else { return nil }
-    return payloads[idx]
+    guard let slot = instance.effectSlot(count: payloads.count) else { return nil }
+    return payloads[slot]
   }
 
   static func computeEffectBounds(

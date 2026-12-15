@@ -69,7 +69,7 @@ extension WebGPURenderer {
     let projSlice = try uniformArena.write(projValue)
     try frame.layers.encodeTarget(
       range: range, clear: clearTarget, instances: frame.instances,
-      effects: frame.effectPayloads
+      effects: frame.effects
     ) { step throws(SerenaGPUError) in
       switch step {
       case .draw(let subRange, let clear):
@@ -146,9 +146,15 @@ extension WebGPURenderer {
     ephemeralBindGroups: inout [OwnedBindGroup]
   ) throws(SerenaGPUError) {
     try frame.layers.encodeActivePass(
-      range: range, instances: frame.instances, effects: frame.effectPayloads
+      range: range, instances: frame.instances, effects: frame.effects
     ) { draw throws(SerenaGPUError) in
       switch draw {
+      case .external(let index, let id):
+        guard let texture = resources.external[id]?.texture else { return }
+        try drawPrimitiveRun(
+          pass: pass, range: index..<(index + 1), glyphPage: 0, imagePage: 0,
+          projectionSlice: projectionSlice, additive: additive, isMainTarget: isMainTarget,
+          frame: frame, ephemeralBindGroups: &ephemeralBindGroups, external: texture)
       case .primitives(let range, let glyphPage, let imagePage):
         try drawPrimitiveRun(
           pass: pass, range: range, glyphPage: glyphPage, imagePage: imagePage,
@@ -163,7 +169,7 @@ extension WebGPURenderer {
         )
       case .effect(let index, let slot):
         try drawEffectInActivePass(
-          pass: pass, effectIndex: index, payload: frame.effectPayloads[slot],
+          pass: pass, effectIndex: index, payload: frame.effects[slot],
           backdropView: resources.dummyImageTexture.view,
           blurredView: resources.dummyImageTexture.view,
           backdropPlace: SIMD4(0.0, 0.0, 1.0, 1.0),
@@ -182,7 +188,8 @@ extension WebGPURenderer {
     additive: Bool,
     isMainTarget: Bool,
     frame: FrameRenderContext,
-    ephemeralBindGroups: inout [OwnedBindGroup]
+    ephemeralBindGroups: inout [OwnedBindGroup],
+    external: OwnedGPUTexture? = nil
   ) throws(SerenaGPUError) {
     guard !range.isEmpty && !frame.instances.isEmpty else { return }
     let blendMode: WebGPUBlendMode
@@ -199,7 +206,7 @@ extension WebGPURenderer {
       outlineView: effectiveVariant == .classic ? nil : resources.activeOutlineView,
       globalsSlice: frame.globalsSlice,
       glyphView: resources.glyphView(at: glyphPage),
-      imageView: resources.imageView(at: imagePage),
+      imageView: external?.view ?? resources.imageView(at: imagePage),
       projectionSlice: projectionSlice
     )
     ephemeralBindGroups.append(bg)

@@ -90,6 +90,7 @@ struct GPUFramePassTests {
     try layers.encodeActivePass(range: 0..<15, instances: instances, effects: [draw, glass]) {
       step in
       switch step {
+      case .external: Issue.record("Unexpected external image")
       case .primitives(let range, let glyph, let image):
         draws.append("\(range):\(glyph),\(image)")
       case .composite(let index, let texture, _): draws.append("layer \(index):\(texture)")

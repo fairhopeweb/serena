@@ -195,9 +195,9 @@ internal final class MetalRenderEncoder {
 internal final class MetalCommandBuffer {
   let context: MetalContext
   #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
-    private let commandBuffer: any MTLCommandBuffer
+    internal let commandBuffer: any MTLCommandBuffer
   #endif
-  private var committed = false
+  private(set) var committed = false
   var submission: GPUFrameResources<MetalOwnedTexture, MetalOwnedBuffer>?
 
   init(context: MetalContext) throws(SerenaGPUError) {

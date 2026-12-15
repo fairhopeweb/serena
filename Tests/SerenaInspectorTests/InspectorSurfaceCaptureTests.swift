@@ -8,7 +8,8 @@ import Testing
 
 @testable import SerenaInspector
 
-@Suite("Inspector direct surface capture")
+// The shader registry mutation test invalidates every outstanding custom shader replay.
+@Suite("Inspector direct surface capture", .serialized)
 struct InspectorSurfaceCaptureTests {
   @AppActor
   @Test func firstPresentAndRenderOnlyUpdates() async throws {
@@ -254,7 +255,7 @@ extension InspectorSurfaceCaptureTests {
     let plan = gpu.lastFramePlan
     let timings = gpu.lastSubmitTimings
     #expect(try gpu.captureFramebuffer().pixel(x: 8, y: 6).r == 255)
-    try gpu.readbackSurfaceFrame(globals: drawable, instances: black.span, effectPayloads: [])
+    try gpu.readbackSurfaceFrame(globals: drawable, instances: black.span, effects: [])
     let image = try gpu.captureFramebuffer()
     #expect(image.width == 16)
     #expect(image.pixel(x: 10, y: 6).r > 100)
@@ -266,6 +267,74 @@ extension InspectorSurfaceCaptureTests {
     #expect(gpu.lastFramePlan.frameIndex == plan.frameIndex + 1)
     gpu.trimGPUResources(hidden: true)
     #expect(throws: SerenaGPUError.self) { try gpu.captureFramebuffer() }
+  }
+}
+
+extension InspectorSurfaceCaptureTests {
+  @AppActor
+  @Test func changedExternalImageOrAuxiliaryRejectsReplay() async throws {
+    let textures = ExternalTextureRegistry.shared
+    let descriptor = ExternalTextureDescriptor(width: 1, height: 1, pixelFormat: .rgba8Unorm)
+    let shaders = EffectRegistry()
+    let shader = shaders.register(name: "capture-texture") { _, _, _, _, _, sample in
+      sample(1, SIMD2(repeating: 0.5))
+    }
+    for auxiliary in [false, true] {
+      let fixture = try await SurfaceFixture()
+      let host = fixture.host
+      let red = RGBA8Pixel(r: 255, g: 0, b: 0, a: 255)
+      let blue = RGBA8Pixel(r: 0, g: 0, b: 255, a: 255)
+      let frame = Mutex(RGBA8Framebuffer(width: 1, height: 1, clear: red))
+      let id = try textures.register(descriptor: descriptor) { frame.withLock { $0 } }
+      defer { textures.unregister(id: id) }
+      if auxiliary {
+        await Self.install(shaders, on: host.pipeline)
+        host.root = Box().frame(width: 32, height: 24)
+          .shaderEffect(ShaderEffectSpec(shaderID: shader, auxiliary1: id))
+      } else {
+        host.root = ExternalTextureView(id: id).frame(width: 32, height: 24)
+      }
+      await host.commit(at: 0)
+      _ = try await host.pipeline.renderAndPresentFrame(at: 0)
+      frame.withLock { $0.clear(to: blue) }
+      textures.publish(id: id)
+      await #expect(throws: SerenaGPUError.self) { try await fixture.capture(flush: false) }
+      #expect(fixture.counts.readbacks == 0)
+      _ = try await host.pipeline.renderAndPresentFrame(at: 1)
+      let other = try textures.register(descriptor: descriptor) { nil }
+      textures.publish(id: other)
+      textures.unregister(id: other)
+      let captured = try await fixture.capture(flush: false)
+      #expect(captured.pixel(x: 16, y: 12) == blue)
+      _ = try await host.pipeline.renderAndPresentFrame(at: 2)
+      textures.unregister(id: id)
+      await #expect(throws: SerenaGPUError.self) { try await fixture.capture(flush: false) }
+      #expect(fixture.counts.readbacks == 1)
+    }
+  }
+
+  @AppActor
+  @Test func publicationDuringReadbackCannotCacheStalePixels() async throws {
+    let fixture = try await SurfaceFixture()
+    let textures = ExternalTextureRegistry.shared
+    let publishing = Mutex<ExternalTextureID?>(nil)
+    let id = try textures.register(
+      descriptor: .init(width: 1, height: 1, pixelFormat: .rgba8Unorm)
+    ) {
+      if let id = publishing.withLock({ $0 }) { textures.publish(id: id) }
+      return .init(width: 1, height: 1, clear: .white)
+    }
+    defer { textures.unregister(id: id) }
+    fixture.host.root = ExternalTextureView(id: id).frame(width: 32, height: 24)
+    await fixture.host.commit(at: 0)
+    _ = try await fixture.host.pipeline.renderAndPresentFrame(at: 0)
+    publishing.withLock { $0 = id }
+    await #expect(throws: SerenaGPUError.self) { try await fixture.capture(flush: false) }
+    publishing.withLock { $0 = nil }
+    await #expect(throws: SerenaGPUError.self) { try await fixture.capture(flush: false) }
+    #expect(fixture.counts.readbacks == 1)
+    _ = try await fixture.host.pipeline.renderAndPresentFrame(at: 1)
+    #expect(try await fixture.capture(flush: false).pixel(x: 16, y: 12) == .white)
   }
 }
 
@@ -349,7 +418,10 @@ private final class SurfaceBackend: RenderPipelineBackend {
   var clearColor: SIMD4<Float> = .zero
   var outlineStore: WindfoilOutlineStore?
   var outlineEvaluator: (@Sendable (GPUInstance, SIMD2<Float>) -> Float)?
-  var effectRegistry: EffectRegistry?
+  var effectRegistry: EffectRegistry? {
+    get { raster.effectRegistry }
+    set { raster.effectRegistry = newValue }
+  }
   var validateSwapchainFrames = false
   var glyphPageCount: Int { 0 }
   var imageCount: Int { raster.imageCount }
@@ -379,7 +451,7 @@ private final class SurfaceBackend: RenderPipelineBackend {
   }
 
   func submit(
-    globals: GlobalsUniform, instances: Span<GPUInstance>, effectPayloads: [GPUEffectPayload]
+    globals: GlobalsUniform, instances: Span<GPUInstance>, effects: EffectFrame
   ) throws(SerenaGPUError) {
     let fail = counters.value.withLock {
       $0.readbacks += 1
@@ -388,19 +460,19 @@ private final class SurfaceBackend: RenderPipelineBackend {
     }
     if fail { throw .deviceError("simulated readback failure") }
     raster.clearColor = clearColor
-    try raster.submit(globals: globals, instances: instances, effectPayloads: effectPayloads)
+    try raster.submit(globals: globals, instances: instances, effects: effects)
   }
 
   func submitWithoutReadback(
-    globals: GlobalsUniform, instances: Span<GPUInstance>, effectPayloads: [GPUEffectPayload]
+    globals: GlobalsUniform, instances: Span<GPUInstance>, effects: EffectFrame
   ) throws(SerenaGPUError) {
     try raster.submitWithoutReadback(
-      globals: globals, instances: instances, effectPayloads: effectPayloads)
+      globals: globals, instances: instances, effects: effects)
   }
 
   func present(
     to _: borrowing GPUSurfaceTarget, globals _: GlobalsUniform, instances _: Span<GPUInstance>,
-    effectPayloads _: [GPUEffectPayload]
+    effects _: EffectFrame
   ) throws(SerenaGPUError) -> SurfaceFrameStatus {
     counters.value.withLock {
       $0.presents += 1

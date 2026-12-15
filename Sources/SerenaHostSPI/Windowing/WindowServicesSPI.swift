@@ -1,4 +1,5 @@
 package import SerenaCore
+package import SerenaLayout
 
 /// Thermal pressure tier reported by the OS power/thermal subsystem.
 @frozen
@@ -78,6 +79,11 @@ package protocol MacDisplayLinkHandle: AnyObject, Sendable {
 
 /// Platform-neutral handle owning a local macOS scroll-wheel monitor bound to an `NSWindow`.
 package protocol MacScrollMonitorHandle: AnyObject, Sendable {
+  var frontChromeLayer: NativeSurfaceHandle? { get }
+  func presentChrome(_ regions: [FrontChromeRegion])
+  func configureSurfaces(_ placements: [NativeSurfacePlacement])
+  func matchShortcuts(_ matches: (@Sendable (KeyEvent) -> Bool)?)
+  var hasFocusedChild: Bool { get }
   func drainSamples(maxCount: Int) -> [MacInputSample]
   func uninstall()
 }

@@ -214,7 +214,7 @@ package final class MetalSurface: GPUSurfaceHandle {
     keptDraw: KeptDraw = .whole(reason: .firstFrame),
     variant: ActiveUberVariant = .windfoil,
     pinnedEnabled: Bool = true,
-    effectPayloads: [GPUEffectPayload] = []
+    effects: EffectFrame = []
   ) throws(SerenaGPUError) -> SurfaceFrameStatus {
     try withPresentation(renderer: renderer) { () throws(SerenaGPUError) in
       guard let drawable = MetalLayerBridge.nextDrawable(from: layerHandle) else {
@@ -238,7 +238,7 @@ package final class MetalSurface: GPUSurfaceHandle {
         keptDraw: effectiveKeptDraw,
         variant: variant,
         pinnedEnabled: pinnedEnabled,
-        effectPayloads: effectPayloads,
+        effects: effects,
         presentsWithTransaction: presentsWithTransaction
       )
       if suboptimal { suboptimalPresentedSize = SIMD2(drawable.width, drawable.height) }
@@ -261,7 +261,7 @@ extension MetalRenderer {
     keptDraw: KeptDraw = .whole(reason: .firstFrame),
     variant: ActiveUberVariant = .windfoil,
     pinnedEnabled: Bool = true,
-    effectPayloads: [GPUEffectPayload] = [],
+    effects: EffectFrame = [],
     linearExtended: Bool = true
   ) throws(SerenaGPUError) -> [SIMD4<Float>] {
     lastSubmitTimings = .zero
@@ -291,7 +291,7 @@ extension MetalRenderer {
       keptDraw: keptDraw,
       variant: variant,
       pinnedEnabled: pinnedEnabled,
-      effectPayloads: effectPayloads,
+      effects: effects,
       postMainPass: { cmd, mainTarget throws(SerenaGPUError) in
         try encodePresentBlitPass(
           cmd: cmd,
@@ -339,7 +339,7 @@ extension MetalRenderer {
     keptDraw: KeptDraw,
     variant: ActiveUberVariant,
     pinnedEnabled: Bool,
-    effectPayloads: [GPUEffectPayload] = [],
+    effects: EffectFrame = [],
     presentsWithTransaction: Bool = false
   ) throws(SerenaGPUError) {
     lastSubmitTimings = .zero
@@ -361,7 +361,7 @@ extension MetalRenderer {
       keptDraw: keptDraw,
       variant: variant,
       pinnedEnabled: pinnedEnabled,
-      effectPayloads: effectPayloads,
+      effects: effects,
       postMainPass: { cmd, mainTarget throws(SerenaGPUError) in
         try encodePresentBlitPass(
           cmd: cmd,

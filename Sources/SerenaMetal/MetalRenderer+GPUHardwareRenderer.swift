@@ -58,7 +58,7 @@ extension MetalRenderer: GPUHardwareRenderer {
     keptDraw: KeptDraw,
     variant: ActiveUberVariant,
     pinnedEnabled: Bool,
-    effectPayloads: [GPUEffectPayload]
+    effects: EffectFrame
   ) throws(SerenaGPUError) -> SurfaceFrameStatus {
     guard let surface = handle as? MetalSurface, surface.context === context else {
       throw .surfaceError("GPUSurfaceTarget does not match the active Metal backend")
@@ -73,7 +73,7 @@ extension MetalRenderer: GPUHardwareRenderer {
       keptDraw: keptDraw,
       variant: variant,
       pinnedEnabled: pinnedEnabled,
-      effectPayloads: effectPayloads
+      effects: effects
     )
   }
 

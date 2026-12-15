@@ -13,12 +13,15 @@ internal final class WebGPUResourcePool {
   let dummyImageTexture: OwnedGPUTexture
   let dummyOutlineTexture: OwnedGPUTexture
 
+  var external: [ExternalTextureID: ExternalImage] = [:]
+  var externalGeneration: UInt64 = 0
   var glyphTextures: [OwnedGPUTexture] = []
   var imageTextures: [OwnedGPUTexture] = []
   var outlineTexture: OwnedGPUTexture?
   var mainLinearTarget: OwnedGPUTexture?
   var readbackTarget: OwnedGPUTexture?
   var readbackBuffer: OwnedGPUBuffer?
+  var effectBuffer: OwnedGPUBuffer?
   var instanceBuffer: OwnedGPUBuffer? {
     didSet {
       instanceUpload.invalidate(releasingStorage: instanceBuffer == nil)
@@ -101,6 +104,40 @@ internal final class WebGPUResourcePool {
       buffer = created
     }
     return (target, buffer, paddedRow)
+  }
+
+  /// Queue writes follow all uses of the previous frame. Even an empty arena needs a valid
+  /// storage binding for the shared effect pipeline layout.
+  func uploadEffectArena(_ effects: EffectFrame) throws(SerenaGPUError) -> UniformSlice? {
+    guard effects.count > 0 else { return nil }
+    return try uploadEffectStorage(effects.arena)
+  }
+
+  private func uploadEffectStorage(
+    _ values: borrowing UniqueArray<SIMD4<Float>>
+  ) throws(SerenaGPUError) -> UniformSlice {
+    let size = max(16, values.count * MemoryLayout<SIMD4<Float>>.stride)
+    let buffer: OwnedGPUBuffer
+    if let existing = effectBuffer, existing.size >= size {
+      buffer = existing
+    } else {
+      var limits = unsafe WGPULimits()
+      guard
+        unsafe context.procs.deviceGetLimits(context.device.opaque, &limits)
+          == WGPUStatus_Success, unsafe UInt64(size) <= limits.maxStorageBufferBindingSize
+      else { throw .deviceError("Effect arena exceeds WebGPU storage binding limits") }
+      buffer = try OwnedGPUBuffer(
+        context: context, owner: owner, label: "serena.buf.effectArena",
+        size: max(size, 1_024), usage: WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst)
+      effectBuffer = buffer
+    }
+    if values.isEmpty {
+      let zero: InlineArray<1, SIMD4<Float>> = [.zero]
+      buffer.write(bytes: zero.span.bytes)
+    } else {
+      buffer.write(bytes: values.span.bytes)
+    }
+    return UniformSlice(buffer: buffer.buffer, offset: 0, size: UInt64(size))
   }
 
   func uploadInstances(

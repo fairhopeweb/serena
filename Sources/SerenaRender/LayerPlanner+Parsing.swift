@@ -148,12 +148,18 @@ extension LayerPlanner {
         } else {
           hasUnbalanced = true
         }
+      case .image where inst.externalTextureID != nil:
+        // A producer can advance independently of the scene and every ancestor signature.
+        for index in openStack { scopes[index].cacheKey = nil }
+        accumulateEdges(inst, kind: .image, openStack: openStack, in: &scopes)
       case .backdropBlur:
         splits.append(
           PassSplitMarker(
             instanceIndex: idx, kind: .backdropBlur, enclosingLayerIndex: openStack.last))
         accumulateEdges(inst, kind: .backdropBlur, openStack: openStack, in: &scopes)
       case .effect:
+        // Live uniforms and producer textures can change without any ancestor signature change.
+        for index in openStack { scopes[index].cacheKey = nil }
         splits.append(
           PassSplitMarker(instanceIndex: idx, kind: .effect, enclosingLayerIndex: openStack.last))
         accumulateEdges(inst, kind: .effect, openStack: openStack, in: &scopes)

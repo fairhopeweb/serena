@@ -70,7 +70,8 @@ Serena is pre-1.0 and has no compatibility obligations. Prefer clean architectur
    Apple leaf targets. A serial queue doesn't guarantee thread affinity. Verify runtime dependencies
    on each desktop platform before widening the policy.
    Keep Apple types out of public and package signatures. Guard Apple frameworks in `SerenaMetal`
-   (Metal, QuartzCore, CoreGraphics), `SerenaMacWindow` (AppKit, QuartzCore), `SerenaMacShell`
+   (Metal, QuartzCore, CoreGraphics, IOSurface), `SerenaMetalInterop` (Metal, IOSurface),
+   `SerenaMacWindow` (AppKit, QuartzCore), `SerenaMacShell`
    (AppKit, Carbon, Security, UniformTypeIdentifiers, UserNotifications), and opt-in
    `SerenaMacWebView` (AppKit, WebKit, Network). `ImportPolicyAuditTests` enforces import boundaries in
    `Sources/` and `Examples/`. No Objective-C sources, UIKit, CoreText, CoreAnimation, Combine,

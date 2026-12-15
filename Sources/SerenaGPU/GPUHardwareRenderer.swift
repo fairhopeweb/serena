@@ -96,7 +96,7 @@ extension WebGPURenderer: GPUHardwareRenderer {
     keptDraw: KeptDraw,
     variant: ActiveUberVariant,
     pinnedEnabled: Bool,
-    effectPayloads: [GPUEffectPayload]
+    effects: EffectFrame
   ) throws(SerenaGPUError) -> SurfaceFrameStatus {
     guard let owned = handle as? OwnedWebGPUSurface, owned.context === context else {
       throw .surfaceError("GPUSurfaceTarget does not match the active WebGPU backend")
@@ -111,7 +111,7 @@ extension WebGPURenderer: GPUHardwareRenderer {
       keptDraw: keptDraw,
       variant: variant,
       pinnedEnabled: pinnedEnabled,
-      effectPayloads: effectPayloads
+      effects: effects
     )
   }
 }

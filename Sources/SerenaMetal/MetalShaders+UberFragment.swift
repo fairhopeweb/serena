@@ -161,7 +161,6 @@ extension MetalShaders {
           col = mix(i.fill, i.border, t) * ((outer - inner) * dash_cov(arc.x, arc.y, i.uv.xyz));
         } else {
           uint flags = uint(max(i.params.z, 0.0f) + 0.5f);
-          bool premul = (flags & 1u) != 0u;
           bool tinted = (flags & 2u) != 0u;
           bool nearest = (flags & 4u) != 0u;
           bool display_p3 = (flags & 8u) != 0u;
@@ -173,17 +172,17 @@ extension MetalShaders {
             float2 uv_pos = (screen - i.rect.xy) * i.uv.zw / i.rect.zw;
             if (nearest) {
               int2 tc = clamp(lo + int2(floor(uv_pos)), lo, hi);
-              c = image_texel(image_tex, g, tc, premul, display_p3);
+              c = image_texel(image_tex, g, tc, flags);
             } else {
               float2 local = uv_pos - float2(0.5f);
               float2 base = floor(local);
               float2 f = local - base;
               int2 t0 = clamp(lo + int2(base), lo, hi);
               int2 t1 = clamp(lo + int2(base) + int2(1, 1), lo, hi);
-              float4 a0 = image_texel(image_tex, g, t0, premul, display_p3);
-              float4 a1 = image_texel(image_tex, g, int2(t1.x, t0.y), premul, display_p3);
-              float4 b0 = image_texel(image_tex, g, int2(t0.x, t1.y), premul, display_p3);
-              float4 b1 = image_texel(image_tex, g, t1, premul, display_p3);
+              float4 a0 = image_texel(image_tex, g, t0, flags);
+              float4 a1 = image_texel(image_tex, g, int2(t1.x, t0.y), flags);
+              float4 b0 = image_texel(image_tex, g, int2(t0.x, t1.y), flags);
+              float4 b1 = image_texel(image_tex, g, t1, flags);
               c = mix(mix(a0, a1, f.x), mix(b0, b1, f.x), f.y);
             }
           } else if (i.border.z > 0.0f && i.border.w > 0.0f) {
@@ -203,7 +202,7 @@ extension MetalShaders {
             if (nearest) {
               int2 b = int2(floor(uv_pos));
               int2 t = lo + int2(wrap_texel(b.x, dim.x, wrap), wrap_texel(b.y, dim.y, wrap));
-              c = image_texel(image_tex, g, t, premul, display_p3);
+              c = image_texel(image_tex, g, t, flags);
             } else {
               float2 local = uv_pos - float2(0.5f);
               float2 base = floor(local);
@@ -213,10 +212,10 @@ extension MetalShaders {
               int ty0 = lo.y + wrap_texel(b.y, dim.y, wrap);
               int tx1 = lo.x + wrap_texel(b.x + 1, dim.x, wrap);
               int ty1 = lo.y + wrap_texel(b.y + 1, dim.y, wrap);
-              float4 a0 = image_texel(image_tex, g, int2(tx0, ty0), premul, display_p3);
-              float4 a1 = image_texel(image_tex, g, int2(tx1, ty0), premul, display_p3);
-              float4 b0 = image_texel(image_tex, g, int2(tx0, ty1), premul, display_p3);
-              float4 b1 = image_texel(image_tex, g, int2(tx1, ty1), premul, display_p3);
+              float4 a0 = image_texel(image_tex, g, int2(tx0, ty0), flags);
+              float4 a1 = image_texel(image_tex, g, int2(tx1, ty0), flags);
+              float4 b0 = image_texel(image_tex, g, int2(tx0, ty1), flags);
+              float4 b1 = image_texel(image_tex, g, int2(tx1, ty1), flags);
               c = mix(mix(a0, a1, f.x), mix(b0, b1, f.x), f.y);
             }
           }

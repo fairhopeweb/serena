@@ -12,7 +12,7 @@ internal import SerenaHostSPI
 internal final class NativeBrowserLease: Sendable {
   let callbacks: NativeBrowserCallbacks
   #if os(Linux) || os(Windows)
-    private let address: UInt
+    internal let address: UInt
   #endif
 
   init(
@@ -53,7 +53,14 @@ internal final class NativeBrowserLease: Sendable {
           backend, display, parent, configuration.javaScriptEnabled, agent, hooks
         )
       else {
-        hooks.release(hooks.token)
+        defer { hooks.release(hooks.token) }
+        #if os(Windows)
+          if let message = unsafe serena_web_creation_error_windows(),
+            let detail = unsafe String(validatingCString: message), !detail.isEmpty
+          {
+            throw .creationFailed(detail)
+          }
+        #endif
         throw .creationFailed("Browser initialization failed. Check the runtime and window thread.")
       }
       self.address = UInt(bitPattern: view)
@@ -81,10 +88,7 @@ internal final class NativeBrowserLease: Sendable {
 
   func place(_ placement: NativeSurfacePlacement) {
     #if os(Linux) || os(Windows)
-      func dimension(_ value: Float) -> Int32 {
-        guard value.isFinite else { return 0 }
-        return Int32(min(max(value.rounded(), -1_048_576), 1_048_576))
-      }
+      let dimension = BrowserForeground.dimension
       let frame = placement.rect
       let clip = placement.clipRect
       let x = max(frame.x, clip.x)

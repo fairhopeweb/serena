@@ -52,6 +52,55 @@ package struct GlyphPage: Sendable, Equatable {
 /// Immutable atlas resources referenced by renderers during frame evaluation.
 package struct AtlasResources: Sendable {
   package var images: [RGBA8Framebuffer]
+  package var externalImages: [ExternalTextureID: RGBA8Framebuffer] = [:]
+
+  private var hardwareSRGB: Set<ExternalTextureID> = []
+  package var effectArena: EffectArenaSnapshot?
+
+  /// Snapshot at most once per ID before dispatching any software raster worker.
+  package mutating func resolveExternalImages(_ instances: [GPUInstance]) {
+    var visited: Set<ExternalTextureID> = []
+    func resolve(_ id: ExternalTextureID) {
+      guard visited.insert(id).inserted else { return }
+      let source = ExternalTextureRegistry.shared.texture(id)
+      externalImages[id] = source?.fallbackFrame()
+      if source?.descriptor.pixelFormat.hardwareSRGB == true { hardwareSRGB.insert(id) }
+    }
+    for instance in instances {
+      if let id = instance.externalTextureID {
+        resolve(id)
+      } else if instance.params.y == PrimitiveKind.effect.shaderValue,
+        let slot = instance.effectSlot(count: effectPayloads.count)
+      {
+        if let id = effectPayloads[slot].auxiliary(0) { resolve(id) }
+        if let id = effectPayloads[slot].auxiliary(1) { resolve(id) }
+      }
+    }
+  }
+
+  /// Match GPU filtering by decoding the four source texels before interpolation. Keep only
+  /// the producer's RGBA8 snapshot, including when the texture is also an ordinary image.
+  package func sampleAuxiliary(_ id: ExternalTextureID, uv: SIMD2<Float>) -> SIMD4<Float> {
+    guard uv.x.isFinite, uv.y.isFinite, let image = externalImages[id],
+      image.width > 0, image.height > 0
+    else { return .zero }
+    let x = min(max(uv.x, 0), 1) * Float(image.width) - 0.5
+    let y = min(max(uv.y, 0), 1) * Float(image.height) - 0.5
+    let x0 = Int(x.rounded(.down))
+    let y0 = Int(y.rounded(.down))
+    let fx = x - Float(x0)
+    let fy = y - Float(y0)
+    let decode = hardwareSRGB.contains(id)
+    func fetch(_ ix: Int, _ iy: Int) -> SIMD4<Float> {
+      image.linearPixel(
+        x: min(max(ix, 0), image.width - 1), y: min(max(iy, 0), image.height - 1),
+        srgbDecode: decode)
+    }
+    let top = fetch(x0, y0) * (1 - fx) + fetch(x0 + 1, y0) * fx
+    let bottom = fetch(x0, y0 + 1) * (1 - fx) + fetch(x0 + 1, y0 + 1) * fx
+    return top * (1 - fy) + bottom * fy
+  }
+
   package var glyphPages: [GlyphPage]
   package var outlineStore: WindfoilOutlineStore?
   package var outlineEvaluator: (@Sendable (GPUInstance, SIMD2<Float>) -> Float)?
@@ -64,7 +113,8 @@ package struct AtlasResources: Sendable {
     outlineStore: WindfoilOutlineStore? = nil,
     outlineEvaluator: (@Sendable (GPUInstance, SIMD2<Float>) -> Float)? = nil,
     effectPayloads: [GPUEffectPayload] = [],
-    effectRegistry: EffectRegistry? = nil
+    effectRegistry: EffectRegistry? = nil,
+    effectArena: EffectArenaSnapshot? = nil
   ) {
     self.images = images
     self.glyphPages = glyphPages
@@ -72,5 +122,6 @@ package struct AtlasResources: Sendable {
     self.outlineEvaluator = outlineEvaluator
     self.effectPayloads = effectPayloads
     self.effectRegistry = effectRegistry
+    self.effectArena = effectArena
   }
 }

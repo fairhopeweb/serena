@@ -31,7 +31,9 @@ internal struct DesktopWindowSlot {
   mutating func applyPendingShellUpdates() -> DesktopShellControlSnapshot {
     let (snapshot, pendingTree) = context.shellControls.takeShellUpdate()
     let hasPendingNativeCommands = context.nativeSurfaceReconciler.hasPendingCommands
-    if snapshot.revision != lastAppliedRevision || pendingTree != nil
+    let childTookFocus =
+      isTextInputActive && context.host.nativeSurfaceMonitor?.hasFocusedChild == true
+    if snapshot.revision != lastAppliedRevision || pendingTree != nil || childTookFocus
       || hasPendingNativeCommands
     {
       lastAppliedRevision = snapshot.revision
@@ -88,15 +90,17 @@ internal struct DesktopWindowSlot {
 
   private mutating func applyShellControls(_ snapshot: DesktopShellControlSnapshot) {
     let window = context.host
+    let wantsTextInput =
+      snapshot.textInputActive && window.nativeSurfaceMonitor?.hasFocusedChild != true
     if isTextInputActive
-      && (!snapshot.textInputActive || appliedTextInputResetID != snapshot.textInputResetID)
+      && (!wantsTextInput || appliedTextInputResetID != snapshot.textInputResetID)
     {
       window.stopTextInput()
       isTextInputActive = false
       lastTextInputArea = nil
     }
     appliedTextInputResetID = snapshot.textInputResetID
-    if snapshot.textInputActive {
+    if wantsTextInput {
       let area = snapshot.textInputArea
       if lastTextInputArea != area || (!isTextInputActive && area == nil && hasWindowTextInputArea)
       {

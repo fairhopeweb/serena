@@ -13,7 +13,7 @@ package struct LiveWakeToken: BitwiseCopyable, Sendable, Equatable, Hashable {
 
 /// Inline observer storage shared by live bindings. Only registration and removal mutate the
 /// array; steady-state notifications share its buffer without allocating.
-struct LiveWakeObservers: ~Copyable, Sendable {
+package struct LiveWakeObservers: ~Copyable, Sendable {
   struct Observer: Sendable {
     let token: LiveWakeToken
     let handler: @Sendable () -> Void
@@ -27,13 +27,13 @@ struct LiveWakeObservers: ~Copyable, Sendable {
   private let hasObservers = Atomic<Bool>(false)
   private let state = Mutex(State())
 
-  init(_ onWake: (@Sendable () -> Void)?) {
+  package init(_ onWake: (@Sendable () -> Void)?) {
     if let onWake {
       _ = add(onWake)
     }
   }
 
-  func add(_ handler: @escaping @Sendable () -> Void) -> LiveWakeToken {
+  package func add(_ handler: @escaping @Sendable () -> Void) -> LiveWakeToken {
     state.withLock { current in
       current.nextToken &+= 1
       let token = LiveWakeToken(rawValue: current.nextToken)
@@ -43,7 +43,7 @@ struct LiveWakeObservers: ~Copyable, Sendable {
     }
   }
 
-  func remove(_ token: LiveWakeToken) {
+  package func remove(_ token: LiveWakeToken) {
     let removed = state.withLock { current -> Observer? in
       guard let index = current.observers.firstIndex(where: { $0.token == token }) else {
         return nil
@@ -60,11 +60,13 @@ struct LiveWakeObservers: ~Copyable, Sendable {
 
   /// Call after publishing and releasing any payload lock. Changes to the observer list affect
   /// subsequent notifications (including nested ones), not a snapshot already in flight.
-  func notify() {
+  package func notify() {
     guard hasObservers.load(ordering: .sequentiallyConsistent) else { return }
     let snapshot = state.withLock { $0.observers }
-    for observer in snapshot {
-      observer.handler()
+    var index = 0
+    while index < snapshot.count {
+      snapshot[index].handler()
+      index += 1
     }
   }
 }

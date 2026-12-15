@@ -112,7 +112,7 @@ package final class NullRenderPipelineBackend: RenderPipelineBackend {
   package func submit(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    effectPayloads _: [GPUEffectPayload]
+    effects _: EffectFrame
   ) throws(SerenaGPUError) {
     let (w, h) = try validateViewport(globals)
     if framebuffer.width != w || framebuffer.height != h {
@@ -130,7 +130,7 @@ package final class NullRenderPipelineBackend: RenderPipelineBackend {
   package func submitWithoutReadback(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    effectPayloads _: [GPUEffectPayload]
+    effects _: EffectFrame
   ) throws(SerenaGPUError) {
     _ = try validateViewport(globals)
     recordFrame(instanceCount: instances.count)
@@ -140,7 +140,7 @@ package final class NullRenderPipelineBackend: RenderPipelineBackend {
     to _: borrowing GPUSurfaceTarget,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    effectPayloads _: [GPUEffectPayload]
+    effects _: EffectFrame
   ) throws(SerenaGPUError) -> SurfaceFrameStatus {
     _ = try validateViewport(globals)
     recordFrame(instanceCount: instances.count)

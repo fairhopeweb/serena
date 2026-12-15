@@ -25,8 +25,8 @@ struct EffectsParityTests {
     gpu.effectRegistry = registry
     var ref = SerenaRefBackend(width: width, height: height, clearColor: clearColor)
     ref.effectRegistry = registry
-    try gpu.submit(globals: globals, instances: instances.span, effectPayloads: payloads)
-    ref.submit(globals: globals, instances: instances.span, effectPayloads: payloads)
+    try gpu.submit(globals: globals, instances: instances.span, effects: EffectFrame(payloads))
+    ref.submit(globals: globals, instances: instances.span, effects: EffectFrame(payloads))
     let diff = PixelDiff.compare(gpu.framebuffer, ref.framebuffer, channelTolerance: 2)
     return (gpu.framebuffer, ref.framebuffer, diff)
   }
@@ -220,7 +220,7 @@ struct EffectsParityTests {
           return mix(payload.color0, payload.color1, uv.y);
         }
         """,
-      cpuEvaluator: { pt, site, _, _ in
+      cpuEvaluator: { pt, site, _, _, _, _ in
         let v = min(max((pt.y - site.rect.y) / max(site.rect.w, 1e-4), 0.0), 1.0)
         return site.color0 + (site.color1 - site.color0) * v
       }
@@ -237,7 +237,7 @@ struct EffectsParityTests {
           return vec4<f32>(inv, backdrop.a);
         }
         """,
-      cpuEvaluator: { pt, _, sampleBg, _ in
+      cpuEvaluator: { pt, _, sampleBg, _, _, _ in
         let bg = sampleBg(pt)
         return SIMD4(max(bg.w - bg.x, 0.0), max(bg.w - bg.y, 0.0), max(bg.w - bg.z, 0.0), bg.w)
       }
@@ -347,13 +347,13 @@ struct EffectsParityTests {
     let instances = [GPUInstance.effect(payloadIndex: 0, payload: payload)]
     let globals = GlobalsUniform(viewport: SIMD2(64, 64))
 
-    try gpu.submit(globals: globals, instances: instances.span, effectPayloads: [payload])
+    try gpu.submit(globals: globals, instances: instances.span, effects: [payload])
     let fb1 = gpu.framebuffer
     #expect(gpu.failedCustomEffectCount == 1)
     #expect(fb1.pixel(x: 32, y: 32).r > 50 || fb1.pixel(x: 32, y: 32).b > 50)
 
     // Subsequent frames reuse the memoized failure without throwing or growing the set.
-    try gpu.submit(globals: globals, instances: instances.span, effectPayloads: [payload])
+    try gpu.submit(globals: globals, instances: instances.span, effects: [payload])
     let fb2 = gpu.framebuffer
     #expect(gpu.failedCustomEffectCount == 1)
     #expect(fb2.bytes == fb1.bytes)

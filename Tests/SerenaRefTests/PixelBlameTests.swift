@@ -450,10 +450,11 @@ extension PixelBlameTests {
     let height = 80
     let globals = GlobalsUniform(viewport: SIMD2(Float(width), Float(height)))
     let registry = EffectRegistry()
-    let solidID = registry.register(name: "solid-everywhere", phase: .draw) { _, _, _, _ in
+    let solidID = registry.register(name: "solid-everywhere", phase: .draw) { _, _, _, _, _, _ in
       SIMD4(1.0, 0.0, 0.0, 1.0)
     }
-    let tintBgID = registry.register(name: "backdrop-tint", phase: .backdrop) { pt, _, bg, _ in
+    let tintBgID = registry.register(name: "backdrop-tint", phase: .backdrop) {
+      pt, _, bg, _, _, _ in
       let sample = bg(pt)
       return SIMD4(sample.x * 0.25, min(sample.y + 0.5, 1.0), sample.z * 0.5, 1.0)
     }

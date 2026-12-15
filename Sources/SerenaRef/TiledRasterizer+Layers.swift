@@ -149,7 +149,7 @@ extension TiledRasterizer {
   static func rasterizeEffectOp<Target: TileTarget>(
     payload: GPUEffectPayload,
     backdrop: PreparedEffectBackdrop?,
-    registry: EffectRegistry?,
+    resources: AtlasResources,
     clip: ClipEvaluator,
     region: PixelRect,
     tileRect: PixelRect,
@@ -164,7 +164,7 @@ extension TiledRasterizer {
         let clipCov = clip.alpha(at: p)
         if clipCov <= 0.0 { continue }
         let out = EffectEvaluator.evaluate(
-          payload: payload, at: p, backdrop: backdrop, registry: registry
+          payload: payload, at: p, backdrop: backdrop, resources: resources
         )
         if out != .zero {
           emitPixel(
@@ -507,40 +507,40 @@ package struct SerenaRefBackend: RenderBackend, ~Copyable {
     globals: GlobalsUniform,
     instances: Span<GPUInstance>
   ) throws(Never) {
-    submit(globals: globals, instances: instances, effectPayloads: [])
+    submit(globals: globals, instances: instances, effects: [])
   }
 
   package mutating func submit(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    effectPayloads: [GPUEffectPayload]
+    effects: EffectFrame
   ) {
     var copied: [GPUInstance] = []
     copied.reserveCapacity(instances.count)
     for idx in 0..<instances.count {
       copied.append(instances[idx])
     }
-    let resources = AtlasResources(
-      images: atlasImages, glyphPages: glyphPages,
-      outlineStore: outlineStore, outlineEvaluator: outlineEvaluator,
-      effectPayloads: effectPayloads, effectRegistry: effectRegistry
-    )
+    let resources = snapshot(effects)
     TiledRasterizer.render(
       into: &framebuffer, clearColor: clearColor,
       globals: globals, instances: copied, resources: resources
     )
   }
 
+  private func snapshot(_ effects: EffectFrame) -> AtlasResources {
+    AtlasResources(
+      images: atlasImages, glyphPages: glyphPages,
+      outlineStore: outlineStore, outlineEvaluator: outlineEvaluator,
+      effectPayloads: effects.snapshotPayloads(), effectRegistry: effectRegistry,
+      effectArena: EffectArenaSnapshot(effects.arena))
+  }
+
   package mutating func submitParallel(
     globals: GlobalsUniform,
     instances: [GPUInstance],
-    effectPayloads: [GPUEffectPayload] = []
+    effects: EffectFrame = []
   ) async {
-    let resources = AtlasResources(
-      images: atlasImages, glyphPages: glyphPages,
-      outlineStore: outlineStore, outlineEvaluator: outlineEvaluator,
-      effectPayloads: effectPayloads, effectRegistry: effectRegistry
-    )
+    let resources = snapshot(effects)
     framebuffer = await TiledRasterizer.renderParallel(
       width: framebuffer.width, height: framebuffer.height,
       clearColor: clearColor, globals: globals, instances: instances, resources: resources

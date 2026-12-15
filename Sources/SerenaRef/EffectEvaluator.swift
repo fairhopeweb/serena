@@ -46,7 +46,7 @@ package enum EffectEvaluator {
     payload: GPUEffectPayload,
     at point: SIMD2<Float>,
     backdrop: PreparedEffectBackdrop? = nil,
-    registry: EffectRegistry? = nil
+    resources: AtlasResources = AtlasResources()
   ) -> SIMD4<Float> {
     guard
       payload.rect.x.isFinite && payload.rect.y.isFinite
@@ -87,7 +87,7 @@ package enum EffectEvaluator {
     case .custom:
       return evalCustom(
         payload, point: point, uv: uv, shapeCov: shapeCov, opacity: opacity,
-        backdrop: backdrop, registry: registry
+        backdrop: backdrop, resources: resources
       )
     }
   }
@@ -470,21 +470,32 @@ extension EffectEvaluator {
     shapeCov: Float,
     opacity: Float,
     backdrop: PreparedEffectBackdrop?,
-    registry: EffectRegistry?
+    resources: AtlasResources
   ) -> SIMD4<Float> {
     if p.customShaderID != 0,
-      let shader = registry?.shader(for: p.customShaderID)
+      let shader = resources.effectRegistry?.shader(for: p.customShaderID)
         ?? EffectRegistry.shared.shader(for: p.customShaderID),
       let evaluator = shader.cpuEvaluator
     {
-      let site = EffectSite(payload: p)
       let sampleBg: (SIMD2<Float>) -> SIMD4<Float> = { pt in
         backdrop?.sampleBackdrop(at: pt) ?? .zero
       }
       let sampleBlur: (SIMD2<Float>) -> SIMD4<Float> = { pt in
         backdrop?.sampleBlurred(at: pt) ?? .zero
       }
-      return evaluator(point, site, sampleBg, sampleBlur) * (shapeCov * opacity)
+      func sampleTexture(_ slot: Int, _ uv: SIMD2<Float>) -> SIMD4<Float> {
+        guard let id = p.auxiliary(slot) else { return .zero }
+        return resources.sampleAuxiliary(id, uv: uv)
+      }
+      func evaluate(_ uniforms: Span<SIMD4<Float>>) -> SIMD4<Float> {
+        var site = EffectSite(payload: p)
+        // Raw overrides and malformed ranges have no usable arena slice.
+        site.arenaCount = UInt16(uniforms.count)
+        if uniforms.isEmpty { site.arenaOffset = 0 }
+        return evaluator(point, site, sampleBg, sampleBlur, uniforms, sampleTexture)
+          * (shapeCov * opacity)
+      }
+      return resources.effectArena?.withUniforms(for: p, evaluate) ?? evaluate(.init())
     }
     if shapeCov <= 0.0 { return .zero }
     let tint = mix4(p.color0, p.color1.w > 0.001 ? p.color1 : p.color0, uv.x)

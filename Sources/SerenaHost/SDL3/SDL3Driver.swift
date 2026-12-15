@@ -382,7 +382,7 @@ extension SDL3Driver {
   }
 
   @discardableResult
-  func pushWakeEvent(windowID: UInt32) -> Bool {
+  func pushWakeEvent(windowID: UInt32, code: Int32 = 0) -> Bool {
     withExtendedLifetime(box) {
       var raw = unsafe SerenaSDLEvent()
       unsafe raw.user = unsafe SerenaSDLUserEvent(
@@ -390,7 +390,7 @@ extension SDL3Driver {
         reserved: 0,
         timestamp: 0,
         windowID: windowID,
-        code: 0,
+        code: code,
         data1: nil,
         data2: nil
       )

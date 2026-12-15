@@ -83,6 +83,22 @@ internal final class OwnedGPUTexture: GPUTextureAllocation {
   let format: WGPUTextureFormat
 
   init(
+    context: WebGPUContext, owner: GPUResourceOwner, external: TextureHandle,
+    view: TextureViewHandle, descriptor: ExternalTextureDescriptor
+  ) {
+    self.context = context
+    self.owner = owner
+    self.texture = external
+    self.view = view
+    self.width = descriptor.width
+    self.height = descriptor.height
+    self.format = descriptor.pixelFormat.webGPU
+    self.gpuBytes = GPUMemoryBytes(
+      textures: UInt64(width * height * descriptor.pixelFormat.bytesPerPixel))
+    owner.allocate(gpuBytes)
+  }
+
+  init(
     context: WebGPUContext,
     owner: GPUResourceOwner,
     label: String,
@@ -100,6 +116,7 @@ internal final class OwnedGPUTexture: GPUTextureAllocation {
     switch format {
     case WGPUTextureFormat_R8Unorm: bpp = 1
     case WGPUTextureFormat_RGBA8Unorm, WGPUTextureFormat_RGBA8UnormSrgb: bpp = 4
+    case WGPUTextureFormat_BGRA8Unorm, WGPUTextureFormat_BGRA8UnormSrgb: bpp = 4
     case WGPUTextureFormat_RGBA16Float: bpp = 8
     case WGPUTextureFormat_RGBA32Uint: bpp = 16
     default: throw .deviceError("Unknown texture footprint for format \(format.rawValue)")

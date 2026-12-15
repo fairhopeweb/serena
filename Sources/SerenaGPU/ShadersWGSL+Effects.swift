@@ -48,6 +48,21 @@ extension ShadersWGSL {
     @group(0) @binding(2) var backdrop_tex: texture_2d<f32>;
     @group(0) @binding(3) var blurred_tex: texture_2d<f32>;
     @group(0) @binding(4) var linear_smp: sampler;
+    @group(0) @binding(5) var<storage, read> effect_arena: array<vec4<f32>>;
+    @group(0) @binding(6) var auxiliary0: texture_2d<f32>;
+    @group(0) @binding(7) var auxiliary1: texture_2d<f32>;
+
+    fn effect_uniform(i: u32) -> vec4<f32> {
+      let count = bitcast<u32>(payload.bars3.y);
+      if (i >= count) { return vec4<f32>(0.0); }
+      return effect_arena[bitcast<u32>(payload.bars3.x) + i];
+    }
+
+    fn effect_sample(slot: u32, uv: vec2<f32>) -> vec4<f32> {
+      if (slot == 0u) { return textureSampleLevel(auxiliary0, linear_smp, uv, 0.0); }
+      if (slot == 1u) { return textureSampleLevel(auxiliary1, linear_smp, uv, 0.0); }
+      return vec4<f32>(0.0);
+    }
 
     struct EffectOut {
       @builtin(position) pos: vec4<f32>,

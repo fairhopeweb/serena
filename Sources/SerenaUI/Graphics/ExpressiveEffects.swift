@@ -95,6 +95,9 @@ public struct ShaderEffectSpec: Sendable, Equatable {
   public var color2: Color
   public var color3: Color
   public var liveUniforms: LiveUniforms?
+  public var uniforms: EffectUniforms?
+  public var auxiliary0: ExternalTextureID?
+  public var auxiliary1: ExternalTextureID?
   public var animated: Bool
 
   public init(
@@ -109,6 +112,9 @@ public struct ShaderEffectSpec: Sendable, Equatable {
     color2: Color = .clear,
     color3: Color = .clear,
     liveUniforms: LiveUniforms? = nil,
+    uniforms: EffectUniforms? = nil,
+    auxiliary0: ExternalTextureID? = nil,
+    auxiliary1: ExternalTextureID? = nil,
     animated: Bool = false
   ) {
     self.shaderID = shaderID
@@ -122,6 +128,9 @@ public struct ShaderEffectSpec: Sendable, Equatable {
     self.color2 = color2
     self.color3 = color3
     self.liveUniforms = liveUniforms
+    self.uniforms = uniforms
+    self.auxiliary0 = auxiliary0
+    self.auxiliary1 = auxiliary1
     self.animated = animated
   }
 
@@ -137,6 +146,9 @@ public struct ShaderEffectSpec: Sendable, Equatable {
       && lhs.color2 == rhs.color2
       && lhs.color3 == rhs.color3
       && lhs.liveUniforms === rhs.liveUniforms
+      && lhs.uniforms === rhs.uniforms
+      && lhs.auxiliary0 == rhs.auxiliary0
+      && lhs.auxiliary1 == rhs.auxiliary1
       && lhs.animated == rhs.animated
   }
 }
@@ -155,6 +167,9 @@ public struct LayerEffectSpec: Sendable, Equatable {
   public var color2: Color
   public var color3: Color
   public var liveUniforms: LiveUniforms?
+  public var uniforms: EffectUniforms?
+  public var auxiliary0: ExternalTextureID?
+  public var auxiliary1: ExternalTextureID?
   public var animated: Bool
 
   public init(
@@ -169,6 +184,9 @@ public struct LayerEffectSpec: Sendable, Equatable {
     color2: Color = .clear,
     color3: Color = .clear,
     liveUniforms: LiveUniforms? = nil,
+    uniforms: EffectUniforms? = nil,
+    auxiliary0: ExternalTextureID? = nil,
+    auxiliary1: ExternalTextureID? = nil,
     animated: Bool = false
   ) {
     self.shaderID = shaderID
@@ -182,6 +200,9 @@ public struct LayerEffectSpec: Sendable, Equatable {
     self.color2 = color2
     self.color3 = color3
     self.liveUniforms = liveUniforms
+    self.uniforms = uniforms
+    self.auxiliary0 = auxiliary0
+    self.auxiliary1 = auxiliary1
     self.animated = animated
   }
 
@@ -197,6 +218,9 @@ public struct LayerEffectSpec: Sendable, Equatable {
       && lhs.color2 == rhs.color2
       && lhs.color3 == rhs.color3
       && lhs.liveUniforms === rhs.liveUniforms
+      && lhs.uniforms === rhs.uniforms
+      && lhs.auxiliary0 == rhs.auxiliary0
+      && lhs.auxiliary1 == rhs.auxiliary1
       && lhs.animated == rhs.animated
   }
 }
@@ -393,6 +417,9 @@ extension View {
       color2: spec.color2,
       color3: spec.color3,
       liveUniforms: spec.liveUniforms,
+      uniforms: spec.uniforms,
+      auxiliary0: spec.auxiliary0,
+      auxiliary1: spec.auxiliary1,
       animated: spec.animated
     )
     return updatingStyle(barrierConflictsWith: .effectGroup) { patch in
@@ -417,6 +444,9 @@ extension View {
       color2: spec.color2,
       color3: spec.color3,
       liveUniforms: spec.liveUniforms,
+      uniforms: spec.uniforms,
+      auxiliary0: spec.auxiliary0,
+      auxiliary1: spec.auxiliary1,
       animated: spec.animated
     )
     return updatingStyle(barrierConflictsWith: .effectGroup) { patch in

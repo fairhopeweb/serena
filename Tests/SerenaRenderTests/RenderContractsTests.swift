@@ -116,18 +116,18 @@ struct RenderContractsTests {
       func submit(
         globals _: GlobalsUniform,
         instances _: Span<GPUInstance>,
-        effectPayloads _: [GPUEffectPayload]
+        effects _: EffectFrame
       ) throws(SerenaGPUError) {}
       func submitWithoutReadback(
         globals _: GlobalsUniform,
         instances _: Span<GPUInstance>,
-        effectPayloads _: [GPUEffectPayload]
+        effects _: EffectFrame
       ) throws(SerenaGPUError) {}
       func present(
         to _: borrowing GPUSurfaceTarget,
         globals _: GlobalsUniform,
         instances _: Span<GPUInstance>,
-        effectPayloads _: [GPUEffectPayload]
+        effects _: EffectFrame
       ) throws(SerenaGPUError) -> SurfaceFrameStatus { .presented }
     }
 

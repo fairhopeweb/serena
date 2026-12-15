@@ -76,4 +76,50 @@ struct RefEffectSafetyTests {
     )
     #expect(fbMax.bytes == fb16.bytes)
   }
+
+  @Test("The evaluator's count matches the supplied span even with raw or malformed payloads")
+  func rawOverridesAndInvalidRanges() async {
+    let registry = EffectRegistry()
+    let shader = registry.register(name: "bounds") { _, site, _, _, uniforms, _ in
+      guard Int(site.arenaCount) == uniforms.count else { return .zero }
+      if uniforms.isEmpty {
+        return site.arenaOffset == 0 ? SIMD4(1, 0, 0, 1) : .zero
+      }
+      guard site.arenaOffset == 1 else { return .zero }
+      return uniforms[Int(site.arenaCount) - 1]
+    }
+    let effect = GPUEffectPayload(
+      rect: SIMD4(0, 0, 8, 48), kind: .custom, customShaderID: shader)
+    let frame = EffectFrame()
+    let values: [SIMD4<Float>] = [SIMD4(0, 1, 0, 1)]
+    let uniforms = EffectUniforms(values.span)
+    frame.append(effect, uniforms: uniforms)
+    frame.append(effect, uniforms: uniforms)
+    let valid = frame[1]
+    var invalid = valid
+    invalid.bars3.x = Float(bitPattern: UInt32.max)
+    var oversized = valid
+    oversized.bars3.y = Float(bitPattern: 65)
+    let globals = GlobalsUniform(viewport: SIMD2(8, 48))
+    let instances = [GPUInstance.effect(payloadIndex: 0, payload: valid)]
+    let green = RGBA8Pixel(r: 0, g: 255, b: 0, a: 255)
+    let red = RGBA8Pixel(r: 255, g: 0, b: 0, a: 255)
+    for (payload, raw, expected) in [
+      (valid, false, green), (valid, true, red), (invalid, false, red), (oversized, false, red),
+    ] {
+      let resources = AtlasResources(
+        effectPayloads: [payload], effectRegistry: registry,
+        effectArena: EffectArenaSnapshot(frame.arena))
+      let overrides = raw ? [payload] : []
+      var fb = RGBA8Framebuffer(width: 8, height: 48)
+      TiledRasterizer.render(
+        into: &fb, globals: globals, instances: instances,
+        resources: resources, effectPayloads: overrides)
+      #expect(fb.pixel(x: 4, y: 40) == expected)
+      let parallel = await TiledRasterizer.renderParallel(
+        width: 8, height: 48, globals: globals, instances: instances,
+        resources: resources, effectPayloads: overrides)
+      #expect(parallel == fb)
+    }
+  }
 }

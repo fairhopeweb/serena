@@ -343,12 +343,12 @@ extension WebGPUPipelineCache {
     )
   }
 
-  static func uniformEntry(
-    binding: UInt32,
-    visibility: WGPUShaderStage
+  static func bufferEntry(
+    binding: UInt32, visibility: WGPUShaderStage,
+    type: WGPUBufferBindingType = WGPUBufferBindingType_Uniform
   ) -> WGPUBindGroupLayoutEntry {
     var e = unsafe emptyLayoutEntry(binding: binding, visibility: visibility)
-    unsafe e.buffer.type = WGPUBufferBindingType_Uniform
+    unsafe e.buffer.type = type
     return unsafe e
   }
 
@@ -403,10 +403,10 @@ extension WebGPUPipelineCache {
   ) throws(SerenaGPUError) -> BindGroupLayoutHandle {
     let vsFs = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment
     var entries: [WGPUBindGroupLayoutEntry] = unsafe [
-      uniformEntry(binding: 0, visibility: vsFs),
+      bufferEntry(binding: 0, visibility: vsFs),
       texture2DEntry(binding: 1, sampleType: WGPUTextureSampleType_Float),
       texture2DEntry(binding: 2, sampleType: WGPUTextureSampleType_Float),
-      uniformEntry(binding: 3, visibility: vsFs),
+      bufferEntry(binding: 3, visibility: vsFs),
     ]
     if includeOutlines {
       unsafe entries.append(texture2DEntry(binding: 4, sampleType: WGPUTextureSampleType_Uint))
@@ -425,7 +425,7 @@ extension WebGPUPipelineCache {
         texture2DEntry(binding: 0, sampleType: WGPUTextureSampleType_Float),
         texture2DEntry(binding: 1, sampleType: WGPUTextureSampleType_Float),
         samplerEntry(binding: 2),
-        uniformEntry(binding: 3, visibility: WGPUShaderStage_Fragment),
+        bufferEntry(binding: 3, visibility: WGPUShaderStage_Fragment),
       ]
     )
   }
@@ -439,7 +439,7 @@ extension WebGPUPipelineCache {
       entries: [
         texture2DEntry(binding: 0, sampleType: WGPUTextureSampleType_Float),
         samplerEntry(binding: 1),
-        uniformEntry(binding: 2, visibility: WGPUShaderStage_Fragment),
+        bufferEntry(binding: 2, visibility: WGPUShaderStage_Fragment),
       ]
     )
   }
@@ -453,7 +453,7 @@ extension WebGPUPipelineCache {
       entries: [
         texture2DEntry(binding: 0, sampleType: WGPUTextureSampleType_Float),
         samplerEntry(binding: 1),
-        uniformEntry(binding: 2, visibility: WGPUShaderStage_Fragment),
+        bufferEntry(binding: 2, visibility: WGPUShaderStage_Fragment),
       ]
     )
   }
@@ -466,7 +466,7 @@ extension WebGPUPipelineCache {
       label: "serena.bgl.present.blit",
       entries: [
         texture2DEntry(binding: 0, sampleType: WGPUTextureSampleType_Float),
-        uniformEntry(binding: 1, visibility: WGPUShaderStage_Fragment),
+        bufferEntry(binding: 1, visibility: WGPUShaderStage_Fragment),
       ]
     )
   }
@@ -477,7 +477,7 @@ extension WebGPUPipelineCache {
     try unsafe createBGL(
       context: context,
       label: "serena.bgl.clear.color",
-      entries: [uniformEntry(binding: 0, visibility: WGPUShaderStage_Fragment)]
+      entries: [bufferEntry(binding: 0, visibility: WGPUShaderStage_Fragment)]
     )
   }
 

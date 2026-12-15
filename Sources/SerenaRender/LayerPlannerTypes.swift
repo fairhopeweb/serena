@@ -211,7 +211,7 @@ struct ParsedLayerScope {
   let hasHole: Bool
   var hasDstInChild: Bool
   let beginInstance: GPUInstance
-  let cacheKey: LayerCacheKey?
+  var cacheKey: LayerCacheKey?
   var hidden: Bool
 }
 

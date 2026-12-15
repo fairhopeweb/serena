@@ -264,6 +264,10 @@ extension SDL3WindowHost {
     state.withLock { $0.windowID }
   }
 
+  package var nativeSurfaceMonitor: (any MacScrollMonitorHandle)? {
+    state.withLock { $0.macScrollBridge }?.surfaceMonitor
+  }
+
   internal var hasNativeMacScrollMonitor: Bool {
     state.withLock { $0.macScrollBridge != nil }
   }
@@ -302,7 +306,6 @@ extension SDL3WindowHost {
     return state.withLock { current in
       guard current.windowState.isOpen && !current.closeRequested else { return [] }
       var output: [HostEvent] = []
-      var sawGeometryChange = false
       if !current.syntheticQueue.isEmpty {
         swap(&output, &current.syntheticQueue)
         for event in output {
@@ -319,18 +322,8 @@ extension SDL3WindowHost {
         Self.applyWindowEffects(of: event, to: &current.windowState)
         output.append(event)
       }
-      for decoded in decodedEvents {
-        let translated = current.translator.translate(decoded, queries: queries)
-        if translated.needsRedraw {
-          current.windowState.needsRedraw = true
-        }
-        for event in translated.events {
-          if case .resize = event { sawGeometryChange = true }
-          if case .scaleChange = event { sawGeometryChange = true }
-          Self.applyWindowEffects(of: event, to: &current.windowState)
-          output.append(event)
-        }
-      }
+      let sawGeometryChange = Self.appendDecodedEvents(
+        decodedEvents, lease: lease, queries: queries, current: &current, output: &output)
       if sawGeometryChange {
         let nextInsets = Self.querySafeAreaInsets(
           driver: lease.driver,
@@ -353,6 +346,60 @@ extension SDL3WindowHost {
       )
       return output
     }
+  }
+
+  private static func appendDecodedEvents(
+    _ decodedEvents: [SDL3DecodedEvent], lease: ActiveLease, queries: SDL3WindowEventQueries,
+    current: inout InternalState, output: inout [HostEvent]
+  ) -> Bool {
+    var sawGeometryChange = false
+    let ordered = lease.macScrollBridge?.orderedInput
+    for decoded in decodedEvents {
+      if case .user(let type, _, let code) = decoded, type == lease.driver.wakeEventType,
+        code != 0, let sample = ordered?.take(code)
+      {
+        Self.appendNativeInput(sample, current: &current, output: &output)
+        continue
+      }
+      if current.childFocused {
+        switch decoded {
+        case .key, .textInput, .textEditing: continue
+        default: break
+        }
+      }
+      let translated = current.translator.translate(decoded, queries: queries)
+      if translated.needsRedraw {
+        current.windowState.needsRedraw = true
+      }
+      for event in translated.events {
+        if case .resize = event { sawGeometryChange = true }
+        if case .scaleChange = event { sawGeometryChange = true }
+        Self.applyWindowEffects(of: event, to: &current.windowState)
+        output.append(event)
+      }
+    }
+    if decodedEvents.count < Self.maxDrainBatchCount, let ordered {
+      for sample in ordered.drainOverflow() {
+        Self.appendNativeInput(sample, current: &current, output: &output)
+      }
+    }
+    return sawGeometryChange
+  }
+
+  private static func appendNativeInput(
+    _ input: MacInputSample, current: inout InternalState, output: inout [HostEvent]
+  ) {
+    switch input {
+    case .childFocused: current.childFocused = true
+    case .childResigned: current.childFocused = false
+    default: break
+    }
+    guard let event = SDL3MacScrollBridge.translate(input) else { return }
+    if case .pointer(let pointer) = event {
+      current.translator.lastPointerPosition = pointer.position
+    }
+    applyWindowEffects(of: event, to: &current.windowState)
+    output.append(event)
   }
 
   internal static func appendNativeScrollEvents(

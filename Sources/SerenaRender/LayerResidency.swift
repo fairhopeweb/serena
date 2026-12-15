@@ -10,6 +10,29 @@ package protocol GPUTextureAllocation: GPUAllocation {
   var height: Int { get }
 }
 
+/// Most windows show only a handful of external streams. Hold those references inline.
+package struct GPUExternalImages<Texture: GPUTextureAllocation>: Sendable {
+  private var inline: InlineArray<4, Texture?> = .init(repeating: nil)
+  private var count = 0
+  private var overflow: [Texture] = []
+
+  package init() {}
+
+  package mutating func append(_ texture: Texture) {
+    if count < inline.count {
+      inline[count] = texture
+      count += 1
+    } else {
+      overflow.append(texture)
+    }
+  }
+
+  fileprivate func record(in inventory: inout GPUResourceInventory) {
+    for index in 0..<count { inventory.record(inline[index]) }
+    for texture in overflow { inventory.record(texture) }
+  }
+}
+
 /// References borrowed by one command submission. Keep them until the completion fence,
 /// independent of the pool's reuse policy. Atlas arrays share their immutable storage.
 package struct GPUFrameResources<Texture: GPUTextureAllocation, Buffer: GPUAllocation>: Sendable {
@@ -19,12 +42,15 @@ package struct GPUFrameResources<Texture: GPUTextureAllocation, Buffer: GPUAlloc
   private let outline: Texture?
   private let main: Texture?
   private let instance: Buffer?
+  private let effectArena: Buffer?
   private let uniforms: [Buffer]
   private let scratch: [Texture]
+  private let external: GPUExternalImages<Texture>
 
   package init(
     layers: [UInt64: Texture], glyphs: [Texture], images: [Texture], outline: Texture?,
-    main: Texture?, instance: Buffer?, uniforms: [Buffer] = [], scratch: [Texture] = []
+    main: Texture?, instance: Buffer?, uniforms: [Buffer] = [], scratch: [Texture] = [],
+    external: GPUExternalImages<Texture> = .init(), effectArena: Buffer? = nil
   ) {
     self.layers = layers
     self.glyphs = glyphs
@@ -32,8 +58,10 @@ package struct GPUFrameResources<Texture: GPUTextureAllocation, Buffer: GPUAlloc
     self.outline = outline
     self.main = main
     self.instance = instance
+    self.effectArena = effectArena
     self.uniforms = uniforms
     self.scratch = scratch
+    self.external = external
   }
 
   package func record(in inventory: inout GPUResourceInventory, inFlight: Bool) {
@@ -43,10 +71,12 @@ package struct GPUFrameResources<Texture: GPUTextureAllocation, Buffer: GPUAlloc
     for texture in glyphs { inventory.record(texture) }
     for texture in images { inventory.record(texture) }
     for texture in scratch { inventory.record(texture) }
+    external.record(in: &inventory)
     for buffer in uniforms { inventory.record(buffer) }
     inventory.record(main)
     inventory.record(outline)
     inventory.record(instance)
+    inventory.record(effectArena)
   }
 }
 

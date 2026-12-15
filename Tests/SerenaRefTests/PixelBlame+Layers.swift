@@ -80,7 +80,7 @@ extension PixelBlameEvaluator {
     guard x >= bounds.x0 && x < bounds.x1 && y >= bounds.y0 && y < bounds.y1 else { return }
 
     let unclipped = EffectEvaluator.evaluate(
-      payload: payload, at: point, backdrop: effBackdrop, registry: resources.effectRegistry
+      payload: payload, at: point, backdrop: effBackdrop, resources: resources
     )
     if unclipped == .zero { return }
 

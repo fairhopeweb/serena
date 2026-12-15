@@ -13,7 +13,10 @@ package final class SDL3MacScrollBridge: Sendable {
 
   private let monitor: Mutex<(any MacScrollMonitorHandle)?>
 
-  private init(monitor: any MacScrollMonitorHandle) {
+  let orderedInput: SDL3NativeInputQueue
+
+  private init(monitor: any MacScrollMonitorHandle, input: SDL3NativeInputQueue) {
+    self.orderedInput = input
     self.monitor = Mutex(monitor)
   }
 
@@ -29,18 +32,29 @@ package final class SDL3MacScrollBridge: Sendable {
     wakeShared: SDL3WakeHandle.SharedState
   ) -> SDL3MacScrollBridge? {
     #if os(macOS)
+      let input = SDL3NativeInputQueue()
       guard !nsWindow.isNull,
         let handle = MacScrollMonitor.install(
-          window: nsWindow, drawsWhileInactive: drawsWhileInactive, wake: { wakeShared.wake() }
+          window: nsWindow, drawsWhileInactive: drawsWhileInactive,
+          orderedInput: { input.capture($0, wake: wakeShared) },
+          wake: { wakeShared.wake() }
         )
       else {
         return nil
       }
-      return SDL3MacScrollBridge(monitor: handle)
+      return SDL3MacScrollBridge(monitor: handle, input: input)
     #else
       _ = nsWindow
       _ = wakeShared
       return nil
+    #endif
+  }
+
+  var surfaceMonitor: (any MacScrollMonitorHandle)? { monitor.withLock { $0 } }
+
+  func refreshChildFocus() {
+    #if os(macOS)
+      (surfaceMonitor as? MacScrollMonitor)?.refreshChildFocus()
     #endif
   }
 
@@ -50,18 +64,25 @@ package final class SDL3MacScrollBridge: Sendable {
     guard let active else { return [] }
     let samples = active.drainSamples(maxCount: Self.drainBufferCapacity)
     guard !samples.isEmpty else { return [] }
-    var events: [HostEvent] = []
-    events.reserveCapacity(samples.count)
-    for sample in samples {
-      switch sample {
-      case .scroll(let sample):
-        if let scroll = Self.translateSample(sample) { events.append(.scroll(scroll)) }
-      case .magnify(let event): events.append(.magnify(event))
-      case .modifiersChanged(let flags): events.append(.modifiersChanged(flags))
-      case .pointer(let event): events.append(.pointer(event))
-      }
+    return samples.compactMap(Self.translate)
+  }
+
+  static func translate(_ sample: MacInputSample) -> HostEvent? {
+    switch sample {
+    case .scroll(let sample): return translateSample(sample).map(HostEvent.scroll)
+    case .magnify(let event): return .magnify(event)
+    case .modifiersChanged(let flags): return .modifiersChanged(flags)
+    case .pointer(let event): return .pointer(event)
+    case .childFocused: return .nativeSurfaceFocused
+    case .childResigned: return nil
+    case .shortcut(let code, let scalar, let flags, let repeats, let time):
+      let character = scalar == 0 ? nil : UnicodeScalar(scalar).map(String.init)
+      return .nativeSurfaceShortcut(
+        KeyEvent(
+          code: code, unshiftedCharacter: character, modifiers: flags, isRepeat: repeats,
+          timestamp: time
+        ))
     }
-    return events
   }
 
   /// Idempotently removes the native monitor. Must run strictly before `SDL_DestroyWindow`.

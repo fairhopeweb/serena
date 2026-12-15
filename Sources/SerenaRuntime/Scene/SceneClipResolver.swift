@@ -248,24 +248,6 @@ internal enum SceneClipResolver {
     )
   }
 
-  internal static func emitNodeImage(
-    _ image: ResolvedNodeImage,
-    rectPx: SIMD4<Float>,
-    radiiPx: SIMD4<Float>,
-    clipPx: SIMD4<Float>,
-    clipFade: SIMD4<UInt32>,
-    opacity: Float,
-    into instances: inout UniqueArray<GPUInstance>
-  ) {
-    guard let geom = resolveImageGeometry(image: image, rectPx: rectPx) else { return }
-    instances.append(
-      GPUInstance.image(
-        rect: geom.rect, uv: geom.uv, pageIndex: image.pageIndex, radii: radiiPx,
-        opacity: opacity, tint: image.tint, nearest: image.nearest, clip: clipPx, fade: clipFade
-      )
-    )
-  }
-
   private static func sanitizedFadeWidthsPx(_ clipFade: SIMD4<Float>, scale: Float) -> SIMD4<Float>
   {
     SIMD4<Float>(

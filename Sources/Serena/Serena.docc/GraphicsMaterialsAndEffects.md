@@ -83,6 +83,57 @@ VStack(alignment: .leading, spacing: 6) {
 .shimmerEffect(color: .white, speed: 0.8, intensity: 0.35)
 ```
 
+### Publish a live uniform block
+
+Register a shader once and retain its ID for the lifetime of the effect. Each
+`EffectUniforms` binding holds up to 64 vectors (1,024 bytes). Publishing a changed block
+wakes mounted views without a scene commit. An oversized update returns `false` and leaves
+the current values intact. A 336-byte block uses 21 vectors.
+
+```swift
+let uniforms = EffectUniforms()
+var values = InlineArray<21, SIMD4<Float>>(repeating: .zero)
+values[20] = SIMD4(0.2, 0.4, 1, 1)
+uniforms.set(values.span)
+
+let id = EffectRegistry.shared.register(
+  name: "Tint",
+  wgslFunction: """
+    fn eval_custom_effect(
+      p: vec2<f32>, uv: vec2<f32>, payload: EffectPayload,
+      backdrop: vec4<f32>, blurred: vec4<f32>
+    ) -> vec4<f32> {
+      return effect_uniform(20u);
+    }
+    """,
+  mslFunction: """
+    inline float4 eval_custom_effect(
+      float2 p, float2 uv, constant GPUEffectPayload &payload,
+      float4 backdrop, float4 blurred, thread const EffectInputs &inputs
+    ) {
+      return effect_uniform(inputs, 20u);
+    }
+    """,
+  safeMath: true
+) { _, _, _, _, block, _ in
+  block.count > 20 ? block[20] : .zero
+}
+
+let view = Box().frame(width: 80, height: 48)
+  .shaderEffect(ShaderEffectSpec(shaderID: id, uniforms: uniforms))
+```
+
+Return premultiplied linear RGBA from each implementation. Set `safeMath` for Metal shaders
+that depend on precise floating-point behavior, such as hash-based noise. Pass external
+texture IDs as `auxiliary0` and `auxiliary1` on either effect spec. Read a slot at normalized
+coordinates with `effect_sample(slot, uv)` in WGSL, `effect_sample(inputs, slot, uv)` in MSL,
+or the CPU evaluator's last argument. Sampling uses linear filtering with edge clamping.
+An sRGB pixel format decodes RGB before filtering. The shader controls alpha conversion.
+An empty slot returns transparent black.
+
+Call `EffectRegistry.shared.unregister(id)` when all consumers have been removed. Retire each
+texture separately through `ExternalTextureRegistry.shared.unregister(id:)`.
+
 ## Mermaid diagrams
 
 - **`SerenaMermaid` (`MermaidDiagramView` and `MermaidParser`, opt-in library)**: Parses and renders 10 Mermaid diagram types (flowcharts, sequence, state, class, ER, Gantt, pie, timeline, journey, and mindmap) incrementally during LLM streaming using theme-derived OKLab palettes. Plug `MermaidDiagramView` into `SerenaMarkdown`'s `MarkdownView` via its `codeBlockRenderer` hook or `.markdownCodeBlockRenderer(...)` modifier.

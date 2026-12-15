@@ -29,6 +29,8 @@ bool serena_web_pump(void);
 void serena_web_drain_retired(void);
 #elif defined(_WIN32)
 bool serena_web_probe_windows(void);
+/// Borrowed until the next WebView2 creation attempt on the calling thread.
+const char *serena_web_creation_error_windows(void);
 #endif
 
 /// Takes ownership of callbacks.token only on success. All other arguments are borrowed.
@@ -38,6 +40,11 @@ SerenaNativeWeb *serena_web_create(int backend, uintptr_t display, uintptr_t par
 void serena_web_place(SerenaNativeWeb *, int x, int y, int width, int height,
                       int offset_x, int offset_y, int viewport_width, int viewport_height,
                       bool visible);
+/// Exclude the parent compositor's foreground from browser painting and hit testing.
+typedef struct { int x, y, width, height; } SerenaWebBand;
+void serena_web_compose(SerenaNativeWeb *, int width, int height, const SerenaWebBand *, size_t);
+/// Query the native clipping window's region at a point in its local coordinates.
+bool serena_web_contains(SerenaNativeWeb *, int x, int y);
 /// Read back the allocated page bounds in the clipping window's coordinate space.
 typedef struct { int x, y, width, height; bool mapped; } SerenaWebViewport;
 SerenaWebViewport serena_web_viewport(SerenaNativeWeb *);

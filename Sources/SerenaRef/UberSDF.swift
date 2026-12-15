@@ -171,7 +171,7 @@ package enum UberSDF {
     case .segment: return evalSegment(instance, at: point)
     case .triangle: return evalTriangle(instance, at: point)
     case .dashedBorder: return evalDashedBorder(instance, at: point)
-    case .image: return evalImage(instance, at: point, globals: globals, images: resources.images)
+    case .image: return evalImage(instance, at: point, globals: globals, resources: resources)
     case .glyph: return evalGlyph(instance, at: point, resources: resources)
     case .layer, .layerEnd, .effect, .backdropBlur: return .zero
     }

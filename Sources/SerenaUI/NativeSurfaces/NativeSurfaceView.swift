@@ -4,31 +4,14 @@ public import SerenaHostSPI
 internal import SerenaLayout
 public import SerenaRuntime
 
-/// Contextual parameters passed to `NativeSurfaceRepresentable` lifecycle callbacks.
-public struct NativeSurfaceContext: Sendable {
-  public let surfaceID: NativeSurfaceID
-  public let parentWindow: NativeSurfaceHandle?
-  public let environment: EnvironmentValues
-  public let driver: any NativeSurfaceDriver
-
-  public init(
-    surfaceID: NativeSurfaceID,
-    parentWindow: NativeSurfaceHandle?,
-    environment: EnvironmentValues,
-    driver: any NativeSurfaceDriver
-  ) {
-    self.surfaceID = surfaceID
-    self.parentWindow = parentWindow
-    self.environment = environment
-    self.driver = driver
-  }
-}
-
 /// Extensible escape hatch for hosting custom OS-provided child surfaces (maps, PDF viewers,
 /// media players, or platform controls) inside a Serena layout rectangle without polluting
 /// `SerenaUI` with platform UI toolkit imports.
 public protocol NativeSurfaceRepresentable: View {
   associatedtype Coordinator = Void
+
+  @AppActor
+  var scrollPassthroughPolicy: NativeSurfaceScrollPassthroughPolicy { get }
 
   @AppActor
   func makeCoordinator() -> Coordinator
@@ -59,6 +42,9 @@ extension NativeSurfaceRepresentable where Coordinator == Void {
 
 extension NativeSurfaceRepresentable {
   @AppActor
+  public var scrollPassthroughPolicy: NativeSurfaceScrollPassthroughPolicy { .none }
+
+  @AppActor
   public static func dismantleSurface(
     _ handle: EmbeddedSurfaceHandle,
     coordinator _: Coordinator,
@@ -86,7 +72,8 @@ internal enum NativeSurfaceSource {
         RepresentableSurfaceController,
         EnvironmentValues,
         NativeSurfaceHandle?,
-        NativeSurfaceReconciler?
+        NativeSurfaceReconciler?,
+        @escaping @Sendable () -> Void
       ) -> Void
   )
   case managedDelegate(
@@ -152,12 +139,12 @@ public struct NativeSurfaceView: PrimitiveView, ViewLowerable {
     self.semanticValue = semanticValue
     self.onPlacementChange = onPlacementChange
     self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
-    self.source = .representable { controller, env, parentWindow, reconciler in
+    self.source = .representable { controller, env, parentWindow, reconciler, wake in
       controller.mount(
         representable,
         environment: env,
         parentWindow: parentWindow,
-        reconciler: reconciler
+        reconciler: reconciler, wake: wake
       )
     }
   }
@@ -189,21 +176,13 @@ public struct NativeSurfaceView: PrimitiveView, ViewLowerable {
       )
       var commitContext: ManagedNativeSurfaceCommitContext?
       if session.isCommit {
-        let tracker = session.cache.tracker
-        let ownerSlot = session.activeSubtreeSlotStack.last
+        let wake = session.nativeSurfaceWake()
         let cache = session.cache
         commitContext = ManagedNativeSurfaceCommitContext(
           environment: session.environment,
           parentWindow: cache.nativeSurfaceParentWindow,
           reconciler: cache.nativeSurfaceReconciler,
-          makeWakeClosure: { [weak tracker] in
-            { [weak tracker] in
-              if let ownerSlot {
-                tracker?.markSlotDirtyUnchecked(ownerSlot)
-              }
-              tracker?.markRootDirty()
-            }
-          },
+          makeWakeClosure: { wake },
           resolveHostService: { key, create in
             cache.resolveHostService(for: key, create: create)
           }
@@ -273,7 +252,8 @@ public struct NativeSurfaceView: PrimitiveView, ViewLowerable {
       cornerRadius: effectiveCornerRadius,
       resolveDriverAndHandle: resolved.resolveDriverAndHandle,
       onPlacementChange: onPlacementChange,
-      onPollEvents: resolved.onPollEvents
+      onPollEvents: resolved.onPollEvents,
+      scrollPolicy: resolved.scrollPolicy
     )
     if let onDisappear = resolved.onDisappear {
       var lifecycle = node.lifecycle ?? NodeLifecycleSpec()
@@ -298,6 +278,7 @@ extension NativeSurfaceView {
     let diagnosticError: String?
     let onPollEvents: (@AppActor () -> Void)?
     let onDisappear: (@AppActor () -> Void)?
+    var scrollPolicy: NativeSurfaceScrollPassthroughPolicy = .none
   }
 
   @AppActor
@@ -337,10 +318,8 @@ extension NativeSurfaceView {
       ) { RepresentableSurfaceController() }
       if session.isCommit {
         mount(
-          controller,
-          session.environment,
-          session.cache.nativeSurfaceParentWindow,
-          session.cache.nativeSurfaceReconciler
+          controller, session.environment, session.cache.nativeSurfaceParentWindow,
+          session.cache.nativeSurfaceReconciler, session.nativeSurfaceWake()
         )
       }
       return ResolvedSource(
@@ -361,7 +340,7 @@ extension NativeSurfaceView {
         onPollEvents: nil,
         onDisappear: { [weak controller] in
           controller?.dismantleIfNeeded()
-        }
+        }, scrollPolicy: controller.scrollPolicy
       )
 
     case .managedDelegate(let resolve):
@@ -412,5 +391,17 @@ extension NativeSurfaceView {
     if !label.isEmpty { base.label = label }
     if let value { base.value = value }
     return base
+  }
+}
+
+extension LoweringSession {
+  @AppActor
+  fileprivate func nativeSurfaceWake() -> @Sendable () -> Void {
+    let tracker = cache.tracker
+    let ownerSlot = activeSubtreeSlotStack.last
+    return { [weak tracker] in
+      if let ownerSlot { tracker?.markSlotDirtyUnchecked(ownerSlot) }
+      tracker?.markRootDirty()
+    }
   }
 }

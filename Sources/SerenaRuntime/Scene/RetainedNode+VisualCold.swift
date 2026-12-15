@@ -33,6 +33,7 @@ internal struct VisualFlags: OptionSet, BitwiseCopyable, Sendable, Equatable {
   internal static let allowsHitTesting = VisualFlags(rawValue: 1 << 2)
   internal static let isVisuallyHidden = VisualFlags(rawValue: 1 << 3)
   internal static let contentShapeRect = VisualFlags(rawValue: 1 << 4)
+  internal static let frontChrome = VisualFlags(rawValue: 1 << 5)
   internal static let defaultFlags: VisualFlags = [.allowsHitTesting]
 }
 
@@ -467,6 +468,15 @@ extension NodeVisual {
         \.focusRing.outset, to: Self.sanitizeNonNegative(newValue),
         default: VisualFocusRingStyle.defaultOutset
       )
+    }
+  }
+}
+
+extension NodeVisual {
+  package var isFrontChrome: Bool {
+    get { flags.contains(.frontChrome) }
+    set {
+      if newValue { flags.insert(.frontChrome) } else { flags.remove(.frontChrome) }
     }
   }
 }

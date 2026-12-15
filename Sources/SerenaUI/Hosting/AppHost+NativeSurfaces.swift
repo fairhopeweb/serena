@@ -45,6 +45,18 @@ extension SerenaAppHost {
     rootNode: LoweredNode,
     overlays: [PresentationOverlayEntry]
   ) {
+    if let reconciler = subtreeCache.nativeSurfaceReconciler {
+      var shortcuts: [KeyboardShortcut] = []
+      if !nativeSurfaceState.mountedSurfaces.isEmpty {
+        _ = tables.visitWindowInput(session: session, subtreeCache: subtreeCache) { handlers in
+          for key in handlers.keys where key.priority == .intercept {
+            if let chords = key.shortcuts { shortcuts.append(contentsOf: chords) }
+          }
+          return false
+        }
+      }
+      reconciler.registerShortcuts(shortcuts)
+    }
     nativeSurfaceState.reconcileAfterCommit(
       rootNode: rootNode,
       overlays: overlays,
@@ -61,7 +73,10 @@ extension SerenaAppHost {
       scale: scale,
       session: session,
       subtreeCache: subtreeCache,
-      notifyWake: { notifyWakeNeeded() },
+      notifyWake: {
+        needsPresent = true
+        notifyWakeNeeded()
+      },
       runFollowUpCommit: {
         var unusedRoot: LoweredNode?
         let followUp = buildSceneCommitInternal(
@@ -73,7 +88,10 @@ extension SerenaAppHost {
         } else {
           let fullRoot =
             unusedRoot?.materializeDescriptor(canSkipSubtree: nil) ?? NodeDescriptor(id: NodeID(1))
-          let fullCommit = session.buildFullResyncCommit(root: fullRoot)
+          var fullCommit = session.buildFullResyncCommit(root: fullRoot)
+          fullCommit.hasNativeChildren = nativeSurfacePlacements.contains {
+            $0.isEffectivelyVisible
+          }
           let fullID = fullCommit.commitID
           await session.pipeline.apply(fullCommit)
           session.markPipelineCommitApplied(fullID)
@@ -88,7 +106,10 @@ extension SerenaAppHost {
       scale: scale,
       session: session,
       subtreeCache: subtreeCache,
-      notifyWake: { notifyWakeNeeded() }
+      notifyWake: {
+        needsPresent = true
+        notifyWakeNeeded()
+      }
     )
   }
 }

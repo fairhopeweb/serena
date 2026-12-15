@@ -16,6 +16,28 @@ internal enum FrameReadback {
   }
 }
 
+/// Retain versions only, never a producer or its GPU slots. Absent IDs stay transparent.
+internal struct ReadbackTextures: ~Copyable {
+  private var versions = UniqueArray<(ExternalTextureID, UInt64?)>()
+
+  mutating func record(
+    instances: borrowing UniqueArray<GPUInstance>, effects: EffectFrame
+  ) throws(SerenaGPUError) {
+    versions.removeAll()
+    try effects.visitTextures(in: instances.span) { id in
+      versions.append((id, ExternalTextureRegistry.shared.texture(id)?.revision))
+    }
+  }
+
+  var unchanged: Bool {
+    for index in 0..<versions.count {
+      let (id, revision) = versions[index]
+      if ExternalTextureRegistry.shared.texture(id)?.revision != revision { return false }
+    }
+    return true
+  }
+}
+
 extension RenderPipeline {
   private var shaderRevision: SIMD2<UInt64> {
     SIMD2(EffectRegistry.shared.revision, backend.effectRegistry?.revision ?? 0)
@@ -43,6 +65,7 @@ extension RenderPipeline {
     case .unavailable: throw unavailable
     case .surface(let globals, let clear, let revision):
       if let revision, revision != shaderRevision { throw unavailable }
+      guard readbackTextures.unchanged else { throw unavailable }
       let color = backend.clearColor
       backend.clearColor = clear
       backend.invalidateDamage()
@@ -53,8 +76,9 @@ extension RenderPipeline {
       }
       try Self.readbackInstances(
         backend: backend, globals: globals, instances: encoder.instanceBuffer,
-        effectPayloads: encoder.effectPayloads)
+        effects: encoder.effects)
       if let revision, revision != shaderRevision { throw unavailable }
+      guard readbackTextures.unchanged else { throw unavailable }
       readbackSource = .offscreen
     }
     let image = try backend.captureFramebuffer()
@@ -66,10 +90,10 @@ extension RenderPipeline {
 
   private static func readbackInstances(
     backend: any RenderPipelineBackend, globals: GlobalsUniform,
-    instances: borrowing UniqueArray<GPUInstance>, effectPayloads: [GPUEffectPayload]
+    instances: borrowing UniqueArray<GPUInstance>, effects: EffectFrame
   ) throws(SerenaGPUError) {
     try backend.readbackSurfaceFrame(
-      globals: globals, instances: instances.span, effectPayloads: effectPayloads)
+      globals: globals, instances: instances.span, effects: effects)
   }
 
   /// Encodes the current rendered framebuffer into a valid RGBA8 PNG byte stream.
@@ -184,13 +208,17 @@ extension RenderPipeline {
   /// Permanent close also retires the renderer if tooling retains this pipeline after teardown.
   package func closeWindowResources() {
     caretBlink.configure(wake: nil)
+    setLiveWakeHandler(nil)
     detachSurface()
+    encoder.chrome.publish = nil
+    encoder.chrome.layer = nil
     readbackSource = .unavailable
     backend.closeGPUResources()
   }
 
   /// Detaches and releases the attached `GPUSurfaceTarget` synchronously on `@RenderActor`.
   package func detachSurface() {
+    encoder.chrome.clear()
     guard surfaceTarget != nil else { return }
     readbackSource.invalidateSurface()
     backend.trimGPUResources(hidden: true)
@@ -210,14 +238,17 @@ extension RenderPipeline {
       let stats = try renderFrame(at: timestamp, recordTrace: recordTrace)
       return (stats, .presented)
     }
+    encoder.chrome.presenting = true
     let prepared = prepareRenderFrame(at: timestamp, recordTrace: recordTrace)
+    encoder.chrome.presenting = false
     do {
       let revision =
-        encoder.effectPayloads.contains { $0.customShaderID != 0 }
+        encoder.effects.hasCustomShaders
         ? shaderRevision : nil
+      try readbackTextures.record(instances: encoder.instanceBuffer, effects: encoder.effects)
       var status = try Self.presentInstances(
         surface: &surface, backend: backend, globals: prepared.globals,
-        instances: encoder.instanceBuffer, effectPayloads: encoder.effectPayloads
+        instances: encoder.instanceBuffer, effects: encoder.effects
       )
       if status == .needsReconfigure {
         status = try retryPresentAfterReconfigure(surface: &surface, globals: prepared.globals)
@@ -236,6 +267,11 @@ extension RenderPipeline {
           clear = clear.clamped(lowerBound: .zero, upperBound: SIMD4(repeating: alpha))
         }
         readbackSource = .surface(globals: globals, clear: clear, shaderRevision: revision)
+        let front = try encoder.chrome.present(
+          backend: backend, globals: globals, effects: encoder.effects,
+          width: size.x, height: size.y, mode: surface.presentMode
+        )
+        if front != .presented { status = front }
       }
       surfaceTarget = consume surface
       let stats = finishRenderFrame(prepared, recordTrace: recordTrace)
@@ -264,7 +300,7 @@ extension RenderPipeline {
     backend.invalidateDamage()
     return try Self.presentInstances(
       surface: &surface, backend: backend, globals: globals,
-      instances: encoder.instanceBuffer, effectPayloads: encoder.effectPayloads
+      instances: encoder.instanceBuffer, effects: encoder.effects
     )
   }
 
@@ -273,10 +309,10 @@ extension RenderPipeline {
     backend: any RenderPipelineBackend,
     globals: GlobalsUniform,
     instances: borrowing UniqueArray<GPUInstance>,
-    effectPayloads: [GPUEffectPayload]
+    effects: EffectFrame
   ) throws(SerenaGPUError) -> SurfaceFrameStatus {
     try surface.renderAndPresent(
-      using: backend, globals: globals, instances: instances.span, effectPayloads: effectPayloads
+      using: backend, globals: globals, instances: instances.span, effects: effects
     )
   }
 }

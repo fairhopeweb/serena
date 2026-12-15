@@ -4,7 +4,8 @@ package import SerenaRender
 internal struct MetalFrameContext {
   let globals: GlobalsUniform
   let instances: [GPUInstance]
-  let effectPayloads: [GPUEffectPayload]
+  let effects: EffectFrame
+  let effectBuffer: MetalOwnedBuffer?
   let instanceBuffer: MetalOwnedBuffer
   let instanceSlot: Int
   let variant: ActiveUberVariant
@@ -176,7 +177,7 @@ extension MetalRenderer {
     keptDraw: KeptDraw = .whole(reason: .firstFrame),
     variant: ActiveUberVariant = .windfoil,
     pinnedEnabled: Bool = true,
-    effectPayloads: [GPUEffectPayload] = []
+    effects: EffectFrame = []
   ) throws(SerenaGPUError) -> RGBA8Framebuffer {
     lastSubmitTimings = .zero
     guard try validateOffscreenViewport(width: width, height: height) else {
@@ -192,7 +193,7 @@ extension MetalRenderer {
       width: width, height: height, clearColor: Self.sanitizeColor(clearColor), globals: globals,
       instances: instances, layerPlan: layerPlan, retainedLayerIDs: retainedLayerIDs,
       keptDraw: keptDraw, variant: variant, pinnedEnabled: pinnedEnabled,
-      effectPayloads: effectPayloads, readbackTarget: readbackTarget, encodeSRGB: encodeSRGB
+      effects: effects, readbackTarget: readbackTarget, encodeSRGB: encodeSRGB
     )
     lastOffscreenTarget = readbackTarget
 
@@ -237,7 +238,7 @@ extension MetalRenderer {
     keptDraw: KeptDraw = .whole(reason: .firstFrame),
     variant: ActiveUberVariant = .windfoil,
     pinnedEnabled: Bool = true,
-    effectPayloads: [GPUEffectPayload] = []
+    effects: EffectFrame = []
   ) throws(SerenaGPUError) {
     lastSubmitTimings = .zero
     guard try validateOffscreenViewport(width: width, height: height) else {
@@ -255,7 +256,7 @@ extension MetalRenderer {
       width: width, height: height, clearColor: Self.sanitizeColor(clearColor), globals: globals,
       instances: instances, layerPlan: layerPlan, retainedLayerIDs: retainedLayerIDs,
       keptDraw: keptDraw, variant: variant, pinnedEnabled: pinnedEnabled,
-      effectPayloads: effectPayloads, readbackTarget: offscreenTarget,
+      effects: effects, readbackTarget: offscreenTarget,
       encodeSRGB: !offscreenTarget.format.isSRGB && encodeSRGB
     )
     lastOffscreenTarget = offscreenTarget
@@ -307,7 +308,7 @@ extension MetalRenderer {
     keptDraw: KeptDraw,
     variant: ActiveUberVariant,
     pinnedEnabled: Bool,
-    effectPayloads: [GPUEffectPayload],
+    effects: EffectFrame,
     readbackTarget: MetalOwnedTexture,
     encodeSRGB: Bool
   ) throws(SerenaGPUError) -> (uploadMs: Double, encodeMs: Double, submitMs: Double) {
@@ -316,7 +317,7 @@ extension MetalRenderer {
         width: width, height: height, clearColor: clearColor, globals: globals,
         instances: instances, layerPlan: layerPlan, retainedLayerIDs: retainedLayerIDs,
         keptDraw: keptDraw, variant: variant, pinnedEnabled: pinnedEnabled,
-        effectPayloads: effectPayloads,
+        effects: effects,
         postMainPass: { cmd, mainTarget throws(SerenaGPUError) in
           try encodePresentBlitPass(
             cmd: cmd, source: mainTarget, destination: readbackTarget,
@@ -349,7 +350,7 @@ extension MetalRenderer {
     keptDraw: KeptDraw,
     variant: ActiveUberVariant,
     pinnedEnabled: Bool,
-    effectPayloads: [GPUEffectPayload] = [],
+    effects: EffectFrame = [],
     postMainPass: (MetalCommandBuffer, MetalOwnedTexture) throws(SerenaGPUError) -> Void,
     commitPass: (MetalCommandBuffer, Int) throws(SerenaGPUError) -> Void
   ) throws(SerenaGPUError) -> (uploadMs: Double, encodeMs: Double, submitMs: Double) {
@@ -363,7 +364,7 @@ extension MetalRenderer {
     let frame = try buildFrameContext(
       width: width, height: height, clearColor: clearColor, globals: globals,
       instances: instances, layerPlan: layerPlan, variant: variant, pinnedEnabled: pinnedEnabled,
-      effectPayloads: effectPayloads
+      effects: effects
     )
     let uploadEnd = GPUClock.now()
 
@@ -375,6 +376,8 @@ extension MetalRenderer {
       }
     }
     let cmd = try MetalCommandBuffer(context: context)
+    defer { resources.finishEncodingExternalImages(committed: cmd.committed) }
+    try resources.prepareExternalImages(instances, effects: effects, cmd: cmd)
     try renderAllIsolatedLayers(cmd: cmd, frame: frame)
     if keptDraw.isPartialDamage && !mainSurface.needsFreshPresent && !layerPlan.hasBlurOrEffect,
       case .partial(let rects) = keptDraw,
@@ -417,7 +420,7 @@ extension MetalRenderer {
     layerPlan: LayerFramePlan,
     variant: ActiveUberVariant,
     pinnedEnabled: Bool,
-    effectPayloads: [GPUEffectPayload]
+    effects: EffectFrame
   ) throws(SerenaGPUError) -> MetalFrameContext {
     var gpuGlobals = globals
     gpuGlobals.viewport = SIMD2(Float(width), Float(height))
@@ -432,7 +435,8 @@ extension MetalRenderer {
     return MetalFrameContext(
       globals: gpuGlobals,
       instances: allInstances,
-      effectPayloads: effectPayloads,
+      effects: effects,
+      effectBuffer: try resources.uploadEffectArena(effects.arena, slot: instSlot),
       instanceBuffer: instBuf,
       instanceSlot: instSlot,
       variant: variant,

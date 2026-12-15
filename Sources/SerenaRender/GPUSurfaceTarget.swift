@@ -102,10 +102,10 @@ package struct GPUSurfaceTarget: ~Copyable {
     using backend: any RenderPipelineBackend,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    effectPayloads: [GPUEffectPayload] = []
+    effects: EffectFrame = []
   ) throws(SerenaGPUError) -> SurfaceFrameStatus {
     try backend.present(
-      to: self, globals: globals, instances: instances, effectPayloads: effectPayloads
+      to: self, globals: globals, instances: instances, effects: effects
     )
   }
 }

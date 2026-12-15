@@ -63,7 +63,10 @@
       reconciler.reconcile([placement])
       try wait(host) {
         let state = driver.navigationState(for: handle)
-        return state.title == "Browser" && !state.isLoading
+        return state.lastError != nil || (state.title == "Browser" && !state.isLoading)
+      }
+      if let error = driver.navigationState(for: handle).lastError {
+        throw NativeSurfaceError.creationFailed(error)
       }
       #if os(Windows)
         let script = """
@@ -101,7 +104,23 @@
     ) throws {
       let lease = try #require(driver.browser.lease(handle))
       try wait(host) { lease.viewport.mapped && lease.viewport.bounds.height == 192 }
+      #expect(lease.contains(x: 80, y: 54))
       let initialHeight = try evaluate("window.innerHeight", host, driver, handle)
+      reconciler.presentChrome([
+        FrontChromeRegion(
+          rect: .init(x: 32, y: 48, width: 128, height: 28), clip: placement.clipRect,
+          radius: 14, opacity: 1, glass: true, input: true
+        )
+      ])
+      reconciler.reconcile([placement])
+      let liveHeight = try evaluate("window.innerHeight", host, driver, handle)
+      #expect(liveHeight == initialHeight)
+      #expect(lease.viewport.mapped)
+      #expect(!lease.contains(x: 80, y: 54))
+      #expect(lease.contains(x: 10, y: 10))
+      reconciler.presentChrome([])
+      reconciler.reconcile([placement])
+      #expect(lease.contains(x: 80, y: 54))
       let other = WebViewSurface(
         id: .next(), driver: driver, configuration: .init(), parentWindow: nil,
         initialContent: .html("<title>Other</title>")

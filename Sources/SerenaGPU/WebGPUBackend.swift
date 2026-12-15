@@ -328,17 +328,17 @@ extension SerenaGPUBackend {
     globals: GlobalsUniform,
     instances: Span<GPUInstance>
   ) throws(SerenaGPUError) {
-    try submitInternal(globals: globals, instances: instances, effectPayloads: [], readback: true)
+    try submitInternal(globals: globals, instances: instances, effects: [], readback: true)
   }
 
   /// Submits one frame with optional `GPUEffectPayload` slots for `PrimitiveKind.effect`.
   package func submit(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    effectPayloads: [GPUEffectPayload]
+    effects: EffectFrame
   ) throws(SerenaGPUError) {
     try submitInternal(
-      globals: globals, instances: instances, effectPayloads: effectPayloads, readback: true
+      globals: globals, instances: instances, effects: effects, readback: true
     )
   }
 
@@ -347,34 +347,34 @@ extension SerenaGPUBackend {
   package func submitWithoutReadback(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    effectPayloads: [GPUEffectPayload] = []
+    effects: EffectFrame = []
   ) throws(SerenaGPUError) {
     try submitInternal(
-      globals: globals, instances: instances, effectPayloads: effectPayloads, readback: false
+      globals: globals, instances: instances, effects: effects, readback: false
     )
   }
 
   private func submitInternal(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    effectPayloads: [GPUEffectPayload],
+    effects: EffectFrame,
     readback: Bool
   ) throws(SerenaGPUError) {
     switch hardwareRenderer {
     case .webGPU(let renderer):
       try submitFrame(
-        renderer, globals: globals, instances: instances, effectPayloads: effectPayloads,
+        renderer, globals: globals, instances: instances, effects: effects,
         readback: readback)
     #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
       case .metal(let renderer):
         try submitFrame(
-          renderer, globals: globals, instances: instances, effectPayloads: effectPayloads,
+          renderer, globals: globals, instances: instances, effects: effects,
           readback: readback)
     #endif
     case nil:
       try submitFrame(
         WebGPURenderer?.none, globals: globals, instances: instances,
-        effectPayloads: effectPayloads,
+        effects: effects,
         readback: readback)
     }
   }
@@ -383,7 +383,7 @@ extension SerenaGPUBackend {
     _ renderer: (some GPUHardwareRenderer)?,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    effectPayloads: [GPUEffectPayload],
+    effects: EffectFrame,
     readback: Bool
   ) throws(SerenaGPUError) {
     lastSubmitTimings = .zero
@@ -409,14 +409,14 @@ extension SerenaGPUBackend {
         if readback {
           try self.readback(
             renderer, width: vpWidth, height: vpHeight, globals: globals, instances: instances,
-            effectPayloads: effectPayloads, layerPlan: plan.layerPlan, keptDraw: plan.keptDraw)
+            effects: effects, layerPlan: plan.layerPlan, keptDraw: plan.keptDraw)
         } else {
           try renderer.renderOffscreenGPUOnly(
             width: vpWidth, height: vpHeight, clearColor: referenceBackend.clearColor,
             globals: globals, instances: instances, layerPlan: plan.layerPlan,
             retainedLayerIDs: layerPlanner.residentIDs, keptDraw: plan.keptDraw,
             variant: shaderVariantState.activeVariant, pinnedEnabled: pinnedPipelinesEnabled,
-            effectPayloads: effectPayloads
+            effects: effects
           )
           hasCurrentFramebuffer = false
           offscreenReadbackPending = true
@@ -434,7 +434,7 @@ extension SerenaGPUBackend {
         height: vpHeight,
         globals: globals,
         instances: instances,
-        effectPayloads: effectPayloads,
+        effects: effects,
         plan: plan,
         planEncodeMs: planEncodeMs
       )

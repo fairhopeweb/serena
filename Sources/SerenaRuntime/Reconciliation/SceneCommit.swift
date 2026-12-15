@@ -353,6 +353,7 @@ package struct PresentedNodePayload: Sendable {
 /// Carries layout targets, retained node payloads, glyph atlas and Windfoil outline snapshots,
 /// image atlas snapshots, commit kind, and paint-order hit entries.
 package struct SceneCommit: ~Copyable, Sendable {
+  package var hasNativeChildren = false
   package let commitID: UInt64
   package let kind: CommitKind
   package let timestamp: Double

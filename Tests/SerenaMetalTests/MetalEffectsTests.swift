@@ -36,11 +36,11 @@ struct MetalEffectsTests {
       keptDraw: .whole(reason: .firstFrame),
       variant: .windfoil,
       pinnedEnabled: true,
-      effectPayloads: payloads
+      effects: EffectFrame(payloads)
     )
     var ref = SerenaRefBackend(width: width, height: height, clearColor: clearColor)
     ref.effectRegistry = registry
-    ref.submit(globals: globals, instances: instances.span, effectPayloads: payloads)
+    ref.submit(globals: globals, instances: instances.span, effects: EffectFrame(payloads))
     let diff = PixelDiff.compare(metalFB, ref.framebuffer, channelTolerance: 2)
     return (metalFB, ref.framebuffer, diff)
   }
@@ -192,12 +192,12 @@ struct MetalEffectsTests {
       mslFunction: """
         inline float4 eval_custom_effect(
           float2 p, float2 uv, constant GPUEffectPayload &payload,
-          float4 backdrop, float4 blurred
+          float4 backdrop, float4 blurred, thread const EffectInputs &inputs
         ) {
           return mix(payload.color0, payload.color1, uv.y);
         }
         """,
-      cpuEvaluator: { pt, site, _, _ in
+      cpuEvaluator: { pt, site, _, _, _, _ in
         let v = min(max((pt.y - site.rect.y) / max(site.rect.w, 1e-4), 0.0), 1.0)
         return site.color0 + (site.color1 - site.color0) * v
       }
@@ -208,13 +208,13 @@ struct MetalEffectsTests {
       mslFunction: """
         inline float4 eval_custom_effect(
           float2 p, float2 uv, constant GPUEffectPayload &payload,
-          float4 backdrop, float4 blurred
+          float4 backdrop, float4 blurred, thread const EffectInputs &inputs
         ) {
           float3 inv = max(float3(backdrop.a) - backdrop.rgb, float3(0.0f));
           return float4(inv, backdrop.a);
         }
         """,
-      cpuEvaluator: { pt, _, sampleBg, _ in
+      cpuEvaluator: { pt, _, sampleBg, _, _, _ in
         let bg = sampleBg(pt)
         return SIMD4(max(bg.w - bg.x, 0.0), max(bg.w - bg.y, 0.0), max(bg.w - bg.z, 0.0), bg.w)
       }
@@ -315,7 +315,7 @@ struct MetalEffectsTests {
 
     let fb1 = try renderer.renderOffscreen(
       width: 64, height: 64, clearColor: SIMD4(0, 0, 0, 1),
-      globals: globals, instances: instances.span, effectPayloads: [payload]
+      globals: globals, instances: instances.span, effects: [payload]
     )
     #expect(renderer.failedCustomEffectKeys.count == 1)
     #expect(fb1.pixel(x: 32, y: 32).r > 50 || fb1.pixel(x: 32, y: 32).b > 50)
@@ -323,7 +323,7 @@ struct MetalEffectsTests {
     // Repeated frames reuse the memoized failure without throwing or growing the failure set.
     let fb2 = try renderer.renderOffscreen(
       width: 64, height: 64, clearColor: SIMD4(0, 0, 0, 1),
-      globals: globals, instances: instances.span, effectPayloads: [payload]
+      globals: globals, instances: instances.span, effects: [payload]
     )
     #expect(renderer.failedCustomEffectKeys.count == 1)
     #expect(fb2.bytes == fb1.bytes)

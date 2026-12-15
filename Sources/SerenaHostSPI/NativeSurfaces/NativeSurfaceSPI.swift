@@ -55,6 +55,8 @@ public struct NativeSurfacePlacement: BitwiseCopyable, Sendable, Equatable {
   public var isHidden: Bool
   public var isOccludedByOverlay: Bool
   public var scaleFactor: Float
+  package var passesHorizontalEdges = false
+  package var passesVerticalEdges = false
 
   public init(
     id: NativeSurfaceID,
@@ -171,5 +173,22 @@ public protocol NativeSurfaceDriver: AnyObject, Sendable {
     maxHeight: Int
   ) async -> NativeSurfaceSnapshot?
 
+  /// Called on the live window thread for explicit focus requests. A resignation request
+  /// applies only if this child or one of its descendants still has focus.
+  func setFocused(_ focused: Bool, for handle: EmbeddedSurfaceHandle)
+
   func destroySurface(_ handle: EmbeddedSurfaceHandle)
+}
+
+extension NativeSurfaceDriver {
+  public func setFocused(_: Bool, for _: EmbeddedSurfaceHandle) {}
+}
+
+/// Child windows on compositors without a transparent sibling swapchain leave the painted
+/// foreground and its input to the parent surface while the child continues rendering.
+package protocol NativeChildCompositor: NativeSurfaceDriver {
+  func compose(
+    _ regions: [FrontChromeRegion], over placement: NativeSurfacePlacement,
+    for handle: EmbeddedSurfaceHandle
+  )
 }

@@ -43,7 +43,24 @@ internal struct InputHandlers {
     let perform: @AppActor (HoverPhase) -> Void
   }
 
-  var keys: [(WindowKeyPriority, @AppActor (KeyEvent) -> Bool)] = []
+  struct WindowKey {
+    let priority: WindowKeyPriority
+    let shortcuts: [KeyboardShortcut]?
+    let perform: @AppActor (KeyEvent) -> Bool
+
+    @AppActor
+    func handle(_ event: KeyEvent, priority: WindowKeyPriority, child: Bool = false) -> Bool {
+      guard self.priority == priority else { return false }
+      if let shortcuts {
+        guard shortcuts.contains(where: { $0.matches(event) }) else { return false }
+      } else if child {
+        return false
+      }
+      return perform(event)
+    }
+  }
+
+  var keys: [WindowKey] = []
   var modifiers: [@AppActor (KeyModifiers) -> Void] = []
   var pointers: [@AppActor (PointerEvent) -> PointerDisposition] = []
   var hover: [Hover] = []
@@ -78,13 +95,20 @@ private struct InputModifier<Content: View>: PrimitiveView, ViewLowerable {
 }
 
 extension View {
-  /// Returns true from the handler to consume the physical key before other listeners.
+  /// Return true to consume a key before other Serena listeners. When a native child owns
+  /// focus, only explicitly listed `.intercept` shortcuts are reserved for this window.
+  /// The OS consumes matching events before the asynchronous handler runs. Returning false
+  /// can pass such an event to another matching interceptor, never back to the child.
   public func onWindowKeyDown(
     priority: WindowKeyPriority = .fallback,
+    shortcuts: [KeyboardShortcut]? = nil,
     perform: @escaping @AppActor (KeyEvent) -> Bool
   ) -> some View {
     InputModifier(content: self) { handlers, layer in
-      handlers.keys.append((priority, { key in layer.withCurrent { perform(key) } }))
+      handlers.keys.append(
+        .init(priority: priority, shortcuts: shortcuts) { key in
+          layer.withCurrent { perform(key) }
+        })
     }
   }
 

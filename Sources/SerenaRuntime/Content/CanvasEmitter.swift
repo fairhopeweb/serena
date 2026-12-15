@@ -236,8 +236,8 @@ internal enum CanvasEmitter {
       rect.width * ctx.scale,
       rect.height * ctx.scale
     )
-    SceneClipResolver.emitNodeImage(
-      resolved, rectPx: rectPx, radiiPx: .zero,
+    resolved.emit(
+      rectPx: rectPx, radiiPx: .zero,
       clipPx: ctx.clipPx, clipFade: ctx.clipFade, opacity: ctx.opacity, into: &instances
     )
   }

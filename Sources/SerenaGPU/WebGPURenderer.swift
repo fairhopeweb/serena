@@ -5,7 +5,8 @@ internal struct FrameRenderContext {
   let globals: GlobalsUniform
   let globalsSlice: UniformSlice
   let instances: [GPUInstance]
-  let effectPayloads: [GPUEffectPayload]
+  let effects: EffectFrame
+  let effectSlice: UniformSlice?
   let instanceBuffer: OwnedGPUBuffer
   let variant: ActiveUberVariant
   let pinnedEnabled: Bool
@@ -24,7 +25,7 @@ internal final class WebGPURenderer {
   var validateSwapchainFrames = false
   var useClassicRectShadowFastPath: Bool
   var effectRegistry: EffectRegistry?
-  var failedCustomEffectKeys: Set<String> = []
+  var failedCustomEffectKeys: Set<UInt64> = []
   var failedCustomEffectCount: Int { failedCustomEffectKeys.count }
   var lastSubmitTimings: GPUSubmitTimings = .zero
   var activeDrawCallCount = 0
@@ -89,12 +90,12 @@ internal final class WebGPURenderer {
     keptDraw: KeptDraw,
     variant: ActiveUberVariant,
     pinnedEnabled: Bool,
-    effectPayloads: [GPUEffectPayload] = []
+    effects: EffectFrame = []
   ) throws(SerenaGPUError) -> RGBA8Framebuffer {
     try executeOffscreen(
       width: width, height: height, clearColor: clearColor, globals: globals, instances: instances,
       layerPlan: layerPlan, retainedLayerIDs: retainedLayerIDs, keptDraw: keptDraw,
-      variant: variant, pinnedEnabled: pinnedEnabled, effectPayloads: effectPayloads, readback: true
+      variant: variant, pinnedEnabled: pinnedEnabled, effects: effects, readback: true
     ) ?? RGBA8Framebuffer(width: max(width, 0), height: max(height, 0))
   }
 
@@ -111,12 +112,12 @@ internal final class WebGPURenderer {
     keptDraw: KeptDraw,
     variant: ActiveUberVariant,
     pinnedEnabled: Bool,
-    effectPayloads: [GPUEffectPayload] = []
+    effects: EffectFrame = []
   ) throws(SerenaGPUError) {
     _ = try executeOffscreen(
       width: width, height: height, clearColor: clearColor, globals: globals, instances: instances,
       layerPlan: layerPlan, retainedLayerIDs: retainedLayerIDs, keptDraw: keptDraw,
-      variant: variant, pinnedEnabled: pinnedEnabled, effectPayloads: effectPayloads,
+      variant: variant, pinnedEnabled: pinnedEnabled, effects: effects,
       readback: false
     )
   }
@@ -157,7 +158,7 @@ internal final class WebGPURenderer {
     keptDraw: KeptDraw,
     variant: ActiveUberVariant,
     pinnedEnabled: Bool,
-    effectPayloads: [GPUEffectPayload],
+    effects: EffectFrame,
     readback: Bool
   ) throws(SerenaGPUError) -> RGBA8Framebuffer? {
     lastSubmitTimings = .zero
@@ -187,7 +188,7 @@ internal final class WebGPURenderer {
       width: width, height: height, clearColor: Self.sanitizeColor(clearColor), globals: globals,
       instances: instances, layerPlan: layerPlan, retainedLayerIDs: retainedLayerIDs,
       keptDraw: keptDraw, variant: variant, pinnedEnabled: pinnedEnabled,
-      effectPayloads: effectPayloads,
+      effects: effects,
       ephemeralTextures: &ephemeralTextures, ephemeralBindGroups: &ephemeralBindGroups
     ) { encoder, bindGroups throws(SerenaGPUError) in
       try encodeOffscreenReadbackPass(
@@ -238,7 +239,7 @@ internal final class WebGPURenderer {
     keptDraw: KeptDraw,
     variant: ActiveUberVariant,
     pinnedEnabled: Bool,
-    effectPayloads: [GPUEffectPayload] = []
+    effects: EffectFrame = []
   ) throws(SerenaGPUError) {
     lastSubmitTimings = .zero
     guard width > 0 && height > 0 else { return }
@@ -272,7 +273,7 @@ internal final class WebGPURenderer {
       width: width, height: height, clearColor: Self.sanitizeColor(clearColor), globals: globals,
       instances: instances, layerPlan: layerPlan, retainedLayerIDs: retainedLayerIDs,
       keptDraw: keptDraw, variant: variant, pinnedEnabled: pinnedEnabled,
-      effectPayloads: effectPayloads,
+      effects: effects,
       ephemeralTextures: &ephemeralTextures, ephemeralBindGroups: &ephemeralBindGroups
     ) { encoder, bindGroups throws(SerenaGPUError) in
       try encodePresentBlit(
@@ -375,8 +376,9 @@ extension WebGPURenderer {
     layerPlan: LayerFramePlan,
     variant: ActiveUberVariant,
     pinnedEnabled: Bool,
-    effectPayloads: [GPUEffectPayload]
+    effects: EffectFrame
   ) throws(SerenaGPUError) -> FrameRenderContext {
+    try resources.prepareExternalImages(instances, effects: effects)
     var gpuGlobals = globals
     gpuGlobals.viewport = SIMD2(Float(width), Float(height))
     let globalsSlice = try uniformArena.write(gpuGlobals)
@@ -390,7 +392,8 @@ extension WebGPURenderer {
     return FrameRenderContext(
       globals: gpuGlobals, globalsSlice: globalsSlice,
       instances: resources.instanceUpload.instances,
-      effectPayloads: effectPayloads,
+      effects: effects,
+      effectSlice: try resources.uploadEffectArena(effects),
       instanceBuffer: instBuf, variant: variant, pinnedEnabled: pinnedEnabled,
       clearColor: clearColor, layers: prepared
     )
@@ -407,7 +410,7 @@ extension WebGPURenderer {
     keptDraw: KeptDraw,
     variant: ActiveUberVariant,
     pinnedEnabled: Bool,
-    effectPayloads: [GPUEffectPayload],
+    effects: EffectFrame,
     ephemeralTextures: inout [OwnedGPUTexture],
     ephemeralBindGroups: inout [OwnedBindGroup],
     postMainPass: (CommandEncoderHandle, inout [OwnedBindGroup]) throws(SerenaGPUError) -> Void
@@ -422,7 +425,7 @@ extension WebGPURenderer {
     let frame = try buildFrameContext(
       width: width, height: height, clearColor: clearColor, globals: globals,
       instances: instances, layerPlan: layerPlan, variant: variant, pinnedEnabled: pinnedEnabled,
-      effectPayloads: effectPayloads
+      effects: effects
     )
     let uploadEnd = GPUClock.now()
     guard let encoder = createCommandEncoder(label: "serena.cmd.frame") else {

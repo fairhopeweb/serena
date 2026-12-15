@@ -44,6 +44,7 @@ package final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
     var cachedCursors: [CursorStyle: SDLCursorHandle] = [:]
     var windowState: WindowState
     var translator: SDL3EventTranslator
+    var childFocused = false
     var nativeDropBridge: (any NativeDropBridge)?
     var syntheticQueue: [HostEvent] = []
     var activeEventPumpCount: Int = 0
@@ -194,6 +195,7 @@ extension SDL3WindowHost {
     guard let lease = beginEventPump() else { return [] }
     defer { endEventPump() }
     sdlClipboard.flushPendingWritesOnMainThread(driver: lease.driver)
+    lease.macScrollBridge?.refreshChildFocus()
     var decodedEvents = SDL3EventRouter.shared.drainInbox(
       forWindowID: lease.windowID,
       maxCount: Self.maxDrainBatchCount
@@ -267,6 +269,7 @@ extension SDL3WindowHost {
     if isCloseRequested() {
       return []
     }
+    lease.macScrollBridge?.refreshChildFocus()
     var decodedEvents = SDL3EventRouter.shared.drainInbox(
       forWindowID: lease.windowID,
       maxCount: Self.maxDrainBatchCount

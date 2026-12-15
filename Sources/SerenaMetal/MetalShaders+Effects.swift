@@ -476,6 +476,26 @@ extension MetalShaders {
     }
     """#
 
+  private static let effectInputsMSL = #"""
+    struct EffectInputs {
+      device const float4 *values;
+      uint count;
+      texture2d<float> auxiliary0;
+      texture2d<float> auxiliary1;
+      sampler linear_smp;
+    };
+
+    inline float4 effect_uniform(thread const EffectInputs &inputs, uint i) {
+      return i < inputs.count ? inputs.values[i] : float4(0.0f);
+    }
+
+    inline float4 effect_sample(thread const EffectInputs &inputs, uint slot, float2 uv) {
+      if (slot == 0u) { return inputs.auxiliary0.sample(inputs.linear_smp, uv, level(0)); }
+      if (slot == 1u) { return inputs.auxiliary1.sample(inputs.linear_smp, uv, level(0)); }
+      return float4(0.0f);
+    }
+    """#
+
   /// Composes a standalone MSL library splicing a custom `eval_custom_effect` fragment function.
   static func customEffectMSL(body: String) -> String {
     let customEntry = #"""
@@ -483,6 +503,9 @@ extension MetalShaders {
         EffectOut v_in [[stage_in]],
         constant EffectPassUniform &pass_u [[buffer(0)]],
         constant GPUEffectPayload &payload [[buffer(1)]],
+        device const float4 *arena [[buffer(2)]],
+        texture2d<float> auxiliary0 [[texture(2)]],
+        texture2d<float> auxiliary1 [[texture(3)]],
         texture2d<float> backdrop_tex [[texture(0)]],
         texture2d<float> blurred_tex [[texture(1)]],
         sampler linear_smp [[sampler(0)]]
@@ -501,9 +524,15 @@ extension MetalShaders {
         if (shape_cov <= 0.0f) { return float4(0.0f); }
         float4 bg = eff_sample_place(backdrop_tex, linear_smp, pass_u.backdrop_place, p);
         float4 blur_bg = eff_sample_place(blurred_tex, linear_smp, pass_u.backdrop_place, p);
-        return eval_custom_effect(p, uv, payload, bg, blur_bg) * (shape_cov * opacity * clip_cov);
+        EffectInputs inputs = {
+          arena + as_type<uint>(payload.bars3.x), as_type<uint>(payload.bars3.y),
+          auxiliary0, auxiliary1, linear_smp
+        };
+        return eval_custom_effect(p, uv, payload, bg, blur_bg, inputs)
+          * (shape_cov * opacity * clip_cov);
       }
       """#
-    return [headerAndTypesMSL, clipMSL, effectsMSL, body, customEntry].joined(separator: "\n")
+    return [headerAndTypesMSL, clipMSL, effectsMSL, effectInputsMSL, body, customEntry]
+      .joined(separator: "\n")
   }
 }

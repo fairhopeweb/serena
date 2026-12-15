@@ -44,7 +44,7 @@ package protocol GPUHardwareRenderer: AnyObject {
     keptDraw: KeptDraw,
     variant: ActiveUberVariant,
     pinnedEnabled: Bool,
-    effectPayloads: [GPUEffectPayload]
+    effects: EffectFrame
   ) throws(SerenaGPUError) -> RGBA8Framebuffer
 
   func renderOffscreenGPUOnly(
@@ -58,7 +58,7 @@ package protocol GPUHardwareRenderer: AnyObject {
     keptDraw: KeptDraw,
     variant: ActiveUberVariant,
     pinnedEnabled: Bool,
-    effectPayloads: [GPUEffectPayload]
+    effects: EffectFrame
   ) throws(SerenaGPUError)
 
   func readbackLastOffscreenTarget() throws(SerenaGPUError) -> RGBA8Framebuffer?
@@ -83,7 +83,7 @@ package protocol GPUHardwareRenderer: AnyObject {
     keptDraw: KeptDraw,
     variant: ActiveUberVariant,
     pinnedEnabled: Bool,
-    effectPayloads: [GPUEffectPayload]
+    effects: EffectFrame
   ) throws(SerenaGPUError) -> SurfaceFrameStatus
 
   func setPresentsWithTransaction(_ enabled: Bool)

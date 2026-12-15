@@ -307,7 +307,7 @@ struct StudioReviewTests {
     let original = review.path
     let stale = review.attempt
     #expect(try await session.focus(id: "review-path"))
-    try await session.key(.a, modifiers: [.meta])
+    try await session.key(.a, modifiers: .primaryEditing)
     try await session.type(original + "/missing")
     try await session.key(.enter)
     await review.loadIfNeeded(for: stale)
@@ -317,7 +317,7 @@ struct StudioReviewTests {
     #expect(!failure.contains("review-diff"))
     #expect(review.cursor == nil)
     #expect(try await session.focus(id: "review-path"))
-    try await session.key(.a, modifiers: [.meta])
+    try await session.key(.a, modifiers: .primaryEditing)
     try await session.type(original)
     #expect(try await session.press(id: "review-open"))
     try await waitForRead(review, in: session)

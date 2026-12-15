@@ -389,10 +389,9 @@ extension MetalPipelineCache {
   #endif
 
   func customEffectPipeline(
-    shaderID: UInt32,
-    mslFunction: String
+    shader: CustomEffectShader, mslFunction: String
   ) throws(SerenaGPUError) -> MetalRenderPipeline {
-    let keyHash = MetalLibraryCacheKey.fnv1a64("\(shaderID):\(mslFunction)")
+    let keyHash = shader.pipelineKey
     let preflight: Result<MetalRenderPipeline?, SerenaGPUError> = state.withLock { s in
       if s.closed {
         return .failure(.hardwareUnavailable("MetalPipelineCache has been released"))
@@ -402,7 +401,8 @@ extension MetalPipelineCache {
     if let existing = try preflight.get() {
       return existing
     }
-    let created = try createCustomEffectPipeline(shaderID: shaderID, mslFunction: mslFunction)
+    let created = try createCustomEffectPipeline(
+      shaderID: shader.id, mslFunction: mslFunction, safeMath: shader.safeMath)
     let outcome:
       (result: Result<MetalRenderPipeline, SerenaGPUError>, discard: MetalRenderPipeline?) =
         state.withLock { s in
@@ -423,12 +423,12 @@ extension MetalPipelineCache {
 
   private func createCustomEffectPipeline(
     shaderID: UInt32,
-    mslFunction: String
+    mslFunction: String, safeMath: Bool
   ) throws(SerenaGPUError) -> MetalRenderPipeline {
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       let source = MetalShaders.customEffectMSL(body: mslFunction)
       let customLib = try MetalLibraryCache.shared.library(
-        device: device, source: source, shaderName: "customEffect.\(shaderID)"
+        device: device, source: source, shaderName: "customEffect.\(shaderID)", safeMath: safeMath
       )
       guard let vertexFn = customLib.makeFunction(name: "effect_vs"),
         let fragmentFn = customLib.makeFunction(name: "effect_custom_fs")

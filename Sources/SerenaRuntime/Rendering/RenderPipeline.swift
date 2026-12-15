@@ -28,6 +28,7 @@ package final class RenderPipeline {
   internal let backend: any RenderPipelineBackend
   internal var surfaceTarget: GPUSurfaceTarget?
   internal var readbackSource: FrameReadback = .offscreen
+  internal var readbackTextures = ReadbackTextures()
   internal var surfaceResourcesHidden = false
   package internal(set) var renderedCommitID: UInt64 = 0
   internal var renderedScale: Float = 1
@@ -35,7 +36,6 @@ package final class RenderPipeline {
   internal var profilerRing = FrameProfilerRing(capacity: 120)
   internal var pendingLowerMs = 0.0
   internal var pendingLayoutMs = 0.0
-
   internal var latestCommitID: UInt64 = 0
   private var frameCounter: UInt64 = 0
   internal var lastTimestamp: Double?
@@ -93,7 +93,7 @@ package final class RenderPipeline {
   package var lastSubmitTimings: GPUSubmitTimings { backend.lastSubmitTimings }
   package var glyphPageCount: Int { backend.glyphPageCount }
   package var imageCount: Int { backend.imageCount }
-  package var lastEffectPayloads: [GPUEffectPayload] { encoder.effectPayloads }
+  package var lastEffectPayloads: [GPUEffectPayload] { encoder.effects.snapshotPayloads() }
 
   package var effectRegistry: EffectRegistry? {
     get { backend.effectRegistry }
@@ -149,6 +149,7 @@ package final class RenderPipeline {
     let isIncremental =
       commit.incrementalBaseCommitID.map { $0 == latestCommitID } ?? false
 
+    encoder.chrome.hasChildren = commit.hasNativeChildren
     latestCommitID = commit.commitID
     viewport = safeViewport
     scale = safeScale
@@ -209,8 +210,11 @@ package final class RenderPipeline {
     recordTrace: Bool = false,
     readback: Bool = true
   ) throws(SerenaGPUError) -> FrameStats {
-    let prepared = prepareRenderFrame(at: timestamp, recordTrace: recordTrace)
     let hadSurface = surfaceTarget != nil
+    let composite = !hadSurface && encoder.chrome.layer == nil && encoder.chrome.publish != nil
+    encoder.chrome.presenting = composite
+    let prepared = prepareRenderFrame(at: timestamp, recordTrace: recordTrace)
+    encoder.chrome.presenting = false
     if hadSurface { backend.invalidateDamage() }
     defer {
       if hadSurface { backend.invalidateDamage() }
@@ -218,8 +222,9 @@ package final class RenderPipeline {
     }
     try Self.submitInstances(
       backend: backend, globals: prepared.globals, instances: encoder.instanceBuffer,
-      effectPayloads: encoder.effectPayloads, readback: readback
+      effects: encoder.effects, readback: readback
     )
+    if composite { encoder.chrome.publishRegions() }
     readbackSource = .offscreen
     return finishRenderFrame(prepared, recordTrace: recordTrace)
   }
@@ -414,16 +419,16 @@ extension RenderPipeline {
     backend: any RenderPipelineBackend,
     globals: GlobalsUniform,
     instances: borrowing UniqueArray<GPUInstance>,
-    effectPayloads: [GPUEffectPayload],
+    effects: EffectFrame,
     readback: Bool
   ) throws(SerenaGPUError) {
     if readback {
       try backend.submit(
-        globals: globals, instances: instances.span, effectPayloads: effectPayloads
+        globals: globals, instances: instances.span, effects: effects
       )
     } else {
       try backend.submitWithoutReadback(
-        globals: globals, instances: instances.span, effectPayloads: effectPayloads
+        globals: globals, instances: instances.span, effects: effects
       )
     }
   }

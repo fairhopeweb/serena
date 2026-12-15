@@ -30,6 +30,8 @@ package enum SerenaBenchmarks {
     var animStore = makeSteadyAnimationStore(nodeCount: nodeCount)
     var motionScene = makeSteadyMotionScene(nodeCount: nodeCount)
     var scroll = makeSteadyScrollPhysics()
+    let external = ExternalTextureWorkload()
+    var effects = EffectArenaWorkload(auxiliaryID: external.id)
     var instances = UniqueArray<GPUInstance>(capacity: nodeCount * 4)
     var time = 0.0
     var checksum: UInt64 = 0
@@ -52,13 +54,15 @@ package enum SerenaBenchmarks {
         borderColor: borderColor,
         into: &instances
       )
+      external.encode(scrollY: Float(scroll.offset.y), into: &instances)
+      checksum ^= effects.encode(time: Float(time))
       checksum ^= foldInstances(instances.span)
     }
 
     AllocationGate.blackBox(checksum)
     precondition(
       animStore.activeTrackCount > 0 && motionScene.store.activeTrackCount > 0
-        && scroll.isAnimating && instances.count == nodeCount * 2,
+        && scroll.isAnimating && instances.count == nodeCount * 2 + 1,
       "Steady-frame allocation audit must keep animations, scroll, and encoding active"
     )
     return delta

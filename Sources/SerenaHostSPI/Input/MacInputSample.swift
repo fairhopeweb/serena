@@ -4,6 +4,9 @@ package enum MacInputSample: BitwiseCopyable, Sendable {
   case modifiersChanged(KeyModifiers)
   case magnify(MagnifyEvent)
   case pointer(PointerEvent)
+  case childFocused
+  case childResigned
+  case shortcut(KeyCode, UInt32, KeyModifiers, Bool, Double)
 }
 
 /// Event-time finite difference. Neither a first sample nor an idle gap has a useful velocity.

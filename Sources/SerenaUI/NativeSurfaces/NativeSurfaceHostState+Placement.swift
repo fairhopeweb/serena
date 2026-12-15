@@ -86,7 +86,9 @@ extension NativeSurfaceHostState {
   ) async {
     guard !activeScrollAncestorIDs.isEmpty, let rootNode = lastLoweredRoot else { return }
     var changed = false
+    let commit = session.commitCount
     let offsets = await session.pipeline.childScrollOffsets()
+    guard commit == session.commitCount else { return }
     for scrollID in activeScrollAncestorIDs {
       let next = offsets[scrollID] ?? .zero
       if cachedScrollOffsetsByNodeID[scrollID] != next {
@@ -95,6 +97,7 @@ extension NativeSurfaceHostState {
       }
     }
     if changed {
+      let hadChildren = placements.contains { $0.isEffectivelyVisible }
       recomputePlacements(
         rootNode: rootNode,
         overlays: lastPresentationOverlays,
@@ -103,6 +106,10 @@ extension NativeSurfaceHostState {
         session: session,
         subtreeCache: subtreeCache
       )
+      let hasChildren = placements.contains { $0.isEffectivelyVisible }
+      if hadChildren != hasChildren {
+        await session.pipeline.updateChildVisibility(hasChildren, matchingCommit: commit)
+      }
       await capturePendingOcclusionSnapshots(subtreeCache: subtreeCache)
       notifyWake()
     }
@@ -147,6 +154,9 @@ extension NativeSurfaceHostState {
     }
   }
 
+}
+
+extension NativeSurfaceHostState {
   private struct PlacementWalkContext {
     var clipRect: LayoutRect
     var scrollOffset: SIMD2<Float>
@@ -249,18 +259,21 @@ extension NativeSurfaceHostState {
       let isOccluded =
         !effectivelyHidden
         && Self.isRectOccluded(surfaceClip, atLayer: layer, occludersByLayer: occludersByLayer)
-      placements.append(
-        NativeSurfacePlacement(
-          id: mount.surfaceID,
-          rect: worldRect,
-          clipRect: surfaceClip,
-          cornerRadius: max(mount.cornerRadius, node.descriptor.visual.cornerRadii.x),
-          opacity: nodeOpacity,
-          isHidden: effectivelyHidden,
-          isOccludedByOverlay: isOccluded,
-          scaleFactor: scale
-        )
+      var placement = NativeSurfacePlacement(
+        id: mount.surfaceID,
+        rect: worldRect,
+        clipRect: surfaceClip,
+        cornerRadius: max(mount.cornerRadius, node.descriptor.visual.cornerRadii.x),
+        opacity: nodeOpacity,
+        isHidden: effectivelyHidden,
+        isOccludedByOverlay: isOccluded,
+        scaleFactor: scale
       )
+      if case .atEdges(let axes) = mount.scrollPolicy {
+        placement.passesHorizontalEdges = axes.contains(.horizontal)
+        placement.passesVerticalEdges = axes.contains(.vertical)
+      }
+      placements.append(placement)
       entries.append(mount)
       for scrollID in context.scrollAncestors { scrollAncestorSet.insert(scrollID) }
     }

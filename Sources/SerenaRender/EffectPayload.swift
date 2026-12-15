@@ -78,7 +78,7 @@ package struct GPUEffectPayload: BitwiseCopyable, Sendable, Equatable {
   package var bars1: SIMD4<Float>
   /// Audio waveform bar levels `8...11` in `[0, 1]`.
   package var bars2: SIMD4<Float>
-  /// Audio waveform bar levels `12...15` in `[0, 1]`.
+  /// Audio levels `12...15`, or bit-cast vector offset/count in xy for other kinds.
   package var bars3: SIMD4<Float>
 
   @inlinable
@@ -265,7 +265,7 @@ package struct EffectPassUniform: BitwiseCopyable, Sendable, Equatable {
 }
 
 extension GPUInstance {
-  /// Encodes a `PrimitiveKind.effect` draw record referencing `payloadIndex` in `effectPayloads`.
+  /// Encodes a `PrimitiveKind.effect` draw record referencing `payloadIndex` in `effects`.
   @inlinable
   package static func effect(
     payloadIndex: Int,
@@ -307,6 +307,8 @@ public struct EffectSite: BitwiseCopyable, Sendable, Equatable {
   public var color1: SIMD4<Float>
   public var color2: SIMD4<Float>
   public var color3: SIMD4<Float>
+  public var arenaOffset: UInt32
+  public var arenaCount: UInt16
   public var phase: EffectPhase
   public var style: UInt32
 
@@ -323,6 +325,8 @@ public struct EffectSite: BitwiseCopyable, Sendable, Equatable {
     self.color1 = payload.color1
     self.color2 = payload.color2
     self.color3 = payload.color3
+    self.arenaOffset = payload.arenaOffset
+    self.arenaCount = payload.arenaCount
     self.phase = payload.phase
     self.style = payload.style
   }
@@ -330,27 +334,35 @@ public struct EffectSite: BitwiseCopyable, Sendable, Equatable {
 
 /// CPU evaluator callback for a custom `ShaderEffect` or `LayerEffect` rendered by `SerenaRef`.
 ///
-/// Arguments: `(pixelCenter, site, sampleBackdrop(worldPixel), sampleBlurred(worldPixel))`.
+/// The uniforms span is already sliced to this site. Backdrop sampling takes world pixels,
+/// auxiliary sampling takes slot 0 or 1 and normalized, clamp-to-edge UV coordinates.
 /// Must return premultiplied linear RGBA.
 public typealias CustomEffectCPUEvaluator =
   @Sendable (
     _ point: SIMD2<Float>,
     _ site: EffectSite,
     _ sampleBackdrop: (SIMD2<Float>) -> SIMD4<Float>,
-    _ sampleBlurred: (SIMD2<Float>) -> SIMD4<Float>
+    _ sampleBlurred: (SIMD2<Float>) -> SIMD4<Float>,
+    _ uniforms: Span<SIMD4<Float>>,
+    _ sampleAuxiliary: (Int, SIMD2<Float>) -> SIMD4<Float>
   ) -> SIMD4<Float>
 
 /// Registration record for a custom `ShaderEffect` (`.draw`) or `LayerEffect` (`.backdrop`) hook
 /// providing optional MSL, WGSL, and CPU (`SerenaRef`) fragment implementations.
-package struct CustomEffectShader: Sendable {
+package final class CustomEffectShader: Sendable {
+  /// A registration is immutable. Its identity includes source and compile options, even when
+  /// another registry reuses the same numeric shader ID. No per-draw string keys are needed.
+  private static let nextKey = Atomic<UInt64>(0)
+  package let pipelineKey = nextKey.wrappingAdd(1, ordering: .relaxed).newValue
   package let id: UInt32
   package let name: String
   package let phase: EffectPhase
+  package let safeMath: Bool
   /// Optional WGSL `eval_custom_effect` body accepting
   /// `(p, uv, payload, backdrop, blurred)` and returning `vec4<f32>`.
   package let wgslFunction: String?
   /// Optional MSL `eval_custom_effect` body accepting
-  /// `(p, uv, payload, backdrop, blurred)` and returning `float4`.
+  /// `(p, uv, payload, backdrop, blurred, inputs)` and returning `float4`.
   package let mslFunction: String?
   /// Optional CPU reference evaluator for `SerenaRef`.
   package let cpuEvaluator: CustomEffectCPUEvaluator?
@@ -361,6 +373,7 @@ package struct CustomEffectShader: Sendable {
     phase: EffectPhase = .draw,
     wgslFunction: String? = nil,
     mslFunction: String? = nil,
+    safeMath: Bool = false,
     cpuEvaluator: CustomEffectCPUEvaluator? = nil
   ) {
     self.id = id
@@ -368,6 +381,7 @@ package struct CustomEffectShader: Sendable {
     self.phase = phase
     self.wgslFunction = wgslFunction
     self.mslFunction = mslFunction
+    self.safeMath = safeMath
     self.cpuEvaluator = cpuEvaluator
   }
 }
@@ -390,17 +404,30 @@ public final class EffectRegistry: Sendable {
   package init() {}
 
   /// Registers a custom effect shader and returns its unique non-zero `customShaderID`.
+  ///
+  /// WGSL supplies `eval_custom_effect(p, uv, payload, backdrop, blurred)`. Use
+  /// `effect_uniform(i)` and `effect_sample(slot, uv)` to read the bound inputs.
+  /// MSL adds a final `thread const EffectInputs &inputs` argument. Pass `inputs` first
+  /// to both helpers. Indices are unsigned. An unbound texture or out-of-range index yields
+  /// transparent black. Samples use linear filtering, normalized UVs, clamp-to-edge, and
+  /// hardware sRGB decoding only for sRGB texture formats. No alpha conversion is applied.
+  /// Set `safeMath` to opt in to Metal safe floating-point compilation for sensitive hashes.
   @discardableResult
   public func register(
     name: String,
     phase: EffectPhase = .draw,
     wgslFunction: String? = nil,
     mslFunction: String? = nil,
+    safeMath: Bool = false,
     cpuEvaluator: CustomEffectCPUEvaluator? = nil
   ) -> UInt32 {
     state.withLock { current in
-      let id = current.nextID
-      current.nextID = current.nextID == .max ? 1 : current.nextID &+ 1
+      var id = current.nextID
+      while current.shaders[id] != nil {
+        id = id == .max ? 1 : id &+ 1
+        precondition(id != current.nextID, "Effect registry exhausted")
+      }
+      current.nextID = id == .max ? 1 : id &+ 1
       current.revision &+= 1
       current.shaders[id] = CustomEffectShader(
         id: id,
@@ -408,6 +435,7 @@ public final class EffectRegistry: Sendable {
         phase: phase,
         wgslFunction: wgslFunction,
         mslFunction: mslFunction,
+        safeMath: safeMath,
         cpuEvaluator: cpuEvaluator
       )
       return id
@@ -417,13 +445,14 @@ public final class EffectRegistry: Sendable {
   /// Registers a `CustomEffectShader` under its explicit non-zero `id`.
   package func register(_ shader: CustomEffectShader) {
     guard shader.id != 0 else { return }
-    state.withLock { current in
+    let replaced = state.withLock { current in
       current.revision &+= 1
-      current.shaders[shader.id] = shader
       if current.nextID <= shader.id {
         current.nextID = shader.id == .max ? 1 : shader.id &+ 1
       }
+      return current.shaders.updateValue(shader, forKey: shader.id)
     }
+    withExtendedLifetime(replaced) {}
   }
 
   /// Looks up the registered shader for `id`, or `nil` if unknown.
@@ -434,8 +463,12 @@ public final class EffectRegistry: Sendable {
 
   /// Unregisters the shader for `id`.
   public func unregister(_ id: UInt32) {
-    state.withLock { current in
-      if current.shaders.removeValue(forKey: id) != nil { current.revision &+= 1 }
+    let removed = state.withLock { current in
+      let removed = current.shaders.removeValue(forKey: id)
+      if removed != nil { current.revision &+= 1 }
+      return removed
     }
+    // A CPU evaluator's captures may reenter the registry during destruction.
+    withExtendedLifetime(removed) {}
   }
 }

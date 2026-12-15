@@ -98,6 +98,9 @@ internal final class AppImageManager {
     target: CommitImageTarget = .nodeBackground,
     into builder: inout CommitBuilderState
   ) -> ResolvedNodeImage? {
+    if let id = image.externalTextureID {
+      return ResolvedNodeImage(texture: id, contentMode: image.contentMode, nearest: image.nearest)
+    }
     guard Self.isValidImageFramebuffer(image.framebuffer) else { return nil }
     let allocation = allocateInAtlas(image)
     builder.imageRecords.append(

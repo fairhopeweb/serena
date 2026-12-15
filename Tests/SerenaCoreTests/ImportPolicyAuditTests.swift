@@ -35,7 +35,8 @@ struct ImportPolicyAuditTests {
   /// behind `#if os(macOS)` / `#if canImport(...)` guards with non-public (`internal`/`private`)
   /// import visibility so zero Apple types leak across module boundaries.
   private static let leafAllowlist: [String: Set<String>] = [
-    "SerenaMetal": ["Metal", "QuartzCore", "CoreGraphics"],
+    "SerenaMetal": ["Metal", "QuartzCore", "CoreGraphics", "IOSurface"],
+    "SerenaMetalInterop": ["Metal", "IOSurface"],
     "SerenaMacWindow": ["AppKit", "QuartzCore"],
     "SerenaMacShell": [
       "AppKit", "Carbon", "Security", "UniformTypeIdentifiers", "UserNotifications",
@@ -48,7 +49,7 @@ struct ImportPolicyAuditTests {
   ]
 
   private static let restrictedAppleModules: Set<String> = [
-    "AppKit", "Metal", "QuartzCore", "CoreGraphics", "WebKit", "Network",
+    "AppKit", "Metal", "QuartzCore", "CoreGraphics", "WebKit", "Network", "IOSurface",
     "Carbon", "Security", "UniformTypeIdentifiers", "UserNotifications",
   ]
 

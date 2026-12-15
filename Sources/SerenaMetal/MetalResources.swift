@@ -19,9 +19,16 @@ internal struct MetalBufferRef: @unchecked Sendable {
 
 /// `@safe` wrapper isolating a thread-safe immutable `MTLTexture` reference.
 @safe
-internal struct MetalTextureRef: @unchecked Sendable {
+package struct MetalTextureRef: @unchecked Sendable {
   #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
     let raw: any MTLTexture
+
+    package var object: AnyObject { raw }
+
+    package init?(retaining object: AnyObject) {
+      guard let raw = object as? any MTLTexture else { return nil }
+      self.raw = raw
+    }
 
     init(_ raw: any MTLTexture) {
       self.raw = raw
@@ -105,6 +112,23 @@ internal final class MetalOwnedTexture: GPUTextureAllocation {
   let height: Int
   let format: MetalPixelFormat
   let isShared: Bool
+
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    /// Retain the producer texture itself. External textures have no CPU upload path.
+    init(
+      context: MetalContext, owner: GPUResourceOwner, external: any MTLTexture,
+      format: MetalPixelFormat
+    ) {
+      self.context = context
+      self.owner = owner
+      self.texture = MetalTextureRef(external)
+      self.width = external.width
+      self.height = external.height
+      self.format = format
+      self.isShared = false
+      owner.allocate(gpuBytes)
+    }
+  #endif
 
   init(
     context: MetalContext,

@@ -29,6 +29,7 @@ package protocol WindowWakeHandle: Sendable {
 /// Interactive desktop window host extending `PlatformHost` with blocking event wait,
 /// thread-safe wakeup, native WebGPU surface extraction, system cursors, and IME control.
 package protocol LiveWindowHost: PlatformHost {
+  var nativeSurfaceMonitor: (any MacScrollMonitorHandle)? { get }
   var videoDriverName: String { get }
   var wakeHandle: any WindowWakeHandle { get }
 
@@ -67,6 +68,7 @@ package protocol LiveWindowHost: PlatformHost {
 }
 
 extension LiveWindowHost {
+  package var nativeSurfaceMonitor: (any MacScrollMonitorHandle)? { nil }
   package func setMinSize(width _: Float, height _: Float) {}
   package func setMaxSize(width _: Float, height _: Float) {}
   package func setTitlebarStyle(_: TitlebarStyle) {}

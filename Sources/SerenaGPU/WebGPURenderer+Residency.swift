@@ -38,17 +38,20 @@ extension WebGPURenderer {
     GPUFrameResources(
       layers: layers, glyphs: resources.glyphTextures, images: resources.imageTextures,
       outline: resources.outlineTexture, main: resources.mainLinearTarget,
-      instance: resources.instanceBuffer, uniforms: uniformArena.chunks, scratch: scratch)
+      instance: resources.instanceBuffer, uniforms: uniformArena.chunks, scratch: scratch,
+      external: resources.externalImages, effectArena: resources.effectBuffer)
   }
 
   func trimGPUResources(keeping ids: Set<UInt64>, hidden: Bool) {
     collectSubmissions(wait: true)
     pruneLayerTargets(keeping: ids)
     if hidden {
+      resources.external.removeAll()
       resources.mainLinearTarget = nil
       resources.readbackTarget = nil
       resources.readbackBuffer = nil
       resources.instanceBuffer = nil
+      resources.effectBuffer = nil
       invalidateRetainedState()
     }
   }

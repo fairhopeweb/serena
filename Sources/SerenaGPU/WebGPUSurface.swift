@@ -143,7 +143,7 @@ internal final class OwnedWebGPUSurface: GPUSurfaceHandle {
     keptDraw: KeptDraw,
     variant: ActiveUberVariant,
     pinnedEnabled: Bool,
-    effectPayloads: [GPUEffectPayload] = []
+    effects: EffectFrame = []
   ) throws(SerenaGPUError) -> SurfaceFrameStatus {
     try withPresentation(renderer: renderer) { () throws(SerenaGPUError) in
       let texture: TextureHandle
@@ -184,7 +184,7 @@ internal final class OwnedWebGPUSurface: GPUSurfaceHandle {
         keptDraw: lifecycle.needsFreshPresent || suboptimal
           ? .whole(reason: .invalidated) : keptDraw,
         variant: variant,
-        pinnedEnabled: pinnedEnabled, effectPayloads: effectPayloads
+        pinnedEnabled: pinnedEnabled, effects: effects
       )
       let presentStatus = withExtendedLifetime(context.libraryBox) {
         unsafe context.procs.surfacePresent(surface.opaque)

@@ -27,7 +27,8 @@ those APIs. Check [Package.swift](Package.swift) for direct dependencies and pla
 - [Serena.swift](Sources/Serena/Serena.swift) re-exports only `SerenaCore`, `SerenaUI`, and
   `SerenaDesktop`. Keep optional domains out of this entry point. The `Macros/` package owns
   the SwiftSyntax dependency.
-- Keep platform-specific Swift imports in `SerenaMetal` (Metal, QuartzCore, CoreGraphics),
+- Keep platform-specific Swift imports in `SerenaMetal` (Metal, QuartzCore, CoreGraphics, IOSurface),
+  `SerenaMetalInterop` (Metal, IOSurface),
   `SerenaMacWindow` (AppKit, QuartzCore), `SerenaMacShell` (desktop services), and
   `SerenaMacWebView` (AppKit, WebKit, Network, opt-in). Keep platform types out of shared signatures.
 - The optional `SerenaWebView` product loads WebKitGTK and WebView2 through `CSerenaWebView`.

@@ -181,7 +181,6 @@ extension ShadersWGSL {
           col = mix(i.fill, i.border, t) * ((outer - inner) * dash_cov(arc.x, arc.y, i.uv.xyz));
         } else {
           let flags = u32(max(i.params.z, 0.0) + 0.5);
-          let premul = (flags & 1u) != 0u;
           let tinted = (flags & 2u) != 0u;
           let nearest = (flags & 4u) != 0u;
           let display_p3 = (flags & 8u) != 0u;
@@ -192,17 +191,17 @@ extension ShadersWGSL {
           if (wrap <= 1u) {
             let uv_pos = (screen - i.rect.xy) * i.uv.zw / i.rect.zw;
             if (nearest) {
-              c = image_texel(clamp(lo + vec2<i32>(floor(uv_pos)), lo, hi), premul, display_p3);
+              c = image_texel(clamp(lo + vec2<i32>(floor(uv_pos)), lo, hi), flags);
             } else {
               let local = uv_pos - vec2<f32>(0.5);
               let base = floor(local);
               let f = local - base;
               let t0 = clamp(lo + vec2<i32>(base), lo, hi);
               let t1 = clamp(lo + vec2<i32>(base) + vec2<i32>(1, 1), lo, hi);
-              let a0 = image_texel(t0, premul, display_p3);
-              let a1 = image_texel(vec2<i32>(t1.x, t0.y), premul, display_p3);
-              let b0 = image_texel(vec2<i32>(t0.x, t1.y), premul, display_p3);
-              let b1 = image_texel(t1, premul, display_p3);
+              let a0 = image_texel(t0, flags);
+              let a1 = image_texel(vec2<i32>(t1.x, t0.y), flags);
+              let b0 = image_texel(vec2<i32>(t0.x, t1.y), flags);
+              let b1 = image_texel(t1, flags);
               c = mix(mix(a0, a1, f.x), mix(b0, b1, f.x), f.y);
             }
           } else if (i.border.z > 0.0 && i.border.w > 0.0) {
@@ -222,7 +221,7 @@ extension ShadersWGSL {
             if (nearest) {
               let b = vec2<i32>(floor(uv_pos));
               let t = lo + vec2<i32>(wrap_texel(b.x, dim.x, wrap), wrap_texel(b.y, dim.y, wrap));
-              c = image_texel(t, premul, display_p3);
+              c = image_texel(t, flags);
             } else {
               let local = uv_pos - vec2<f32>(0.5);
               let base = floor(local);
@@ -232,10 +231,10 @@ extension ShadersWGSL {
               let ty0 = lo.y + wrap_texel(b.y, dim.y, wrap);
               let tx1 = lo.x + wrap_texel(b.x + 1, dim.x, wrap);
               let ty1 = lo.y + wrap_texel(b.y + 1, dim.y, wrap);
-              let a0 = image_texel(vec2<i32>(tx0, ty0), premul, display_p3);
-              let a1 = image_texel(vec2<i32>(tx1, ty0), premul, display_p3);
-              let b0 = image_texel(vec2<i32>(tx0, ty1), premul, display_p3);
-              let b1 = image_texel(vec2<i32>(tx1, ty1), premul, display_p3);
+              let a0 = image_texel(vec2<i32>(tx0, ty0), flags);
+              let a1 = image_texel(vec2<i32>(tx1, ty0), flags);
+              let b0 = image_texel(vec2<i32>(tx0, ty1), flags);
+              let b1 = image_texel(vec2<i32>(tx1, ty1), flags);
               c = mix(mix(a0, a1, f.x), mix(b0, b1, f.x), f.y);
             }
           }

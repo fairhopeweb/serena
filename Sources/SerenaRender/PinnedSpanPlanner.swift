@@ -124,6 +124,13 @@ package enum PinnedSpanPlanner {
     let hi = min(max(range.upperBound, lo), instances.count)
     let clamped = lo..<hi
     guard !clamped.isEmpty else { return .singleUber(clamped) }
+    // External images deliberately occupy one draw each. Avoid allocating the run arrays
+    // for any singleton that cannot select a specialized pipeline.
+    if clamped.count == 1 {
+      guard let kind = decodeKind(instances[lo]), isPinnedKind(kind) else {
+        return .singleUber(clamped)
+      }
+    }
 
     guard pinnedAvailable && isMainFrameTarget && !isLCDDualSource,
       fewRuns(instances: instances, range: clamped)

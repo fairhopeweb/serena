@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <objbase.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <stdatomic.h>
 #include <wchar.h>
 
@@ -190,36 +191,53 @@ static Callback *callback(SerenaNativeWeb *web, int kind) {
   InterlockedIncrement(&web->refs);
   return cb;
 }
-static bool subscribe(SerenaNativeWeb *web, int slot, int kind) {
+// Copy before leaving the owner thread. Neither URLs nor user data paths enter the diagnostic.
+static _Thread_local char creation_error[160];
+const char *serena_web_creation_error_windows(void) { return creation_error; }
+static SerenaNativeWeb *fail_creation(const char *stage, HRESULT hr) {
+  snprintf(creation_error, sizeof(creation_error), "WebView2 %s failed (HRESULT 0x%08lX)",
+           stage, (unsigned long)hr);
+  return NULL;
+}
+static HRESULT system_error(void) {
+  DWORD code = GetLastError();
+  return code ? HRESULT_FROM_WIN32(code) : E_FAIL;
+}
+static HRESULT subscribe(SerenaNativeWeb *web, int slot, int kind) {
   Callback *cb = callback(web, kind);
-  if (!cb) return false;
+  if (!cb) return E_OUTOFMEMORY;
   cb->is_frame = slot == FRAME_START;
   EventToken token;
   HRESULT hr = METHOD(web->core, slot, Callback *, EventToken *)(web->core, cb, &token);
   callback_release(cb);
-  return SUCCEEDED(hr);
+  return hr;
 }
-static bool configure(SerenaNativeWeb *web, Object *controller) {
+static HRESULT configure(SerenaNativeWeb *web, Object *controller) {
   retain(controller);
   web->controller = controller;
-  if (FAILED(METHOD(controller, CORE, Object **)(controller, &web->core))) return false;
+  HRESULT hr = METHOD(controller, CORE, Object **)(controller, &web->core);
+  if (FAILED(hr)) return hr;
   Object *settings = NULL;
-  if (FAILED(METHOD(web->core, SETTINGS, Object **)(web->core, &settings))) return false;
-  bool ok = SUCCEEDED(METHOD(settings, 4, BOOL)(settings, web->javascript)) &&
-            SUCCEEDED(METHOD(settings, 6, BOOL)(settings, FALSE)) &&
-            SUCCEEDED(METHOD(settings, 16, BOOL)(settings, FALSE));
-  if (ok && web->agent) {
+  hr = METHOD(web->core, SETTINGS, Object **)(web->core, &settings);
+  if (FAILED(hr)) return hr;
+  hr = METHOD(settings, 4, BOOL)(settings, web->javascript);
+  if (SUCCEEDED(hr)) hr = METHOD(settings, 6, BOOL)(settings, FALSE);
+  if (SUCCEEDED(hr)) hr = METHOD(settings, 16, BOOL)(settings, FALSE);
+  if (SUCCEEDED(hr) && web->agent) {
     Object *extended = NULL;
-    ok = SUCCEEDED(METHOD(settings, 0, REFIID, Object **)(settings, &settings2_iid, &extended));
-    if (ok) {
-      ok = SUCCEEDED(METHOD(extended, 22, LPCWSTR)(extended, web->agent));
+    hr = METHOD(settings, 0, REFIID, Object **)(settings, &settings2_iid, &extended);
+    if (SUCCEEDED(hr)) {
+      hr = METHOD(extended, 22, LPCWSTR)(extended, web->agent);
       release(extended);
     }
   }
   release(settings);
-  return ok && subscribe(web, START, STARTING) && subscribe(web, FRAME_START, STARTING) &&
-    subscribe(web, DONE, COMPLETED) && subscribe(web, POPUP, NEW_WINDOW) &&
-    subscribe(web, TITLE_CHANGED, TITLE_EVENT);
+  if (SUCCEEDED(hr)) hr = subscribe(web, START, STARTING);
+  if (SUCCEEDED(hr)) hr = subscribe(web, FRAME_START, STARTING);
+  if (SUCCEEDED(hr)) hr = subscribe(web, DONE, COMPLETED);
+  if (SUCCEEDED(hr)) hr = subscribe(web, POPUP, NEW_WINDOW);
+  if (SUCCEEDED(hr)) hr = subscribe(web, TITLE_CHANGED, TITLE_EVENT);
+  return hr;
 }
 static void layout(SerenaNativeWeb *web) {
   if (!web->controller || web->failed) return;
@@ -229,18 +247,24 @@ static void layout(SerenaNativeWeb *web) {
 static HRESULT STDMETHODCALLTYPE created(Callback *cb, HRESULT code, Object *object) {
   SerenaNativeWeb *web = cb->web;
   if (!web->frame || web->closed) return S_OK;
-  bool ok = SUCCEEDED(code) && object;
-  if (ok && cb->kind == ENVIRONMENT) {
+  const char *stage = cb->kind == ENVIRONMENT ? "environment callback" : "controller callback";
+  if (SUCCEEDED(code) && !object) code = E_POINTER;
+  if (SUCCEEDED(code) && cb->kind == ENVIRONMENT) {
     Callback *next = callback(web, CONTROLLER);
-    ok = next && SUCCEEDED(METHOD(object, 3, HWND, Callback *)(object, web->frame, next));
+    stage = "CreateCoreWebView2Controller";
+    code = next ? METHOD(object, 3, HWND, Callback *)(object, web->frame, next) : E_OUTOFMEMORY;
     if (next) callback_release(next);
-    if (ok) return S_OK;
-  } else if (ok) {
-    ok = configure(web, object);
-    if (ok) layout(web);
+    if (SUCCEEDED(code)) return S_OK;
+  } else if (SUCCEEDED(code)) {
+    stage = "controller configuration";
+    code = configure(web, object);
+    if (SUCCEEDED(code)) layout(web);
   }
-  web->failed = !ok;
-  if (!ok) notify(web, "WebView2 controller initialization failed");
+  web->failed = FAILED(code);
+  if (web->failed) {
+    fail_creation(stage, code);
+    notify(web, creation_error);
+  }
   PostMessageW(web->frame, DISPATCH, 0, 0);
   return S_OK;
 }
@@ -336,13 +360,19 @@ static BOOL CALLBACK load_runtime(PINIT_ONCE once_ptr, PVOID parameter, PVOID *c
   (void)once_ptr; (void)parameter; (void)context;
   HMODULE library = LoadLibraryExW(L"WebView2Loader.dll", NULL,
                                     LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-  if (!library) return FALSE;
+  if (!library) {
+    fail_creation("LoadLibraryExW(WebView2Loader.dll)", system_error());
+    return FALSE;
+  }
   factory = (Factory)GetProcAddress(library, "CreateCoreWebView2EnvironmentWithOptions");
   WNDCLASSW window_class = {0};
   window_class.hInstance = GetModuleHandleW(NULL);
   window_class.lpfnWndProc = window_proc;
   window_class.lpszClassName = class_name;
   if (factory && RegisterClassW(&window_class)) return TRUE;
+  fail_creation(factory ? "RegisterClassW" : "GetProcAddress",
+                factory ? system_error() : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND));
+  factory = NULL;
   FreeLibrary(library);
   return FALSE;
 }
@@ -353,26 +383,36 @@ SerenaNativeWeb *serena_web_create(int backend, uintptr_t display, uintptr_t par
                                    bool javascript, const char *agent,
                                    SerenaWebCallbacks callbacks) {
   (void)display;
-  if (backend != SERENA_WEB_WIN32 || !parent ||
-      GetWindowThreadProcessId((HWND)parent, NULL) != GetCurrentThreadId() ||
-      !serena_web_probe_windows()) return NULL;
+  creation_error[0] = 0;
+  if (backend != SERENA_WEB_WIN32 || !parent) return fail_creation("parent handle", E_INVALIDARG);
+  DWORD owner = GetWindowThreadProcessId((HWND)parent, NULL);
+  if (!owner) return fail_creation("GetWindowThreadProcessId", system_error());
+  if (owner != GetCurrentThreadId())
+    return fail_creation("window owner thread", RPC_E_WRONG_THREAD);
+  if (!serena_web_probe_windows()) return NULL;
   SerenaNativeWeb *web = calloc(1, sizeof(*web));
-  if (!web) return NULL;
+  if (!web) return fail_creation("allocation", E_OUTOFMEMORY);
   web->refs = 1;
   atomic_init(&web->closed, false);
   atomic_init(&web->placement, 0);
   web->agent = widen(agent);
   web->javascript = javascript;
-  if ((agent && !web->agent) || FAILED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED))) {
+  if (agent && !web->agent) {
     drop(web);
-    return NULL;
+    return fail_creation("user-agent conversion", E_INVALIDARG);
+  }
+  HRESULT apartment = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+  if (FAILED(apartment)) {
+    drop(web);
+    return fail_creation("CoInitializeEx(STA)", apartment);
   }
   HWND frame = CreateWindowExW(0, class_name, L"", WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
                                0, 0, 1, 1, (HWND)parent, NULL, GetModuleHandleW(NULL), web);
   if (!frame) {
+    HRESULT hr = system_error();
     if (!web->closed) CoUninitialize();
     drop(web);
-    return NULL;
+    return fail_creation("CreateWindowExW", hr);
   }
   web->callbacks = callbacks;
   Callback *cb = callback(web, ENVIRONMENT);
@@ -382,7 +422,7 @@ SerenaNativeWeb *serena_web_create(int backend, uintptr_t display, uintptr_t par
     web->callbacks.token = 0;
     DestroyWindow(frame);
     drop(web);
-    return NULL;
+    return fail_creation("CreateCoreWebView2EnvironmentWithOptions", hr);
   }
   return web;
 }
@@ -420,6 +460,36 @@ void serena_web_place(SerenaNativeWeb *web, int x, int y, int width, int height,
   SetWindowPos(web->frame, HWND_TOP, x, y, width, height, SWP_NOACTIVATE |
                (web->visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
   layout(web);
+}
+void serena_web_compose(SerenaNativeWeb *web, int width, int height,
+                         const SerenaWebBand *bands, size_t count) {
+  if (!web->frame || web->closed) return;
+  if (!count) {
+    SetWindowRgn(web->frame, NULL, TRUE);
+    return;
+  }
+  HRGN visible = CreateRectRgn(0, 0, width, height);
+  if (!visible) return;
+  for (size_t i = 0; i < count; ++i) {
+    const SerenaWebBand b = bands[i];
+    HRGN cutout = CreateRectRgn(b.x, b.y, b.x + b.width, b.y + b.height);
+    if (!cutout) continue;
+    CombineRgn(visible, visible, cutout, RGN_DIFF);
+    DeleteObject(cutout);
+  }
+  // On success, ownership passes to the window manager.
+  if (!SetWindowRgn(web->frame, visible, TRUE)) DeleteObject(visible);
+}
+bool serena_web_contains(SerenaNativeWeb *web, int x, int y) {
+  if (!web->frame || web->closed) return false;
+  RECT bounds;
+  if (!GetClientRect(web->frame, &bounds) || !PtInRect(&bounds, (POINT){x, y})) return false;
+  HRGN region = CreateRectRgn(0, 0, 0, 0);
+  if (!region) return false;
+  // GetWindowRgn returns ERROR when the window has its natural rectangular extent.
+  bool hit = GetWindowRgn(web->frame, region) == ERROR || PtInRegion(region, x, y);
+  DeleteObject(region);
+  return hit;
 }
 SerenaWebViewport serena_web_viewport(SerenaNativeWeb *web) {
   SerenaWebViewport result = {0};

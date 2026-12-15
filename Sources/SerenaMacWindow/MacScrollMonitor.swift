@@ -3,12 +3,17 @@
   package import SerenaCore
   package import SerenaHostSPI
   private import Synchronization
+  package import SerenaLayout
 
   /// Pure-Swift local `NSEvent` scroll-wheel monitor capturing native trackpad phases, momentum
   /// phases, and precise deltas into a bounded `Mutex` ring buffer with ARC-safe off-main teardown.
   @safe
   package final class MacScrollMonitor: MacScrollMonitorHandle, Sendable {
     private static let ringCapacity: Int = 256
+    private static let pointerEvents: NSEvent.EventTypeMask = [
+      .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .rightMouseUp,
+      .otherMouseUp, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .mouseMoved,
+    ]
 
     private struct RingStorage: Sendable {
       var ring: [MacInputSample]
@@ -31,23 +36,74 @@
     private final class SharedState: Sendable {
       let storage: Mutex<RingStorage>
       let windowRef: WeakWindowBox
+      let input: MacNativeSurfaceInput
+      let orderedInput: (@Sendable (MacInputSample) -> Bool)?
+      let chrome: FrontChromeOverlay
 
-      init(windowRef: WeakWindowBox, wake: @escaping @Sendable () -> Void) {
+      @MainActor
+      init(
+        windowRef: WeakWindowBox, wake: @escaping @Sendable () -> Void,
+        orderedInput: (@Sendable (MacInputSample) -> Bool)?
+      ) {
+        self.orderedInput = orderedInput
         self.windowRef = windowRef
+        self.chrome = FrontChromeOverlay(frame: .zero)
+        self.input = MacNativeSurfaceInput()
         self.storage = Mutex(RingStorage(wake: wake))
       }
 
       @MainActor
-      func recordEvent(_ event: NSEvent) {
-        // A flags-only event may be dispatched without a window by AppKit.
-        let keyWindow = event.type == .flagsChanged ? NSApp?.keyWindow : nil
-        guard let eventWindow = event.window ?? keyWindow,
-          let targetWindow = windowRef.window,
-          eventWindow === targetWindow
-        else {
-          return
+      func checkFocus() {
+        guard let window = windowRef.window else { return }
+        let previous = input.hasFocusedChild
+        _ = input.refreshFocus(in: window)
+        if input.hasFocusedChild != previous {
+          append(input.hasFocusedChild ? .childFocused : .childResigned)
         }
-        let native = MacScrollMonitor.extractSample(from: event, in: eventWindow)
+      }
+
+      @MainActor
+      @discardableResult
+      func recordEvent(_ event: NSEvent, inactive: Bool = false) -> NSEvent? {
+        let key = event.type == .keyDown || event.type == .keyUp
+        let fallback = key || event.type == .flagsChanged ? NSApp?.keyWindow : nil
+        guard let window = event.window ?? fallback, windowRef.window === window
+        else { return event }
+        if key {
+          checkFocus()
+          let flags = KeyModifiers(rawValue: MacScrollMonitor.mapModifiers(event.modifierFlags))
+          let handled = input.intercept(event, in: window, modifiers: flags, emit: append)
+          return handled ? nil : event
+        }
+        let mask = NSEvent.EventTypeMask(rawValue: 1 << event.type.rawValue)
+        if !inactive && MacScrollMonitor.pointerEvents.contains(mask) {
+          let flags = KeyModifiers(rawValue: MacScrollMonitor.mapModifiers(event.modifierFlags))
+          checkFocus()
+          let hadFocus = input.hasFocusedChild
+          let pointer = input.chromePointer(event, in: window, modifiers: flags)
+          if hadFocus && !input.hasFocusedChild { append(.childResigned) }
+          if let pointer {
+            append(.pointer(pointer))
+            return nil
+          }
+          return event
+        }
+        let native = MacScrollMonitor.extractSample(from: event, in: window)
+        if case .scroll(let sample) = native {
+          switch input.route(event, sample: sample, in: window) {
+          case .child: return event
+          case .undecided: return nil
+          case .parent:
+            append(native)
+            return input.placements.isEmpty ? event : nil
+          }
+        }
+        append(native)
+        return event
+      }
+
+      func append(_ native: MacInputSample) {
+        if orderedInput?(native) == true { return }
         let wakeToCall: (@Sendable () -> Void)? = storage.withLock { current in
           guard !current.isUninstalled else { return nil }
           var sample = native
@@ -86,6 +142,7 @@
     package static func install(
       window: NativeSurfaceHandle,
       drawsWhileInactive: Bool = false,
+      orderedInput: (@Sendable (MacInputSample) -> Bool)? = nil,
       wake: @escaping @Sendable () -> Void
     ) -> MacScrollMonitor? {
       MacThread0Trampoline.runIfMainThread {
@@ -93,24 +150,24 @@
           return nil
         }
         UserDefaults.standard.register(defaults: ["AppleMomentumScrollSupported": true])
-        let shared = SharedState(windowRef: WeakWindowBox(nsWindow), wake: wake)
+        let shared = SharedState(
+          windowRef: WeakWindowBox(nsWindow), wake: wake, orderedInput: orderedInput)
         guard
           let rawToken = NSEvent.addLocalMonitorForEvents(
-            matching: [.scrollWheel, .flagsChanged, .magnify],
+            matching: [.scrollWheel, .flagsChanged, .magnify, .keyDown, .keyUp, pointerEvents],
             handler: { event in
-              MainActor.assumeIsolated {
-                shared.recordEvent(event)
-              }
-              return event
+              let deliver = MainActor.assumeIsolated { shared.recordEvent(event) != nil }
+              return deliver ? event : nil
             }
           )
         else {
           return nil
         }
         let tokenBox = EventMonitorTokenBox(rawToken)
+        shared.input.observe(nsWindow) { [weak shared] in shared?.checkFocus() }
         if drawsWhileInactive, let content = nsWindow.contentView {
           let tracker = InactivePointerTracker(view: content) { [weak shared] event in
-            shared?.recordEvent(event)
+            _ = shared?.recordEvent(event, inactive: true)
           }
           tokenBox.removeTracker = { tracker.remove() }
         }
@@ -119,9 +176,43 @@
       } ?? nil
     }
 
+    package var frontChromeLayer: NativeSurfaceHandle? {
+      MacThread0Trampoline.runIfMainThread { state.chrome.handle }
+    }
+
+    package func presentChrome(_ regions: [FrontChromeRegion]) {
+      MacThread0Trampoline.performOnMainThread { [weak state] in
+        guard let state, let content = state.windowRef.window?.contentView else { return }
+        state.chrome.apply(regions, to: content)
+      }
+    }
+
+    package func configureSurfaces(_ placements: [NativeSurfacePlacement]) {
+      _ = MacThread0Trampoline.runIfMainThread {
+        state.input.placements = placements
+        if let content = state.windowRef.window?.contentView {
+          state.chrome.ensureOnTop(in: content)
+        }
+        state.checkFocus()
+      }
+    }
+
+    package func matchShortcuts(_ matches: (@Sendable (KeyEvent) -> Bool)?) {
+      _ = MacThread0Trampoline.runIfMainThread { state.input.matches = matches }
+    }
+
+    package func refreshChildFocus() {
+      _ = MacThread0Trampoline.runIfMainThread { state.checkFocus() }
+    }
+
+    package var hasFocusedChild: Bool {
+      MacThread0Trampoline.runIfMainThread { state.input.hasFocusedChild } ?? false
+    }
+
     /// Drains up to `maxCount` buffered scroll samples in FIFO order.
     package func drainSamples(maxCount: Int) -> [MacInputSample] {
       guard maxCount > 0 else { return [] }
+      _ = MacThread0Trampoline.runIfMainThread { state.checkFocus() }
       return state.storage.withLock { current in
         guard !current.isUninstalled, current.count > 0 else { return [] }
         let toCopy = min(current.count, maxCount)
@@ -153,7 +244,11 @@
         return existing
       }
       let windowBox = state.windowRef
+      let input = state.input
+      let chrome = state.chrome
       MacThread0Trampoline.performOnMainThread {
+        input.uninstall()
+        chrome.removeFromSuperview()
         windowBox.window = nil
         token?.remove()
       }

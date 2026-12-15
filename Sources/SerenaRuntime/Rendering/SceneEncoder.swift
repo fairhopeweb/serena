@@ -9,6 +9,7 @@ import SerenaRender
 internal final class SceneEncoder {
   private static let maxEmitDepth = 256
 
+  internal let chrome = FrontChromePass()
   internal var instanceBuffer = UniqueArray<GPUInstance>(capacity: 128)
   internal let gradientEmitter = GradientEmitter()
   internal let effectEmitter = EffectEmitter()
@@ -18,7 +19,7 @@ internal final class SceneEncoder {
   private var scrollOriginsScratch: [(id: NodeID, originY: Float)] = []
   private var deferredScreenTravelScratch: [DeferredScreenTravelEntry] = []
 
-  internal var effectPayloads: [GPUEffectPayload] { effectEmitter.payloadsScratch }
+  internal var effects: EffectFrame { effectEmitter.effects }
   internal var animatingInlineText = false
   internal var hasCaret = false
   internal var caretVisible = true
@@ -40,6 +41,7 @@ internal final class SceneEncoder {
     traceNodes: inout [PresentedNode]
   ) {
     instanceBuffer.removeAll()
+    chrome.begin()
     effectEmitter.beginFrame()
     animatingInlineText = false
     hasCaret = false
@@ -82,6 +84,7 @@ internal final class SceneEncoder {
       swap(&state.activePath, &activePathScratch)
       swap(&state.scrollOrigins, &scrollOriginsScratch)
       swap(&state.deferredScreenTravel, &deferredScreenTravelScratch)
+      appendChrome(state: &state)
       swap(&state.hits, &hits)
       swap(&state.traceNodes, &traceNodes)
     }
@@ -166,6 +169,7 @@ internal final class SceneEncoder {
         emitDeferredFocusRingAndFinish(
           finished, sceneTree: sceneTree, motionScene: motionScene, scroll: scroll, state: &state
         )
+        if chrome.activeRoot != nil { finishChrome(node: finished.payload.nodeID, state: &state) }
       }
     }
   }
@@ -226,7 +230,10 @@ internal final class SceneEncoder {
     else {
       return nil
     }
-    return emitAndBuildFrame(
+    if payload.visual.isFrontChrome {
+      startChrome(node: nodeID, transform: transformInfo, state: &state)
+    }
+    let frame = emitAndBuildFrame(
       nodeID: nodeID, payload: payload, presented: presented, fromMotionScene: fromMotionScene,
       rect: rect, stickyDeltaY: stickyDeltaY, ownOffset: ownOffset, context: effectiveContext,
       transformInfo: transformInfo, opacity: opacity, canPaint: canPaint,
@@ -234,6 +241,8 @@ internal final class SceneEncoder {
       isEnteringInteractive: isEnteringInteractive, depth: depth,
       sceneTree: sceneTree, scroll: scroll, state: &state
     )
+    if frame == nil, chrome.activeRoot != nil { finishChrome(node: nodeID, state: &state) }
+    return frame
   }
 
   private func emitAndBuildFrame(
@@ -260,11 +269,12 @@ internal final class SceneEncoder {
       !state.exitingByParent.isEmpty && !(state.exitingByParent[nodeID]?.isEmpty ?? true)
     let hasChildren = !payload.childIDs.isEmpty || hasExitingChildren
     let hasMasks = !payload.maskChildIDs.isEmpty
+    var layerIndex = 0
     let (openedLayer, clipState, drawOpacity): (Bool, NodeClipState, Float)
     if canPaint {
       (openedLayer, clipState, drawOpacity) = emitSelfAndRecordHit(
         payload: payload, presented: presented, rect: rect, hasChildren: hasChildren,
-        context: context, transformInfo: transformInfo, opacity: opacity,
+        context: context, transformInfo: transformInfo, opacity: opacity, layerIndex: &layerIndex,
         isNodeExiting: isNodeExiting, allowsHitTesting: allowsHitTesting, state: &state
       )
     } else if let hitClip = emitHitOnlySelf(
@@ -279,7 +289,7 @@ internal final class SceneEncoder {
     if !hasChildren && !hasMasks && !openedLayer && !isScrollContainer {
       return nil
     }
-    return buildEmitFrame(
+    var frame = buildEmitFrame(
       payload: payload, presented: presented, fromMotionScene: fromMotionScene, rect: rect,
       stickyDeltaY: stickyDeltaY, ownOffset: ownOffset, context: context,
       transformInfo: transformInfo, clipState: clipState, drawOpacity: drawOpacity,
@@ -288,6 +298,8 @@ internal final class SceneEncoder {
       isScrollContainer: isScrollContainer, depth: depth,
       sceneTree: sceneTree, scroll: scroll, state: &state
     )
+    frame.layerIndex = layerIndex
+    return frame
   }
 }
 
@@ -326,6 +338,7 @@ extension SceneEncoder {
     context: EmitContext,
     transformInfo: NodeTransformInfo,
     opacity: Float,
+    layerIndex: inout Int,
     isNodeExiting: Bool,
     allowsHitTesting: Bool,
     state: inout EncodeState
@@ -336,7 +349,18 @@ extension SceneEncoder {
     let selfStartIdx = instanceBuffer.count
     let clipPx = SceneClipResolver.scaledClip(context.clipPt, scale: scale)
     let clipFade = context.clipFade.packed(for: clipPx)
-    if let eff = payload.visual.effectSpec, eff.kind == .liquidGlass || eff.phase == .backdrop {
+    if chrome.activeRoot != nil
+      && collectChrome(
+        payload: payload, rect: rect, context: context, transform: transformInfo,
+        radius: abs(radiiPx.x) / scale,
+        opacity: opacity, allowsHitTesting: allowsHitTesting && !isNodeExiting,
+        blur: Double(presented.backdropBlur)
+      )
+    {
+      // The window compositor draws the material below this subtree.
+    } else if let eff = payload.visual.effectSpec,
+      eff.kind == .liquidGlass || eff.phase == .backdrop
+    {
       effectEmitter.emitIfNeeded(
         visual: payload.visual, presented: presented, rect: rect, rectPx: rectPx,
         radiiPx: radiiPx, clipPx: clipPx, clipFade: clipFade, opacity: opacity,
@@ -353,6 +377,7 @@ extension SceneEncoder {
       payload: payload, rect: rect, rectPx: rectPx, radiiPx: radiiPx,
       parentClipPx: clipPx, context: context, scale: scale
     )
+    layerIndex = instanceBuffer.count
     let openedLayer = beginLayerIfNeeded(
       payload: payload, presented: presented, hasChildren: hasChildren,
       needsClipLayer: needsClipLayer, transformInfo: transformInfo,
@@ -484,6 +509,7 @@ extension SceneEncoder {
     state.deferredScreenTravel.removeAll(keepingCapacity: true)
     let scale = state.scale
     for entry in pendingTravel {
+      let start = instanceBuffer.count
       for layer in entry.ancestorVisualTransforms {
         instanceBuffer.append(
           GPUInstance.layerBegin(
@@ -495,6 +521,7 @@ extension SceneEncoder {
           )
         )
       }
+      chrome.travelLayers = start..<instanceBuffer.count
       let travelCtx = EmitContext(
         inheritedOffset: entry.inheritedOffset,
         ancestorExitDelta: entry.ancestorExitDelta,
@@ -512,6 +539,7 @@ extension SceneEncoder {
         nodeID: entry.nodeID, context: travelCtx, depth: 0,
         sceneTree: sceneTree, motionScene: motionScene, scroll: scroll, state: &state
       )
+      chrome.travelLayers = 0..<0
       for _ in entry.ancestorVisualTransforms {
         instanceBuffer.append(GPUInstance.layerEnd())
       }

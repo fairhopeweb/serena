@@ -268,8 +268,25 @@ extension ShadersWGSL {
       );
     }
 
-    fn image_texel(t: vec2<i32>, premultiplied: bool, display_p3: bool) -> vec4<f32> {
+    fn image_texel(t: vec2<i32>, flags: u32) -> vec4<f32> {
+      let premultiplied = (flags & 1u) != 0u;
+      let display_p3 = (flags & 8u) != 0u;
       let c = textureLoad(images, t, 0);
+      if ((flags & 64u) != 0u) {
+        if (c.a <= 0.0) { return vec4<f32>(0.0); }
+        let encoded = (flags & 16u) != 0u;
+        var v = c.rgb;
+        if ((flags & 32u) != 0u) { v = srgb_encode(v); }
+        if (premultiplied) { v = v / c.a; }
+        if (encoded && g.flags.x <= 0.5) {
+          v = clamp(v, vec3<f32>(0.0), vec3<f32>(1.0));
+          let hi = pow((v + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
+          v = select(hi, v / 12.92, v <= vec3<f32>(0.04045));
+        } else if (!encoded && g.flags.x > 0.5) {
+          v = srgb_encode(v);
+        }
+        return vec4<f32>(v * c.a, c.a);
+      }
       if (g.flags.x > 0.5) {
         if (c.a <= 0.0) { return vec4<f32>(0.0); }
         let lin = select(c.rgb, c.rgb / c.a, premultiplied);

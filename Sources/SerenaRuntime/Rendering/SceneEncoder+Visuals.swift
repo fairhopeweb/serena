@@ -40,8 +40,8 @@ extension SceneEncoder {
       clipPx: clipPx, clipFade: selfFade, opacity: opacity, scale: scale, deferBorder: deferBorder
     )
     if let resolvedImage = payload.resolvedImage {
-      SceneClipResolver.emitNodeImage(
-        resolvedImage, rectPx: rectPx, radiiPx: radiiPx,
+      resolvedImage.emit(
+        rectPx: rectPx, radiiPx: radiiPx,
         clipPx: clipPx, clipFade: selfFade, opacity: opacity, into: &instanceBuffer
       )
     }

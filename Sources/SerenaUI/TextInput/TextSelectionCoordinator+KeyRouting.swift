@@ -183,7 +183,7 @@ internal struct KeyboardRouter {
 
   private func dispatchWindowKey(_ key: KeyEvent, priority: WindowKeyPriority) -> Bool {
     tables.visitWindowInput(session: session, subtreeCache: subtreeCache) { handlers in
-      handlers.keys.contains { $0.0 == priority && $0.1(key) }
+      handlers.keys.contains { $0.handle(key, priority: priority) }
     }
   }
 

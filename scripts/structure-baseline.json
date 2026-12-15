@@ -172,9 +172,6 @@
     "family TilePlanner" : 2,
     "family TiledRasterizer" : 2
   },
-  "Sources/SerenaRef/UberSDFTextures.swift" : {
-    "extension UberSDF" : 407
-  },
   "Sources/SerenaRender" : {
     "family DeflateCodec" : 2,
     "family GPUInstance" : 2,
@@ -285,9 +282,6 @@
   },
   "Sources/SerenaUI/NativeSurfaces" : {
     "family NativeSurfaceView" : 2
-  },
-  "Sources/SerenaUI/NativeSurfaces/NativeSurfaceHostState+Placement.swift" : {
-    "extension NativeSurfaceHostState" : 453
   },
   "Sources/SerenaUI/Navigation" : {
     "family NavigationSplitView" : 2,

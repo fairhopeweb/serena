@@ -289,7 +289,7 @@ extension SerenaAppHost {
     let materializedRoot = loweredRoot.materializeDescriptor(
       canSkipSubtree: forPipeline ? { sessionRef.canReuseSubtree(nodeID: $0, token: $1) } : nil
     )
-    let sceneCommit = buildSessionSceneCommit(
+    var sceneCommit = buildSessionSceneCommit(
       root: materializedRoot, at: resolvedTime, forPipeline: forPipeline,
       isScrollRemount: isScrollRemount,
       commitExitAnimation: activeTransaction?.resolvedSpec(
@@ -308,6 +308,7 @@ extension SerenaAppHost {
       liveNodeIDs: liveNodeIDs, loweredRoot: loweredRoot, loweredResult: loweredResult,
       matchedEntries: matchedEntries, matchedFollowerLinks: matchedFollowerLinks
     )
+    sceneCommit.hasNativeChildren = nativeSurfacePlacements.contains { $0.isEffectivelyVisible }
     if forPipeline { resyncRoot = loweredRoot }
     return sceneCommit
   }
@@ -424,7 +425,8 @@ extension SerenaAppHost {
     }
     let fullRoot =
       loweredRoot?.materializeDescriptor(canSkipSubtree: nil) ?? NodeDescriptor(id: NodeID(1))
-    let fullCommit = session.buildFullResyncCommit(root: fullRoot)
+    var fullCommit = session.buildFullResyncCommit(root: fullRoot)
+    fullCommit.hasNativeChildren = nativeSurfacePlacements.contains { $0.isEffectivelyVisible }
     let fullID = fullCommit.commitID
     lastCommitKind = fullCommit.kind
     await session.pipeline.apply(fullCommit)

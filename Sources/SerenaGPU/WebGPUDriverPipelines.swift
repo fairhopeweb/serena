@@ -54,7 +54,7 @@ internal final class WebGPUPipelineCache {
   private var presentBlitPipelines: [UInt32: RenderPipelineHandle] = [:]
   private var clearColorPipeline: RenderPipelineHandle?
   private var effectPipeline: RenderPipelineHandle?
-  private var customEffectPipelines: [String: RenderPipelineHandle] = [:]
+  private var customEffectPipelines: [UInt64: RenderPipelineHandle] = [:]
 
   init(context: WebGPUContext) throws(SerenaGPUError) {
     var sampler: SamplerHandle?
@@ -438,15 +438,14 @@ extension WebGPUPipelineCache {
   }
 
   func customEffect(
-    shaderID: UInt32,
+    key: UInt64,
     wgslBody: String
   ) throws(SerenaGPUError) -> RenderPipelineHandle {
-    let key = "customEffect.\(shaderID):\(wgslBody)"
     if let existing = customEffectPipelines[key] { return existing }
     let wgsl = ShadersWGSL.customEffectWGSL(body: wgslBody)
-    let mod = try shaderModule(key: key, wgsl: wgsl)
+    let mod = try shaderModule(key: "customEffect.\(key)", wgsl: wgsl)
     let pipe = try buildFullscreenPipeline(
-      label: "serena.pipe.customEffect.\(shaderID)",
+      label: "serena.pipe.customEffect.\(key)",
       layout: effectLayout,
       module: mod,
       fragmentEntry: "fs",

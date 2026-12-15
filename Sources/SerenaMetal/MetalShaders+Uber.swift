@@ -212,23 +212,7 @@ extension MetalShaders {
       );
     }
 
-    inline float4 image_texel(
-      texture2d<float> image_tex,
-      constant GlobalsUniform &g,
-      int2 t,
-      bool premultiplied,
-      bool display_p3
-    ) {
-      float4 c = safe_read_f(image_tex, t);
-      if (g.flags.x > 0.5f) {
-        if (c.a <= 0.0f) { return float4(0.0f); }
-        float3 lin = premultiplied ? (c.rgb / c.a) : c.rgb;
-        float3 srgb_lin = display_p3 ? p3_to_srgb_linear(lin) : lin;
-        return float4(srgb_encode(srgb_lin) * c.a, c.a);
-      }
-      if (premultiplied) { return c; }
-      return float4(c.rgb * c.a, c.a);
-    }
+    \#(imageTexelMSL)
 
     inline int wrap_texel(int k, int n, uint mode) {
       if (n <= 0) { return 0; }
@@ -342,6 +326,44 @@ extension MetalShaders {
     inline float4 layer_texel(texture2d<float> image_tex, int2 t, float2 size, bool clamp_unit) {
       if (any(t < int2(0)) || any(t >= int2(size))) { return float4(0.0f); }
       return layer_load(image_tex, t, clamp_unit);
+    }
+    """#
+}
+
+extension MetalShaders {
+  private static let imageTexelMSL = #"""
+    inline float4 image_texel(
+      texture2d<float> image_tex,
+      constant GlobalsUniform &g,
+      int2 t,
+      uint flags
+    ) {
+      bool premultiplied = (flags & 1u) != 0u;
+      bool display_p3 = (flags & 8u) != 0u;
+      float4 c = safe_read_f(image_tex, t);
+      // Convert each tap before interpolation to avoid transparent color fringes.
+      if ((flags & 64u) != 0u) {
+        if (c.a <= 0.0f) { return float4(0.0f); }
+        bool encoded = (flags & 16u) != 0u;
+        float3 v = (flags & 32u) != 0u ? srgb_encode(c.rgb) : c.rgb;
+        if (premultiplied) { v /= c.a; }
+        if (encoded && g.flags.x <= 0.5f) {
+          v = clamp(v, float3(0.0f), float3(1.0f));
+          float3 hi = safe_pow3((v + 0.055f) / 1.055f, float3(2.4f));
+          v = select(hi, v / 12.92f, v <= float3(0.04045f));
+        } else if (!encoded && g.flags.x > 0.5f) {
+          v = srgb_encode(v);
+        }
+        return float4(v * c.a, c.a);
+      }
+      if (g.flags.x > 0.5f) {
+        if (c.a <= 0.0f) { return float4(0.0f); }
+        float3 lin = premultiplied ? (c.rgb / c.a) : c.rgb;
+        float3 srgb_lin = display_p3 ? p3_to_srgb_linear(lin) : lin;
+        return float4(srgb_encode(srgb_lin) * c.a, c.a);
+      }
+      if (premultiplied) { return c; }
+      return float4(c.rgb * c.a, c.a);
     }
     """#
 }

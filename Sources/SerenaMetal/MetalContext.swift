@@ -41,11 +41,13 @@ internal struct MetalSampler: Sendable {
 /// FNV-1a-64 hash, UTF-8 byte count, and exact MSL source text.
 internal struct MetalLibraryCacheKey: Hashable, Sendable {
   let registryID: UInt64
+  let safeMath: Bool
   let sourceHash: UInt64
   let sourceByteCount: Int
   let source: String
 
-  init(registryID: UInt64, source: String, precomputedHash: UInt64? = nil) {
+  init(registryID: UInt64, source: String, precomputedHash: UInt64? = nil, safeMath: Bool = false) {
+    self.safeMath = safeMath
     self.registryID = registryID
     self.sourceHash = precomputedHash ?? Self.fnv1a64(source)
     self.sourceByteCount = source.utf8.count
@@ -54,6 +56,7 @@ internal struct MetalLibraryCacheKey: Hashable, Sendable {
 
   static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.registryID == rhs.registryID
+      && lhs.safeMath == rhs.safeMath
       && lhs.sourceHash == rhs.sourceHash
       && lhs.sourceByteCount == rhs.sourceByteCount
       && lhs.source == rhs.source
@@ -61,6 +64,7 @@ internal struct MetalLibraryCacheKey: Hashable, Sendable {
 
   func hash(into hasher: inout Hasher) {
     hasher.combine(registryID)
+    hasher.combine(safeMath)
     hasher.combine(sourceHash)
     hasher.combine(sourceByteCount)
   }
@@ -131,13 +135,13 @@ internal final class MetalLibraryCache: Sendable {
       device: any MTLDevice,
       source: String,
       shaderName: String = "unifiedMSL",
-      precomputedHash: UInt64? = nil
+      precomputedHash: UInt64? = nil, safeMath: Bool = false
     ) throws(SerenaGPUError) -> any MTLLibrary {
       try libraryWithCacheStatus(
         device: device,
         source: source,
         shaderName: shaderName,
-        precomputedHash: precomputedHash
+        precomputedHash: precomputedHash, safeMath: safeMath
       ).library
     }
 
@@ -145,17 +149,18 @@ internal final class MetalLibraryCache: Sendable {
       device: any MTLDevice,
       source: String,
       shaderName: String = "unifiedMSL",
-      precomputedHash: UInt64? = nil
+      precomputedHash: UInt64? = nil, safeMath: Bool = false
     ) throws(SerenaGPUError) -> (library: any MTLLibrary, fromCache: Bool) {
       let key = MetalLibraryCacheKey(
         registryID: device.registryID,
         source: source,
-        precomputedHash: precomputedHash
+        precomputedHash: precomputedHash, safeMath: safeMath
       )
       if let cached = lookup(key) {
         return (cached, true)
       }
-      let compiled = try Self.compileMSL(device: device, source: source, shaderName: shaderName)
+      let compiled = try Self.compileMSL(
+        device: device, source: source, shaderName: shaderName, safeMath: safeMath)
       let outcome = insertOrReuseWithHit(key: key, compiled: compiled)
       return (outcome.library, outcome.hitExisting)
     }
@@ -190,10 +195,10 @@ internal final class MetalLibraryCache: Sendable {
     static func compileMSL(
       device: any MTLDevice,
       source: String,
-      shaderName: String
+      shaderName: String, safeMath: Bool = false
     ) throws(SerenaGPUError) -> any MTLLibrary {
       let options = MTLCompileOptions()
-      options.mathMode = .fast
+      options.mathMode = safeMath ? .safe : .fast
       options.optimizationLevel = .default
       do {
         return try device.makeLibrary(source: source, options: options)
@@ -313,8 +318,7 @@ package final class MetalContext: Sendable {
       guard let commandQueue = device.makeCommandQueue() else {
         throw .hardwareUnavailable("Failed to create MTLCommandQueue")
       }
-      let maxTex =
-        (device.supportsFamily(.apple3) || device.supportsFamily(.metal3)) ? 16_384 : 8_192
+      let maxTex = Self.maxTextureDimension2D(on: device)
       let info = WebGPUAdapterInfo(
         backendKind: .metalNative,
         name: device.name,

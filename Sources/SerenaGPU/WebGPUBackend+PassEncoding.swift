@@ -104,11 +104,11 @@ extension SerenaGPUBackend {
     against reference: inout SerenaRefBackend,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    effectPayloads: [GPUEffectPayload] = [],
+    effects: EffectFrame = [],
     channelTolerance: UInt8 = 0
   ) throws(SerenaGPUError) -> PixelDiff {
-    try submit(globals: globals, instances: instances, effectPayloads: effectPayloads)
-    reference.submit(globals: globals, instances: instances, effectPayloads: effectPayloads)
+    try submit(globals: globals, instances: instances, effects: effects)
+    reference.submit(globals: globals, instances: instances, effects: effects)
     return PixelDiff.compare(framebuffer, reference.framebuffer, channelTolerance: channelTolerance)
   }
 
@@ -117,7 +117,7 @@ extension SerenaGPUBackend {
   package func readbackSurfaceFrame(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    effectPayloads: [GPUEffectPayload]
+    effects: EffectFrame
   ) throws(SerenaGPUError) {
     guard let width = Int(exactly: globals.viewport.x),
       let height = Int(exactly: globals.viewport.y),
@@ -134,12 +134,12 @@ extension SerenaGPUBackend {
     case .webGPU(let renderer):
       try readback(
         renderer, width: width, height: height, globals: globals, instances: instances,
-        effectPayloads: effectPayloads, layerPlan: layers, keptDraw: .whole(reason: .invalidated))
+        effects: effects, layerPlan: layers, keptDraw: .whole(reason: .invalidated))
     #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
       case .metal(let renderer):
         try readback(
           renderer, width: width, height: height, globals: globals, instances: instances,
-          effectPayloads: effectPayloads, layerPlan: layers, keptDraw: .whole(reason: .invalidated))
+          effects: effects, layerPlan: layers, keptDraw: .whole(reason: .invalidated))
     #endif
     case nil:
       throw .hardwareUnavailable("Surface readback requires a live renderer")
@@ -149,14 +149,14 @@ extension SerenaGPUBackend {
   internal func readback(
     _ renderer: some GPUHardwareRenderer,
     width: Int, height: Int, globals: GlobalsUniform, instances: Span<GPUInstance>,
-    effectPayloads: [GPUEffectPayload], layerPlan: LayerFramePlan, keptDraw: KeptDraw
+    effects: EffectFrame, layerPlan: LayerFramePlan, keptDraw: KeptDraw
   ) throws(SerenaGPUError) {
     currentFramebuffer = try renderer.renderOffscreen(
       width: width, height: height, clearColor: referenceBackend.clearColor,
       globals: globals, instances: instances, layerPlan: layerPlan,
       retainedLayerIDs: layerPlanner.residentIDs, keptDraw: keptDraw,
       variant: shaderVariantState.activeVariant, pinnedEnabled: pinnedPipelinesEnabled,
-      effectPayloads: effectPayloads)
+      effects: effects)
     hasCurrentFramebuffer = true
     offscreenReadbackPending = false
   }
@@ -166,19 +166,19 @@ extension SerenaGPUBackend {
     to surface: borrowing GPUSurfaceTarget,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    effectPayloads: [GPUEffectPayload] = []
+    effects: EffectFrame = []
   ) throws(SerenaGPUError) -> SurfaceFrameStatus {
     lastSubmitTimings = .zero
     switch hardwareRenderer {
     case .webGPU(let renderer):
       return try presentToSurface(
         surface.handle, renderer: renderer, globals: globals, instances: instances,
-        effectPayloads: effectPayloads)
+        effects: effects)
     #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
       case .metal(let renderer):
         return try presentToSurface(
           surface.handle, renderer: renderer, globals: globals, instances: instances,
-          effectPayloads: effectPayloads)
+          effects: effects)
     #endif
     case nil:
       throw .hardwareUnavailable("Real GPU device is required for surface presentation")
@@ -190,7 +190,7 @@ extension SerenaGPUBackend {
     renderer: some GPUHardwareRenderer,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    effectPayloads: [GPUEffectPayload]
+    effects: EffectFrame
   ) throws(SerenaGPUError) -> SurfaceFrameStatus {
     guard renderer.acceptsSurface(handle) else {
       throw .surfaceError("GPUSurfaceTarget does not match the active SerenaGPUBackend")
@@ -220,7 +220,7 @@ extension SerenaGPUBackend {
         keptDraw: plan.keptDraw,
         variant: shaderVariantState.activeVariant,
         pinnedEnabled: pinnedPipelinesEnabled,
-        effectPayloads: effectPayloads
+        effects: effects
       )
       recordHardwareSubmission(renderer.lastSubmitTimings)
       if status == .skippedOccluded || status == .needsReconfigure {
