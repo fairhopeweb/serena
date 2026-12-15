@@ -145,7 +145,7 @@ struct SerenaGPUMetalBridgeTests {
     #expect(hwExplicit.adapterInfo.libraryPath == "<native:Metal>")
 
     let pipelines = try hwExplicit.validateAllWGSLShaders()
-    #expect(pipelines.count == (hwExplicit.adapterInfo.supportsDualSourceBlending ? 19 : 18))
+    #expect(pipelines.count == (hwExplicit.adapterInfo.supportsDualSourceBlending ? 20 : 19))
     #expect(pipelines.contains("effect"))
     #expect(pipelines.contains("uber.classic.sourceOver"))
     #expect(pipelines.contains("uber.windfoil.sourceOver"))

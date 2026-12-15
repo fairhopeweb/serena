@@ -12,15 +12,48 @@ internal enum PathFill {
   private static let maxVisits = 1_048_576
   private static let maxTriangles = 32_768
 
+  /// Shared only while lowering one periodic stroke. A complete mesh bank costs at
+  /// most twice the single-stroke limits, even for repeated overdraw with little output.
+  final class DashBudget {
+    var steps = 2 * PathStroke.maxDashSteps
+    var points = 2 * PathStroke.maxOutlinePoints
+    var checks = 2 * maxPairChecks
+    var visits = 2 * maxVisits
+    var failed = false
+  }
+
+  enum Operation {
+    case fill, union, subtract, intersect
+
+    func contains(_ winding: SIMD2<Int32>, evenOdd: Bool) -> Bool {
+      let a = evenOdd ? winding.x & 1 != 0 : winding.x != 0
+      let b = evenOdd ? winding.y & 1 != 0 : winding.y != 0
+      switch self {
+      case .fill: return a
+      case .union: return a || b
+      case .subtract: return a && !b
+      case .intersect: return a && b
+      }
+    }
+  }
+
+  // One grid point is smaller than a Float ULP at 256 pt. Keep the input of ordinary
+  // fills unquantized, including triangles only a single ULP wide.
+  private static func snapped(_ x: Double) -> Double {
+    (x * 65_536).rounded() / 65_536
+  }
+
   private struct Edge {
     let a: SIMD2<Double>
     let b: SIMD2<Double>
-    let winding: Int
+    var winding: SIMD2<Int32>
 
-    init(_ p: SIMD2<Float>, _ q: SIMD2<Float>) {
+    init(_ p: SIMD2<Float>, _ q: SIMD2<Float>, operand: Int) {
       a = SIMD2<Double>(p.y < q.y ? p : q)
       b = SIMD2<Double>(p.y < q.y ? q : p)
-      winding = p.y < q.y ? 1 : -1
+      var delta = SIMD2<Int32>.zero
+      delta[operand] = p.y < q.y ? 1 : -1
+      winding = delta
     }
 
     func x(_ y: Double) -> Double {
@@ -49,42 +82,97 @@ internal enum PathFill {
     var order: Double { Double(top) + Double(bottom) }
   }
 
-  private struct Base {
+  struct Base {
     let left: Float
     let right: Float
     let y: Float
   }
 
-  private struct Trapezoid {
+  struct Trapezoid {
     let top: Base
     var bottom: Base
+    let leftID: Int
     let rightID: Int
   }
 
   static func triangles(
-    _ contours: [PathTessellator.FlattenedSubpath], style: FillStyle, color: Color
+    _ contours: [PathTessellator.FlattenedSubpath], style: FillStyle, color: Color,
+    clippingTo edges: SIMD4<Float>? = nil, budget: DashBudget? = nil
   ) -> [CanvasPrimitive] {
-    var edges: [Edge] = []
-    for contour in contours where contour.points.count >= 3 {
-      // Closing is implicit for fills only. Horizontal segments never cross a scanline.
-      guard var previous = contour.points.last else { continue }
-      for point in contour.points {
-        if point.y != previous.y { edges.append(Edge(previous, point)) }
-        previous = point
-      }
+    let cells: [Trapezoid]
+    if let e = edges {
+      let box = [SIMD2(e.x, e.y), SIMD2(e.z, e.y), SIMD2(e.z, e.w), SIMD2(e.x, e.w)]
+      cells = arrangement(
+        contours, [.init(points: box, isClosed: true)], operation: .intersect,
+        evenOdd: style.isEOFilled)
+    } else {
+      cells = arrangement(contours, [], operation: .fill, evenOdd: style.isEOFilled, budget: budget)
     }
-    edges.sort { $0.a.y < $1.a.y }
-    guard !edges.isEmpty, let events = heights(edges),
-      let cells = sweep(edges, events, evenOdd: style.isEOFilled)
-    else { return [] }
-    return triangulate(cells, color: color, antialiased: style.antialiased)
+    let result = triangulate(cells, color: color, antialiased: style.antialiased)
+    if !cells.isEmpty && result.isEmpty { budget?.failed = true }
+    return result
   }
 
-  private static func heights(_ edges: [Edge]) -> [Double]? {
+  static func arrangement(
+    _ first: [PathTessellator.FlattenedSubpath],
+    _ second: [PathTessellator.FlattenedSubpath], operation: Operation, evenOdd: Bool,
+    budget: DashBudget? = nil
+  ) -> [Trapezoid] {
+    var edges: [Edge] = []
+    func vertex(_ p: SIMD2<Float>) -> SIMD2<Float> {
+      guard operation != .fill else { return p }
+      return SIMD2(Float(snapped(Double(p.x))), Float(snapped(Double(p.y))))
+    }
+    for (index, contours) in [first, second].enumerated() {
+      for contour in contours where contour.points.count >= 3 {
+        // Horizontal segments never cross a scanline. Closing is implicit.
+        guard let last = contour.points.last else { continue }
+        var previous = vertex(last)
+        for point in contour.points {
+          let current = vertex(point)
+          if current.y != previous.y { edges.append(Edge(previous, current, operand: index)) }
+          previous = current
+        }
+      }
+    }
+    if operation != .fill {
+      coalesce(&edges)
+    }
+    edges.sort { $0.a.y < $1.a.y }
+    guard !edges.isEmpty else { return [] }
+    guard let events = heights(edges, budget: budget),
+      let cells = sweep(edges, events, operation: operation, evenOdd: evenOdd, budget: budget)
+    else {
+      budget?.failed = true
+      return []
+    }
+    return cells
+  }
+
+  /// Combine identical directed geometry before scheduling crossings. The winding
+  /// remains separate for each operand, including exact reversals and repeated outlines.
+  private static func coalesce(_ edges: inout [Edge]) {
+    var canonical: [SIMD4<Double>: Int] = [:]
+    var output: [Edge] = []
+    for edge in edges {
+      let key = SIMD4(edge.a.x, edge.a.y, edge.b.x, edge.b.y)
+      if let id = canonical[key] {
+        output[id].winding &+= edge.winding
+      } else {
+        canonical[key] = output.count
+        output.append(edge)
+      }
+    }
+    output.removeAll { $0.winding == .zero }
+    edges = output
+  }
+
+  private static func heights(_ edges: [Edge], budget: DashBudget?) -> [Double]? {
     var events: [Double] = []
     // Sweep x for candidate pairs so thousands of side-by-side rectangles with
     // identical y extents do not consume a quadratic intersection budget.
     let candidates = edges.sorted { min($0.a.x, $0.b.x) < min($1.a.x, $1.b.x) }
+    let limit = min(maxPairChecks, budget?.checks ?? maxPairChecks)
     var checks = 0
     var crossings = 0
     for i in candidates.indices {
@@ -96,7 +184,7 @@ internal enum PathFill {
         let other = candidates[j]
         guard min(other.a.x, other.b.x) < max(edge.a.x, edge.b.x) else { break }
         checks += 1
-        guard checks <= maxPairChecks else { return nil }
+        guard checks <= limit else { return nil }
         if let y = edge.crossing(with: other) {
           crossings += 1
           guard crossings <= maxCrossings else { return nil }
@@ -105,16 +193,21 @@ internal enum PathFill {
         j += 1
       }
     }
+    budget?.checks -= checks
     events.sort()
     return events
   }
 
   private static func sweep(
-    _ edges: [Edge], _ heights: [Double], evenOdd: Bool
+    _ edges: [Edge], _ heights: [Double], operation: Operation, evenOdd: Bool, budget: DashBudget?
   ) -> [Trapezoid]? {
+    func coordinate(_ x: Double) -> Float {
+      Float(operation == .fill ? x : snapped(x))
+    }
     var active: [Int] = []
     var sorted: [Boundary] = []
     var cursor = 0
+    let limit = min(maxVisits, budget?.visits ?? maxVisits)
     var visits = 0
     var cells: [Trapezoid] = []
     var lastCell = [Int](repeating: -1, count: edges.count)
@@ -127,36 +220,38 @@ internal enum PathFill {
         cursor += 1
       }
       visits += active.count
-      guard visits <= maxVisits else { return nil }
-      guard Float(y1) > Float(y0) else { continue }
+      guard visits <= limit else { return nil }
+      guard coordinate(y1) > coordinate(y0) else { continue }
       sorted.removeAll(keepingCapacity: true)
       for id in active {
         let edge = edges[id]
-        sorted.append(Boundary(id: id, top: Float(edge.x(y0)), bottom: Float(edge.x(y1))))
+        sorted.append(Boundary(id: id, top: coordinate(edge.x(y0)), bottom: coordinate(edge.x(y1))))
       }
       sorted.sort { $0.order < $1.order }
-      var winding = 0
+      var winding = SIMD2<Int32>.zero
       var left: Boundary?
       var i = 0
       while i < sorted.count {
         let side = sorted[i]
         // Count coincident segments together, including reversed and retraced edges.
         repeat {
-          winding += edges[sorted[i].id].winding
+          winding &+= edges[sorted[i].id].winding
           i += 1
         } while i < sorted.count && sorted[i].top == side.top && sorted[i].bottom == side.bottom
-        let inside = evenOdd ? !winding.isMultiple(of: 2) : winding != 0
+        let inside = operation.contains(winding, evenOdd: evenOdd)
         if !inside, let start = left {
-          let bottom = Base(left: start.bottom, right: side.bottom, y: Float(y1))
+          let bottom = Base(left: start.bottom, right: side.bottom, y: coordinate(y1))
           let index = lastCell[start.id]
           // Do not slice an unrelated region at every crossing elsewhere in the path.
-          if index >= 0 && cells[index].rightID == side.id && cells[index].bottom.y == Float(y0) {
+          if operation == .fill, index >= 0, cells[index].rightID == side.id,
+            cells[index].bottom.y == Float(y0)
+          {
             cells[index].bottom = bottom
           } else {
             guard cells.count < maxTriangles else { return nil }
-            let top = Base(left: start.top, right: side.top, y: Float(y0))
+            let top = Base(left: start.top, right: side.top, y: coordinate(y0))
             lastCell[start.id] = cells.count
-            cells.append(Trapezoid(top: top, bottom: bottom, rightID: side.id))
+            cells.append(Trapezoid(top: top, bottom: bottom, leftID: start.id, rightID: side.id))
           }
           left = nil
         } else if inside && left == nil {
@@ -164,6 +259,7 @@ internal enum PathFill {
         }
       }
     }
+    budget?.visits -= visits
     return cells
   }
 }

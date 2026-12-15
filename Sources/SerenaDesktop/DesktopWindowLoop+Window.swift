@@ -39,6 +39,7 @@ internal struct DesktopBatchOutcome: Sendable {
 @AppActor
 internal final class DesktopWindowAppState {
   internal let appHost: SerenaAppHost<AnyView>
+  internal nonisolated let backdrop: DesktopBackdrop
   internal let caretBlink = DesktopCaretBlink()
   internal nonisolated let renderPipeline: RenderPipeline
   private var lastObservedCommitID: UInt64 = 0
@@ -46,7 +47,11 @@ internal final class DesktopWindowAppState {
   private nonisolated let virtualScrollThresholds = Mutex<[NodeID: Double]>([:])
   private nonisolated let activeKeyframesFlag = Mutex<Bool>(false)
 
-  internal init(appHost: SerenaAppHost<AnyView>, inheritedRefreshHz: Double?) {
+  internal init(
+    appHost: SerenaAppHost<AnyView>, inheritedRefreshHz: Double?,
+    backdrop: DesktopBackdrop = DesktopBackdrop()
+  ) {
+    self.backdrop = backdrop
     self.inheritedRefreshHz = inheritedRefreshHz
     self.appHost = appHost
     self.renderPipeline = appHost.pipeline
@@ -97,8 +102,9 @@ internal final class DesktopWindowAppState {
   }
 
   internal func queryReadiness() -> DesktopAppReadiness {
-    DesktopAppReadiness(
-      needsCommit: appHost.needsCommit,
+    let installed = backdrop.consume(on: appHost)
+    return DesktopAppReadiness(
+      needsCommit: installed && appHost.needsCommit,
       hasUnobservedCommit: appHost.session.commitCount != lastObservedCommitID,
       needsPresent: appHost.needsPresent,
       isCloseRequested: appHost.isCloseRequested
@@ -174,6 +180,7 @@ internal final class DesktopWindowAppState {
     at timestamp: Double,
     collectSemanticTree: Bool
   ) async -> SemanticTree? {
+    backdrop.consume(on: appHost)
     let commitID = await appHost.commit(at: timestamp)
     publishVirtualScrollThresholds()
     let changed = commitID > 0 && commitID != lastObservedCommitID
@@ -220,6 +227,7 @@ internal final class DesktopWindowAppState {
 /// Immutable, `Sendable` per-window runtime context shared across Thread 0, `@AppActor`, and
 /// `@RenderActor` lanes.
 internal final class DesktopWindowContext: Sendable {
+  let displayMonitor: SystemDisplayMonitor?
   let windowID: String
   let descriptor: WindowSceneDescriptor
   let host: any LiveWindowHost
@@ -237,6 +245,7 @@ internal final class DesktopWindowContext: Sendable {
   private let hardwareSurfaceFlag = Mutex(false)
 
   init(
+    displayMonitor: SystemDisplayMonitor? = nil,
     windowID: String,
     descriptor: WindowSceneDescriptor,
     host: any LiveWindowHost,
@@ -252,6 +261,7 @@ internal final class DesktopWindowContext: Sendable {
     displayLinkPacer: DisplayLinkPacer = DisplayLinkPacer(useNativeDisplayLink: false),
     elapsedSeconds: @escaping @Sendable () -> Double
   ) {
+    self.displayMonitor = displayMonitor
     self.windowID = windowID
     self.descriptor = descriptor
     self.host = host
@@ -301,6 +311,9 @@ extension DesktopWindowLoop {
     preferNativeWebGPU: Bool,
     clipboard: any ClipboardStore,
     drops: (any NativeDropBridge)? = nil,
+    displayOptions: AccessibilityDisplayOptions = .init(),
+    systemTheme: HostTheme? = nil,
+    wake: (any WindowWakeHandle)? = nil,
     openWindowAction: OpenWindowAction,
     panelController: PanelController = .default,
     togglePanelAction: TogglePanelAction = .default,
@@ -315,21 +328,27 @@ extension DesktopWindowLoop {
     appChannel: DesktopAppWorkChannel,
     renderChannel: DesktopRenderSignalChannel
   ) async -> (DesktopWindowAppState, Bool) {
-    let baseTheme = hooks.initialTheme ?? descriptor.resolvedTheme()
-    var previewEnv = EnvironmentValues(
-      theme: baseTheme,
-      reducedMotion: hooks.initialReducedMotion ?? false
-    )
+    let fallback = systemTheme.map { Theme.preset(for: ColorScheme($0)) } ?? .light
+    let baseTheme = hooks.initialTheme ?? descriptor.preferredTheme(fallback: fallback)
+    var previewEnv = EnvironmentValues(theme: baseTheme)
+    previewEnv.applyDisplayOptions(displayOptions)
     previewEnv.openWindow = openWindowAction
     previewEnv.panelController = panelController
     previewEnv.togglePanel = togglePanelAction
     previewEnv.globalShortcuts = globalShortcuts
     previewEnv.displayRefreshHz = displayRefreshHz
     shellServices?.apply(to: &previewEnv)
-    let overridesRefresh = previewEnv.applyingDisplayRefreshOverrides { env in
+    let overrides = previewEnv.applyingDisplayOverrides { env in
+      if let reduced = hooks.initialReducedMotion { env.reducedMotion = reduced }
       descriptor.applyEnvironment(&env)
       hooks.applyEnvironment?(&env)
     }
+    if hooks.initialTheme == nil, let resolve = descriptor.themeResolver {
+      previewEnv.theme = resolve(previewEnv.colorScheme, previewEnv.increaseContrast)
+    }
+    let backdrop = DesktopBackdrop(
+      descriptor: descriptor, reduced: previewEnv.reduceTransparency, wake: wake,
+      channel: appChannel)
     let rootView = makeRootOverride?() ?? descriptor.makeRoot()
     let appHost = await SerenaAppHost.start(
       root: rootView,
@@ -343,7 +362,7 @@ extension DesktopWindowLoop {
       traceLaunch: hooks.traceLaunch ?? "serena",
       traceHz: hooks.traceHz ?? 120.0,
       fontResolutionPolicy: .asyncNonBlocking,
-      transparent: descriptor.transparent,
+      transparent: backdrop.initialTransparency,
       appStorageProvider: shellServices?.appStorageProvider
     )
     appHost.attachNativeSurfaceReconciler(nativeSurfaceReconciler, parentWindow: parentWindow)
@@ -356,7 +375,13 @@ extension DesktopWindowLoop {
         reconciler?.presentChrome($0)
       }
     }
+    appHost.displayOverrides = overrides
+    appHost.themeResolver = descriptor.themeResolver
+    appHost.onReduceTransparency = { backdrop.setReduced($0) }
     appHost.applySceneEnvironment { env in
+      env.applyDisplayOptions(displayOptions)
+      env.reducedMotion = hooks.initialReducedMotion ?? displayOptions.reducedMotion
+      env.setBehindWindowMaterial = SetBehindWindowMaterialAction { backdrop.request($0, mask: $1) }
       env.openWindow = openWindowAction
       env.panelController = panelController
       env.togglePanel = togglePanelAction
@@ -371,37 +396,11 @@ extension DesktopWindowLoop {
     appHost.setOnWakeNeeded { appChannel.signalDirty() }
     await appHost.pipeline.setLiveWakeHandler { renderChannel.signalLiveValueChanged() }
     let appState = DesktopWindowAppState(
-      appHost: appHost, inheritedRefreshHz: overridesRefresh ? nil : displayRefreshHz
+      appHost: appHost, inheritedRefreshHz: overrides.refreshRate ? nil : displayRefreshHz,
+      backdrop: backdrop
     )
     let isHardware = await appState.isUsingHardwareGPU()
     return (appState, isHardware)
-  }
-
-  /// SDL window properties are borrowed on Thread 0 even for software-rendered windows.
-  /// A Cocoa window already has its parent handle and needs no Metal layer for embedding.
-  internal static func surfaceHost(
-    for host: any LiveWindowHost, session: SessionState
-  ) -> NativeSurfaceReconciler {
-    let descriptor: NativeSurfaceDescriptor?
-    #if os(Linux) || os(Windows)
-      switch host.videoDriverName {
-      case "x11", "wayland", "windows":
-        descriptor = extractNativeSurfaceOrNil(window: host)
-      default:
-        descriptor = nil
-      }
-    #else
-      descriptor = nil
-    #endif
-    return NativeSurfaceReconciler(
-      wakeHandle: session.activeWakeProxy, parentDescriptor: descriptor,
-      monitor: host.nativeSurfaceMonitor)
-  }
-
-  internal static func swapchainSurface(
-    _ host: any LiveWindowHost, _ reconciler: NativeSurfaceReconciler
-  ) -> NativeSurfaceDescriptor? {
-    reconciler.parentDescriptor ?? extractNativeSurfaceOrNil(window: host)
   }
 
   internal static func bootstrapWindow(
@@ -424,7 +423,7 @@ extension DesktopWindowLoop {
           width: max(ws.pixelWidth, 1),
           height: max(ws.pixelHeight, 1),
           presentMode: context.descriptor.presentMode,
-          transparent: context.descriptor.transparent
+          transparent: context.appState.backdrop.initialTransparency
         )
         context.markHardwareSurfaceAttached()
       } catch {

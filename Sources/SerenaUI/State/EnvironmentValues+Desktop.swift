@@ -108,7 +108,7 @@ private struct GlobalShortcutsKey: EnvironmentKey {
   static let defaultValue = GlobalShortcutCenter(driver: MockGlobalShortcutDriver())
 }
 
-private struct DisplayRefreshHzKey: EnvironmentKey {
+internal struct DisplayRefreshHzKey: EnvironmentKey {
   static let defaultValue: Double = 60.0
 }
 
@@ -129,13 +129,6 @@ extension EnvironmentValues {
   public var globalShortcuts: GlobalShortcutCenter {
     get { self[GlobalShortcutsKey.self] }
     set { self[GlobalShortcutsKey.self] = newValue }
-  }
-
-  /// Track writes, including assignments equal to the default or current screen rate.
-  package mutating func applyingDisplayRefreshOverrides(
-    _ apply: (inout EnvironmentValues) -> Void
-  ) -> Bool {
-    mutateTrackingKeys(apply).contains(.custom(ObjectIdentifier(DisplayRefreshHzKey.self)))
   }
 
   /// Active display maximum refresh rate in Hz (e.g. `120.0` on ProMotion, `60.0` default).

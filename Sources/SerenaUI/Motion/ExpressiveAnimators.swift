@@ -148,9 +148,11 @@ public struct PhaseAnimator<Phase: Equatable & Sendable, Content: View>:
       content(activePhase), path: path.child(0), overlayPatch: overlayPatch
     )
 
-    if session.isCommit && state.pendingAnimationForCurrentIndex && phases.count > 1 {
+    if session.isCommit, phases.count > 1,
+      state.pendingAnimationForCurrentIndex || session.effects.phases[statePath] != nil
+    {
       state.pendingAnimationForCurrentIndex = false
-      let token = AnimationCompletionCounter.allocate()
+      let token = session.effects.phases[statePath]?.token ?? AnimationCompletionCounter.allocate()
       let resolvedAnim = animation(activePhase)
       let spec: MotionAnimationSpec =
         resolvedAnim?.resolvedMotionSpec(
@@ -164,7 +166,7 @@ public struct PhaseAnimator<Phase: Equatable & Sendable, Content: View>:
           spec, overrideExisting: resolvedAnim == nil, onto: &nodes[idx]
         )
       }
-      registerPhaseCompletion(token: token, state: state, in: &session)
+      registerPhaseCompletion(token: token, state: state, path: statePath, in: &session)
     }
     return nodes
   }
@@ -202,14 +204,18 @@ public struct PhaseAnimator<Phase: Equatable & Sendable, Content: View>:
       state.initialized = true
       state.lastTrigger = triggerKey
       state.currentIndex = 0
-      if isContinuous && !reducedMotion && phases.count > 1 {
-        state.isCycling = true
-        state.isFinalReturn = false
-        state.pendingAnimationForCurrentIndex = true
+    }
+    if isContinuous {
+      let shouldCycle = !reducedMotion && phases.count > 1
+      if shouldCycle != state.isCycling {
+        state.generation &+= 1
+        state.currentIndex = 0
+        state.isCycling = shouldCycle
+        state.pendingAnimationForCurrentIndex = shouldCycle
       }
       return
     }
-    if !isContinuous, let trigger = triggerKey, state.lastTrigger != trigger {
+    if let trigger = triggerKey, state.lastTrigger != trigger {
       state.lastTrigger = trigger
       state.generation &+= 1
       if phases.count > 1 {
@@ -225,22 +231,17 @@ public struct PhaseAnimator<Phase: Equatable & Sendable, Content: View>:
   private func registerPhaseCompletion(
     token: UInt64,
     state: PhaseAnimatorState<Phase>,
+    path: StructuralPath,
     in session: inout LoweringSession
   ) {
     let expectedGen = state.generation
     let phaseCount = phases.count
     let continuous = isContinuous
-    let reduced = session.environment.reducedMotion
     let callback: @AppActor () -> Void = { [weak state] in
       guard let state, state.generation == expectedGen, state.isCycling else { return }
       if !continuous && state.isFinalReturn {
         state.isCycling = false
         state.isFinalReturn = false
-        return
-      }
-      if continuous && reduced {
-        state.isCycling = false
-        state.currentIndex = 0
         return
       }
       let next = (state.currentIndex + 1) % phaseCount
@@ -250,7 +251,7 @@ public struct PhaseAnimator<Phase: Equatable & Sendable, Content: View>:
       state.pendingAnimationForCurrentIndex = true
       state.currentIndex = next
     }
-    session.collectedAnimationCompletions.append((token: token, callback: callback))
+    session.effects.recordPhase(token: token, callback: callback, at: path)
   }
 }
 
@@ -407,13 +408,24 @@ public struct KeyframeAnimator<Value: Sendable, Content: View>: PrimitiveView, V
   ) {
     state.duration = duration
     state.repeating = repeating
+    if repeating {
+      let shouldRun = !reducedMotion && duration > 0.0
+      if shouldRun && !state.isRunning { state.startTime = now }
+      state.isRunning = shouldRun
+      state.hasCompletedOnce = false
+      return
+    }
+    if reducedMotion && state.isRunning {
+      state.isRunning = false
+      state.hasCompletedOnce = true
+    }
     if !state.initialized {
       state.initialized = true
       state.lastTrigger = triggerKey
       if triggerKey == nil && duration > 0.0 {
         if reducedMotion {
           state.isRunning = false
-          state.hasCompletedOnce = !repeating
+          state.hasCompletedOnce = true
         } else {
           state.startTime = now
           state.isRunning = true

@@ -316,6 +316,14 @@ public struct AnimationTransaction: Sendable, Equatable {
   }
 }
 
+/// Runs mutations with the supplied transaction, restoring the enclosing transaction on exit.
+public func withTransaction<Result>(
+  _ transaction: AnimationTransaction,
+  _ body: () throws -> Result
+) rethrows -> Result {
+  try AnimationTransaction.$current.withValue(transaction) { try body() }
+}
+
 /// Executes `body` inside an active `@TaskLocal` `AnimationTransaction` so tracked state mutations
 /// capture `animation`'s `MotionAnimationSpec` on the affected `SerenaAppHost` for 120 Hz
 /// `@RenderActor` retargeting.
@@ -324,9 +332,7 @@ public func withAnimation<Result>(
   _ body: () throws -> Result
 ) rethrows -> Result {
   let tx = AnimationTransaction(animation: animation, disablesAnimations: animation == nil)
-  return try AnimationTransaction.$current.withValue(tx) {
-    try body()
-  }
+  return try withTransaction(tx, body)
 }
 
 /// Executes `body` inside an active `AnimationTransaction` and invokes `completion` on `@AppActor`
@@ -347,9 +353,7 @@ public func withAnimation<Result>(
     completionCriteria: completionCriteria,
     completionBox: box
   )
-  let result = try AnimationTransaction.$current.withValue(tx) {
-    try body()
-  }
+  let result = try withTransaction(tx, body)
   if !box.wasAttached {
     completion()
   }
@@ -414,10 +418,14 @@ internal struct ValueAnimationView<Content: View, Value: Equatable & Sendable>:
       at: statePath,
       slot: 0
     ) {
-      let changed = existing.value != value
+      if session.effects.animationValues[statePath] == nil {
+        session.effects.animationValues[statePath] = existing.value
+      }
       existing.value = value
-      return changed
+      return !session.effects.newAnimations.contains(statePath)
+        && (session.effects.animationValues[statePath] as? Value) != value
     }
+    session.effects.newAnimations.insert(statePath)
     session.cache.viewStateStore.storeEntry(
       PreviousAnimationValueBox(value),
       at: statePath,

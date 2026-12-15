@@ -16,9 +16,14 @@ struct MetalEffectsTests {
     height: Int,
     clearColor: SIMD4<Float> = SIMD4(0.04, 0.05, 0.08, 1.0),
     instances: [GPUInstance],
-    payloads: [GPUEffectPayload],
+    payloads: [GPUEffectPayload], members: [SIMD4<Float>] = [],
     registry: EffectRegistry? = nil
   ) throws -> (metal: RGBA8Framebuffer, ref: RGBA8Framebuffer, diff: PixelDiff) {
+    let frame = EffectFrame(payloads)
+    if !members.isEmpty {
+      let written = frame.writeUniforms(members.span, at: 0)
+      try #require(written)
+    }
     let globals = GlobalsUniform(viewport: SIMD2(Float(width), Float(height)))
     let renderer = try MetalRenderer()
     renderer.effectRegistry = registry
@@ -36,11 +41,11 @@ struct MetalEffectsTests {
       keptDraw: .whole(reason: .firstFrame),
       variant: .windfoil,
       pinnedEnabled: true,
-      effects: EffectFrame(payloads)
+      effects: frame
     )
     var ref = SerenaRefBackend(width: width, height: height, clearColor: clearColor)
     ref.effectRegistry = registry
-    ref.submit(globals: globals, instances: instances.span, effects: EffectFrame(payloads))
+    ref.submit(globals: globals, instances: instances.span, effects: frame)
     let diff = PixelDiff.compare(metalFB, ref.framebuffer, channelTolerance: 2)
     return (metalFB, ref.framebuffer, diff)
   }
@@ -142,7 +147,7 @@ struct MetalEffectsTests {
     let pillA = SIMD4<Float>(30, 32, 86, 64)
     let pillB = SIMD4<Float>(130, 32, 86, 64)
     let glassPayload = GPUEffectPayload(
-      rect: pillA,
+      rect: SIMD4(30, 32, 186, 64),
       radii: SIMD4(repeating: -28),
       kind: .liquidGlass,
       phase: .backdrop,
@@ -152,13 +157,12 @@ struct MetalEffectsTests {
       opacity: 1.0,
       params: SIMD4(16.0, 44.0, 0.25, 0.35),
       color0: glassTint,
-      color1: Color.white.simd,
-      siblingRect: pillB,
-      siblingRadii: SIMD4(repeating: -28)
+      color1: Color.white.simd
     )
+    let members = [pillA, glassPayload.radii, glassTint, pillB, glassPayload.radii, glassTint]
     let instances = stripes + [GPUInstance.effect(payloadIndex: 0, payload: glassPayload)]
     let (metalFB, _, diff) = try renderMetalAndRef(
-      width: 256, height: 128, instances: instances, payloads: [glassPayload]
+      width: 256, height: 128, instances: instances, payloads: [glassPayload], members: members
     )
     #expect(
       diff.maxChannelDelta <= 2,
@@ -177,7 +181,7 @@ struct MetalEffectsTests {
     let (movedFB, _, movedDiff) = try renderMetalAndRef(
       width: 256, height: 128,
       instances: stripes + [GPUInstance.effect(payloadIndex: 0, payload: moved)],
-      payloads: [moved]
+      payloads: [moved], members: members
     )
     #expect(movedDiff.maxChannelDelta <= 2)
     #expect(movedFB.bytes != metalFB.bytes)
@@ -252,8 +256,7 @@ struct MetalEffectsTests {
       kind: .liquidGlass, phase: .backdrop, intensity: 1.0, radius: 6.0,
       opacity: 1.0, params: SIMD4(10.0, .infinity, 0.5, 0.5),
       color0: Color.srgb(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.2).simd,
-      color1: Color.white.simd,
-      siblingRect: SIMD4(60, 8, 48, 36), siblingRadii: SIMD4(repeating: -14)
+      color1: Color.white.simd
     )
     let badRect = GPUEffectPayload(
       rect: SIMD4(Float.nan, 0, Float.infinity, 10), kind: .meshGradient, opacity: 1.0,

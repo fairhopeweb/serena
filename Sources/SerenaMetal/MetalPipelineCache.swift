@@ -12,11 +12,6 @@ internal struct MetalUberPipelineKey: Hashable, Sendable {
   let pixelFormat: MetalPixelFormat
 }
 
-internal struct MetalLayerBlurKey: Hashable, Sendable {
-  let mode: UInt32
-  let additive: Bool
-}
-
 /// Thread-safe `@safe` cache of compiled `MTLRenderPipelineState` objects specialized via
 /// function constants from Serena's unified MSL shader library.
 @safe
@@ -27,7 +22,7 @@ internal final class MetalPipelineCache: Sendable {
     var backdropDownPipeline: MetalRenderPipeline?
     var backdropUpPipeline: MetalRenderPipeline?
     var backdropCompositePipeline: MetalRenderPipeline?
-    var layerBlurPipelines: [MetalLayerBlurKey: MetalRenderPipeline] = [:]
+    var layerBlurPipelines: [UInt32: MetalRenderPipeline] = [:]
     var clearColorPipelines: [MetalPixelFormat: MetalRenderPipeline] = [:]
     var presentBlitPipelines: [MetalPixelFormat: MetalRenderPipeline] = [:]
     var effectPipeline: MetalRenderPipeline?
@@ -44,12 +39,11 @@ internal final class MetalPipelineCache: Sendable {
     var useOutlineTex = false
     var outlineSubpixel = false
     var blurMode: UInt32 = 0
-    var blurAdditive = false
 
     var archiveKey: String {
       let pin = pinnedKind.map { String($0.rawValue) } ?? "none"
       return "\(vertexFn)|\(fragmentFn)|\(pixelFormat.rawValue)|\(blendMode.rawValue)"
-        + "|\(pin)|\(useOutlineTex)|\(outlineSubpixel)|\(blurMode)|\(blurAdditive)"
+        + "|\(pin)|\(useOutlineTex)|\(outlineSubpixel)|\(blurMode)"
     }
   }
 
@@ -144,7 +138,8 @@ internal final class MetalPipelineCache: Sendable {
       spec: PipelineSpec(
         name: "uber.\(effectiveVariant).\(blendMode)",
         vertexFn: "uber_vs",
-        fragmentFn: isLCD ? "uber_fs_lcd" : "uber_fs",
+        fragmentFn: blendMode == .unitClamp
+          ? "uber_fs_unit_clamp" : isLCD ? "uber_fs_lcd" : "uber_fs",
         pixelFormat: pixelFormat,
         blendMode: blendMode,
         pinnedKind: effectivePinned,
@@ -196,19 +191,17 @@ internal final class MetalPipelineCache: Sendable {
     )
   }
 
-  func layerBlur(mode: UInt32 = 0, additive: Bool) throws(SerenaGPUError) -> MetalRenderPipeline {
-    let key = MetalLayerBlurKey(mode: mode, additive: additive)
+  func layerBlur(mode: UInt32 = 0) throws(SerenaGPUError) -> MetalRenderPipeline {
     return try cached(
-      read: { $0.layerBlurPipelines[key] },
-      write: { $0.layerBlurPipelines[key] = $1 },
+      read: { $0.layerBlurPipelines[mode] },
+      write: { $0.layerBlurPipelines[mode] = $1 },
       spec: PipelineSpec(
-        name: "layerBlur.m\(mode).\(additive ? "add" : "norm")",
+        name: "layerBlur.m\(mode)",
         vertexFn: "layer_blur_vs",
         fragmentFn: "layer_blur_fs",
         pixelFormat: .rgba16Float,
-        blendMode: .none,
-        blurMode: mode,
-        blurAdditive: additive
+        blendMode: mode == 3 ? .dstOver : .none,
+        blurMode: mode
       )
     )
   }
@@ -298,7 +291,6 @@ internal final class MetalPipelineCache: Sendable {
       Self.setFunctionConstant(constants, spec.useOutlineTex, type: .bool, index: 1)
       Self.setFunctionConstant(constants, spec.outlineSubpixel, type: .bool, index: 2)
       Self.setFunctionConstant(constants, spec.blurMode, type: .uint, index: 3)
-      Self.setFunctionConstant(constants, spec.blurAdditive, type: .bool, index: 4)
 
       let vertexFn: any MTLFunction
       let fragmentFn: any MTLFunction
@@ -370,14 +362,24 @@ extension MetalPipelineCache {
       attachment.sourceRGBBlendFactor = .one
       attachment.sourceAlphaBlendFactor = .one
       switch mode {
-      case .additive:
+      case .additive, .unitClamp:
+        if mode == .unitClamp {
+          attachment.rgbBlendOperation = .min
+          attachment.alphaBlendOperation = .min
+        }
         attachment.destinationRGBBlendFactor = .one
         attachment.destinationAlphaBlendFactor = .one
-      case .dstIn:
+      case .dstOver:
+        attachment.sourceRGBBlendFactor = .oneMinusDestinationAlpha
+        attachment.sourceAlphaBlendFactor = .oneMinusDestinationAlpha
+        attachment.destinationRGBBlendFactor = .one
+        attachment.destinationAlphaBlendFactor = .one
+      case .dstIn, .dstOut:
         attachment.sourceRGBBlendFactor = .zero
         attachment.sourceAlphaBlendFactor = .zero
-        attachment.destinationRGBBlendFactor = .sourceAlpha
-        attachment.destinationAlphaBlendFactor = .sourceAlpha
+        let factor: MTLBlendFactor = mode == .dstIn ? .sourceAlpha : .oneMinusSourceAlpha
+        attachment.destinationRGBBlendFactor = factor
+        attachment.destinationAlphaBlendFactor = factor
       case .dualSourceLCD:
         attachment.destinationRGBBlendFactor = .oneMinusSource1Color
         attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha

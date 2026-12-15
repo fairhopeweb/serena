@@ -208,7 +208,7 @@ struct LiveZeroCommitTests {
     _ = try await pipeline.renderFrame(at: 0.016)
     let pairPayloads = await pipeline.lastEffectPayloads
     #expect(pairPayloads.count == 1)
-    #expect(pairPayloads[0].siblingRect.z > 0.0)
+    #expect(pairPayloads[0].arenaCount == 6)
     #expect(pairPayloads[0].params.z > 0.85 && pairPayloads[0].params.z <= 1.0)
 
     // Sibling 2 inside an isolated layer or differing clip must NOT pair/corrupt Sibling 1.
@@ -236,7 +236,7 @@ struct LiveZeroCommitTests {
     _ = try await pipeline.renderFrame(at: 0.032)
     let isoPayloads = await pipeline.lastEffectPayloads
     #expect(isoPayloads.count == 2)
-    #expect(isoPayloads[0].siblingRect.z == 0.0 && isoPayloads[1].siblingRect.z == 0.0)
+    #expect(isoPayloads[0].arenaCount == 0 && isoPayloads[1].arenaCount == 0)
   }
 
   @Test(

@@ -30,7 +30,7 @@ extension MetalRenderer: GPUHardwareRenderer {
       throw .surfaceError("Cannot create Metal GPUSurfaceTarget from a null CAMetalLayer handle")
     }
     let surface = try MetalSurface(
-      context: context,
+      renderer: self,
       layerHandle: handle,
       width: width,
       height: height,
@@ -45,7 +45,7 @@ extension MetalRenderer: GPUHardwareRenderer {
 
   package func acceptsSurface(_ handle: any GPUSurfaceHandle) -> Bool {
     guard let surface = handle as? MetalSurface else { return false }
-    return surface.context === context
+    return surface.submissions === submissions
   }
 
   package func presentSurface(
@@ -60,7 +60,7 @@ extension MetalRenderer: GPUHardwareRenderer {
     pinnedEnabled: Bool,
     effects: EffectFrame
   ) throws(SerenaGPUError) -> SurfaceFrameStatus {
-    guard let surface = handle as? MetalSurface, surface.context === context else {
+    guard let surface = handle as? MetalSurface else {
       throw .surfaceError("GPUSurfaceTarget does not match the active Metal backend")
     }
     return try surface.presentFrame(
@@ -82,9 +82,8 @@ extension MetalRenderer: GPUHardwareRenderer {
   }
 
   package func setPresentsWithTransaction(_ enabled: Bool, on handle: any GPUSurfaceHandle) {
+    guard let surface = handle as? MetalSurface, surface.submissions === submissions else { return }
     defaultPresentsWithTransaction = enabled
-    if let surface = handle as? MetalSurface {
-      surface.setPresentsWithTransaction(enabled)
-    }
+    surface.setPresentsWithTransaction(enabled)
   }
 }

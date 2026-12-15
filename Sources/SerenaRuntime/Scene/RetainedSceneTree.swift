@@ -64,7 +64,7 @@ internal final class RetainedSceneTree {
   ) {
     let previousOrder = committedOrderValid ? committedOrder : priorOrder(of: committedNodeIDs)
     let previousExiting = exitingNodeIDs
-    updateCommittedPayloads(nodes, scroll: scroll)
+    updateCommittedPayloads(nodes, scroll: scroll, motionScene: motionScene)
     committedOrderValid = true
     snapshotRemovedAndActiveNodesBeforeCommit(
       previousOrder: previousOrder, previousExiting: previousExiting,
@@ -133,7 +133,7 @@ internal final class RetainedSceneTree {
     for payload in nodes {
       let id = payload.nodeID
       committedNodeIDs.insert(id)
-      payloadsByID[id] = payload
+      install(payload, motionScene: motionScene)
       scroll.reconcile(for: id, spec: payload.scrollSpec)
     }
     syncLiveWakeBindingsIfNeeded()
@@ -304,7 +304,7 @@ extension RetainedSceneTree {
 
   private func updateCommittedPayloads(
     _ nodes: [PresentedNodePayload],
-    scroll: ScrollCoordinator
+    scroll: ScrollCoordinator, motionScene: borrowing MotionScene
   ) {
     rootNodeID = nodes.first?.nodeID
     committedOrder.removeAll(keepingCapacity: true)
@@ -318,7 +318,7 @@ extension RetainedSceneTree {
       let id = payload.nodeID
       committedOrder.append(id)
       committedNodeIDs.insert(id)
-      payloadsByID[id] = payload
+      install(payload, motionScene: motionScene)
       scroll.reconcile(for: id, spec: payload.scrollSpec)
     }
     syncLiveWakeBindingsIfNeeded()

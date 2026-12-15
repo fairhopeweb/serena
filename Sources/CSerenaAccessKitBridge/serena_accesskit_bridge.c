@@ -28,6 +28,9 @@ CHECK_LAYOUT(serena_accesskit_node_ids, accesskit_node_ids, values);
 #define CHECK_SETTER(name, ...) \
   _Static_assert(_Generic(&accesskit_node_set_##name, \
     void (*)(struct accesskit_node *, __VA_ARGS__): 1, default: 0), #name " setter ABI")
+_Static_assert(ACCESSKIT_LIVE_OFF == 0 && ACCESSKIT_LIVE_POLITE == 1 &&
+               ACCESSKIT_LIVE_ASSERTIVE == 2 && sizeof(accesskit_live) == 1, "AccessKit live ABI");
+CHECK_SETTER(live, accesskit_live);
 CHECK_SETTER(text_selection, struct accesskit_text_selection);
 CHECK_SETTER(character_lengths, size_t, const uint8_t *);
 CHECK_SETTER(word_starts, size_t, const uint8_t *);
@@ -168,6 +171,7 @@ typedef struct SerenaAKSymEntry {
 static const SerenaAKSymEntry kSerenaAKSymbols[] = {
   SERENA_AK_SYM("accesskit_node_new", accesskit_node_new),
   SERENA_AK_SYM("accesskit_node_free", accesskit_node_free),
+  SERENA_AK_SYM("accesskit_node_set_live", accesskit_node_set_live),
   SERENA_AK_SYM("accesskit_node_set_label", accesskit_node_set_label),
   SERENA_AK_SYM("accesskit_node_push_child", accesskit_node_push_child),
   SERENA_AK_SYM("accesskit_node_set_bounds", accesskit_node_set_bounds),

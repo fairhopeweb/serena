@@ -24,8 +24,7 @@ extension MetalRenderer {
     target: MetalOwnedTexture,
     width: Int,
     height: Int,
-    sigma: Float,
-    isAdditive: Bool
+    sigma: Float
   ) throws(SerenaGPUError) {
     let (taps, tapCount) = Self.buildGaussianTaps(sigma: sigma)
     let scratch = try resources.makeScratchLinearTarget(width: width, height: height)
@@ -41,17 +40,42 @@ extension MetalRenderer {
       taps: taps
     )
 
-    let horizPipe = try context.pipelines.layerBlur(mode: 0, additive: isAdditive)
-    let vertPipe = try context.pipelines.layerBlur(mode: 0, additive: false)
+    let pipeline = try context.pipelines.layerBlur(mode: 0)
 
     try runLayerBlurPass(
       cmd: cmd, source: target, destination: scratch,
-      width: width, height: height, pipeline: horizPipe, uniforms: horizUniforms
+      width: width, height: height, pipeline: pipeline, uniforms: horizUniforms
     )
     try runLayerBlurPass(
       cmd: cmd, source: scratch, destination: target,
-      width: width, height: height, pipeline: vertPipe, uniforms: vertUniforms
+      width: width, height: height, pipeline: pipeline, uniforms: vertUniforms
     )
+  }
+
+  func encodeLayerShadow(
+    cmd: MetalCommandBuffer, target: MetalOwnedTexture, width: Int, height: Int, shadow: LayerShadow
+  ) throws(SerenaGPUError) {
+    let step = shadow.stride
+    let w = (width + step - 1) / step
+    let h = (height + step - 1) / step
+    let mask = try resources.makeScratchLinearTarget(width: w, height: h)
+    var uniforms = MetalLayerBlurUniforms(
+      config: SIMD4(Float(width), Float(height), 0, 0),
+      mapping: SIMD4(Float(step), Float(step), 0, 0),
+      taps: .init(repeating: .zero)
+    )
+    try runLayerBlurPass(
+      cmd: cmd, source: target, destination: mask, width: w, height: h,
+      pipeline: context.pipelines.layerBlur(mode: 2), uniforms: uniforms)
+    try encodeLayerGaussianBlur(
+      cmd: cmd, target: mask, width: w, height: h, sigma: shadow.sigma / Float(step))
+    uniforms.config = SIMD4(Float(w), Float(h), 0, 0)
+    uniforms.mapping = shadow.mapping
+    uniforms.taps[0] = shadow.color
+    try runLayerBlurPass(
+      cmd: cmd, source: mask, destination: target, width: width, height: height,
+      pipeline: context.pipelines.layerBlur(mode: 3), uniforms: uniforms,
+      preserve: true)
   }
 
   private func runLayerBlurPass(
@@ -61,9 +85,9 @@ extension MetalRenderer {
     width: Int,
     height: Int,
     pipeline: MetalRenderPipeline,
-    uniforms: MetalLayerBlurUniforms
+    uniforms: MetalLayerBlurUniforms, preserve: Bool = false
   ) throws(SerenaGPUError) {
-    let enc = try cmd.beginRenderPass(target: destination, loadClear: true, clearColor: .zero)
+    let enc = try cmd.beginRenderPass(target: destination, loadClear: !preserve, clearColor: .zero)
     defer { enc.end() }
     enc.setPipeline(pipeline)
     enc.setViewport(width: width, height: height)

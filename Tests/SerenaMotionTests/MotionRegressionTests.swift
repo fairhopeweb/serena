@@ -230,11 +230,11 @@ struct MotionRegressionTests {
     #expect(abs(endHeavy.value - 100.0) < 1e-2)
 
     // Non-finite OKLab & Color guard.
-    #expect(OKLab(Color(red: .nan, green: 0, blue: 0, alpha: 1)).toColor() == .clear)
-    var corruptedLab = OKLab(.white)
+    #expect(OKLabColor(Color(red: .nan, green: 0, blue: 0, alpha: 1)).toColor() == .clear)
+    var corruptedLab = OKLabColor(.white)
     corruptedLab.l = .infinity
     #expect(corruptedLab.toColor() == .clear)
-    #expect(OKLab(l: .infinity, a: 0, b: 0, alpha: 1).toColor() == .black)
+    #expect(OKLabColor(l: .infinity, a: 0, b: 0, alpha: 1).toColor() == .black)
 
     // AnimationStore ignores NaN and keeps tick(at:) strictly monotonic.
     var store = AnimationStore(capacity: 8)
@@ -276,7 +276,8 @@ struct MotionRegressionTests {
 
   // MARK: - 8. Pure-Swift hypot2 & cubeRoot IEEE-754 Edge Cases
 
-  @Test("TrackSegment.hypot2 and OKLab.cubeRoot preserve IEEE-754 NaN, Inf, -0.0, and magnitudes")
+  @Test(
+    "TrackSegment.hypot2 and OKLabColor.cubeRoot preserve IEEE-754 NaN, Inf, -0.0, and magnitudes")
   func hypot2AndCubeRootEdgeCases() {
     // NaN propagation (must not be swallowed by Swift max/min).
     #expect(TrackSegment.hypot2(.nan, 1.0).isNaN)
@@ -302,24 +303,24 @@ struct MotionRegressionTests {
     let tiny = TrackSegment.hypot2(3e-200, 4e-200)
     #expect(tiny > 0.0 && abs(tiny / 5e-200 - 1.0) < 1e-12)
 
-    // OKLab.cubeRoot handles negative inputs, signed zeros, non-finite values, and extremes.
-    #expect(abs(OKLab.cubeRoot(8.0) - 2.0) < 1e-12)
-    #expect(abs(OKLab.cubeRoot(-8.0) + 2.0) < 1e-12)
-    #expect(abs(OKLab.cubeRoot(-27.0) + 3.0) < 1e-12)
-    let negZeroCube = OKLab.cubeRoot(-0.0)
+    // OKLabColor.cubeRoot handles negative inputs, signed zeros, non-finite values, and extremes.
+    #expect(abs(OKLabColor.cubeRoot(8.0) - 2.0) < 1e-12)
+    #expect(abs(OKLabColor.cubeRoot(-8.0) + 2.0) < 1e-12)
+    #expect(abs(OKLabColor.cubeRoot(-27.0) + 3.0) < 1e-12)
+    let negZeroCube = OKLabColor.cubeRoot(-0.0)
     #expect(negZeroCube == 0.0 && negZeroCube.sign == .minus)
-    #expect(OKLab.cubeRoot(.nan).isNaN)
-    #expect(OKLab.cubeRoot(.infinity) == .infinity)
-    #expect(OKLab.cubeRoot(-.infinity) == -.infinity)
-    let hugeCube = OKLab.cubeRoot(1e201)
+    #expect(OKLabColor.cubeRoot(.nan).isNaN)
+    #expect(OKLabColor.cubeRoot(.infinity) == .infinity)
+    #expect(OKLabColor.cubeRoot(-.infinity) == -.infinity)
+    let hugeCube = OKLabColor.cubeRoot(1e201)
     #expect(hugeCube.isFinite && abs(hugeCube / 1e67 - 1.0) < 1e-12)
-    let tinyCube = OKLab.cubeRoot(-1e-201)
+    let tinyCube = OKLabColor.cubeRoot(-1e-201)
     #expect(tinyCube < 0.0 && abs(tinyCube / -1e-67 - 1.0) < 1e-12)
 
     // Negative wide-gamut linear RGB channels round-trip through OKLab without NaN.
-    let negLab = OKLab.linearToOKLab(r: -0.25, g: 0.5, b: -0.1)
+    let negLab = OKLabColor.linearToOKLab(r: -0.25, g: 0.5, b: -0.1)
     #expect(negLab.l.isFinite && negLab.a.isFinite && negLab.b.isFinite)
-    let roundTrip = OKLab.oklabToLinear(l: negLab.l, a: negLab.a, b: negLab.b)
+    let roundTrip = OKLabColor.oklabToLinear(l: negLab.l, a: negLab.a, b: negLab.b)
     #expect(abs(roundTrip.r - (-0.25)) < 1e-6)
     #expect(abs(roundTrip.g - 0.5) < 1e-6)
     #expect(abs(roundTrip.b - (-0.1)) < 1e-6)

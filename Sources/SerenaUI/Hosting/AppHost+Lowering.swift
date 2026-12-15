@@ -15,6 +15,7 @@ internal struct LoweringSession {
   internal let pressedNodeID: NodeID?
   internal let cache: SubtreeCacheStore
   internal let isCommit: Bool
+  internal var isSnapshot = false
   internal let accessRecorder: EnvironmentAccessRecorder?
   internal var visualRectLookup: (@AppActor (NodeID) -> LayoutRect?)?
   internal func previousVisualRect(for id: NodeID) -> LayoutRect? {
@@ -44,6 +45,11 @@ internal struct LoweringSession {
   private var transferringSubtree = false
   internal var collectedChildPathsStack: [[StructuralPath]] = []
   internal var collectedStatePathsStack: [[StructuralPath]] = []
+  internal var builderInputs: [BuilderInput] = []
+  internal var preferenceLayerCount = 0
+  internal var preferenceGeometry: [NodeID: GeometryReaderReport] = [:]
+  internal var measuredChanges: Set<NodeID> = []
+  internal var evaluatedSlots: Set<Int> = []
   internal var collectedPreferences = PreferenceValues()
   internal var collectedPreferenceObservers: [CollectedPreferenceObserver] = []
   internal var visitedPreferenceObserverKeys: Set<PreferenceObserverKey> = []
@@ -52,7 +58,7 @@ internal struct LoweringSession {
   internal var collectedPresentationOverlays: [PresentationOverlayEntry] = []
   internal var collectedOpenURLHandlers: [CollectedOpenURLHandler] = []
   internal var collectedPostCommitCallbacks: [@AppActor () -> Void] = []
-  internal var collectedAnimationCompletions: [(token: UInt64, callback: @AppActor () -> Void)] = []
+  internal var effects = CommitEffects()
   internal var collectedActiveKeyframes: [any KeyframeDriverHandle] = []
 
   internal init(
@@ -232,16 +238,17 @@ extension LoweringSession {
       if let existing { activeSubtreeSlotStack.append(existing.slotIndex) }
       defer { if existing != nil { _ = activeSubtreeSlotStack.popLast() } }
       result = captureRegistrations { session in
-        let nodes = EnvironmentValues.$current.withValue(session.environment) {
+        EnvironmentValues.$current.withValue(session.environment) {
           session.lowerView(builder(), path: slotPath.child(0), overlayPatch: nil)
         }
-        if let existing, let tx = session.activeSlotTransactions[existing.slotIndex] {
-          return session.stampSlotTransaction(tx, onto: nodes)
-        }
-        return nodes
       }
     }
     publish(result.registrations)
+    // The cache retains transaction-free roots. A provisional layout can turn a fresh
+    // evaluation into a cache hit during this very commit.
+    if let existing, let tx = activeSlotTransactions[existing.slotIndex] {
+      return stampSlotTransaction(tx, onto: result.nodes)
+    }
     return result.nodes
   }
 
@@ -294,15 +301,13 @@ extension LoweringSession {
 
     let stampedNodes = cache.storeEvaluatedSubtree(
       slotPath: slotPath, slotIndex: slotIndex, debugID: debugID,
-      previousCount: existing?.evaluationCount ?? 0, dependencies: dependencies,
+      previousCount: existing?.evaluationCount ?? 0,
+      countEvaluation: evaluatedSlots.insert(slotIndex).inserted, inputs: builderInputs,
+      dependencies: dependencies,
       subtreeLayer: subtreeLayer, loweredNodes: result.nodes, childPaths: childPaths,
       statePaths: statePaths, registrations: result.registrations
     )
-    let nodes =
-      activeSlotTransactions[slotIndex].map {
-        stampSlotTransaction($0, onto: stampedNodes)
-      } ?? stampedNodes
-    return (nodes, result.registrations)
+    return (stampedNodes, result.registrations)
   }
 
   private func stampSlotTransaction(
@@ -321,7 +326,10 @@ extension LoweringSession {
   }
 
   private func canReuse(_ entry: CachedSubtreeEntry) -> Bool {
-    guard matchesSourceOwnership(entry.registrations) else { return false }
+    guard builderInputs == entry.inputs,
+      measuredChanges.isDisjoint(with: entry.containedNodeIDs),
+      matchesSourceOwnership(entry.registrations)
+    else { return false }
     for dependency in entry.environmentDependencies {
       if !dependency.matches(environment) {
         return false

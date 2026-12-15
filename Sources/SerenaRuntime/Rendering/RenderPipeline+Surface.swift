@@ -190,6 +190,26 @@ extension RenderPipeline {
     backend.invalidateDamage()
   }
 
+  internal func applyDisplayPreferences(_ commit: borrowing SceneCommit) {
+    if let reducedMotion = commit.reducedMotion { motionScene.reducedMotion = reducedMotion }
+    if let transparent = commit.surfaceTransparent { setSurfaceTransparent(transparent) }
+    clearColor = commit.clearColor
+    encoder.chrome.hasChildren = commit.hasNativeChildren
+  }
+
+  /// Applied with the scene clear color on the render actor, before any frame can present.
+  package func setSurfaceTransparent(_ enabled: Bool) {
+    guard surfaceTarget?.transparent != enabled, var surface = surfaceTarget.take() else { return }
+    do {
+      try surface.setTransparent(enabled)
+      backend.invalidateDamage()
+    } catch {
+      // Keep the configured mode. A later commit can retry after a lost surface recovers.
+      surface.handle.lifecycle.send(.invalidate)
+    }
+    surfaceTarget = consume surface
+  }
+
   /// Updates configured swapchain dimensions on the attached `GPUSurfaceTarget`.
   package func resizeSurface(width: Int, height: Int) throws(SerenaGPUError) {
     guard var surface = surfaceTarget.take() else {

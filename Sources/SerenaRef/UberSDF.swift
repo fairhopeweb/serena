@@ -5,7 +5,7 @@ package import SerenaRender
 /// `shader.wgsl` and `clip.wgsl` function for function in `Float`.
 package enum UberSDF {
   /// Apple continuous squircle tangent constant (`K·r` distance from corner along each edge).
-  package static let continuousK: Float = 1.52866483
+  package static let continuousK = ContinuousCorner.extent
   /// Peak interior shadow value of the 4-sample ±3σ midpoint quadrature (`3*(g(0.75)+g(2.25))`).
   package static let shadowInside: Float = 0.99863125
   private static let continuousPi: Float = 3.14159265
@@ -25,9 +25,7 @@ package enum UberSDF {
     if v.x <= 0.0 || v.y <= 0.0 {
       return max(-q.x, -q.y)
     }
-    let u = SerenaMath.atan2(v.y, v.x) * (4.0 / continuousPi) - 1.0
-    let u2 = u * u
-    let poly = 1.14602295 + u2 * (-0.37573161 + u2 * (0.30796609 - 0.07724354 * u2))
+    let poly = ContinuousCorner.radius(at: SerenaMath.atan2(v.y, v.x))
     return length2(v) - e * poly
   }
 
@@ -302,7 +300,22 @@ package enum UberSDF {
     let t0 = lowerOpen ? (i.params.x - 2.0) : i.params.x
     let t1 = upperOpen ? (i.params.w - 2.0) : i.params.w
     let t: Float
-    if i.uv.z > 0.0 {
+    if i.params.z < 0 {
+      let x = p.x - i.rect.x
+      let y = p.y - i.rect.y
+      let q = SIMD2(
+        x * i.radii.x + y * i.radii.y + i.uv.x,
+        x * i.radii.z + y * i.radii.w + i.uv.y)
+      if i.params.z < -2.5 {
+        let angle = q == .zero ? 0 : SerenaMath.atan2(q.y, q.x)
+        let turn = (angle - i.uv.z) * invTau
+        t = (turn - turn.rounded(.down)) * i.uv.w
+      } else if i.params.z < -1.5 {
+        t = (length2(q) - i.uv.z) * i.uv.w
+      } else {
+        t = q.x * i.uv.z + q.y * i.uv.w
+      }
+    } else if i.uv.z > 0.0 {
       guard i.uv.w != 0.0 && i.uv.z.isFinite && i.uv.w.isFinite else { return .zero }
       let dx = (p.x - i.rect.x - i.uv.x) / i.uv.z
       let dy = (p.y - i.rect.y - i.uv.y) / i.uv.w
@@ -323,7 +336,9 @@ package enum UberSDF {
     if !t.isFinite || (lowerOpen && t < t0) || (upperOpen && t >= t1) {
       return .zero
     }
-    let cov = clamp01(0.5 - sdRounded(point: p - center, half: half, radii: i.radii) / (soft * 2.0))
+    let cov =
+      i.params.z < 0
+      ? 1 : clamp01(0.5 - sdRounded(point: p - center, half: half, radii: i.radii) / (soft * 2.0))
     let u = t1 <= t0 + 1e-6 ? (t >= t0 ? 1.0 : 0.0) : clamp01((t - t0) / (t1 - t0))
     return mix4(i.fill, i.border, t: u) * cov
   }

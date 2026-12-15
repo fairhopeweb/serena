@@ -125,7 +125,6 @@ package struct LayerPlanner: ~Copyable {
     var activeCacheBytes: UInt64 = 0
 
     claimCachedHits(
-      instances: instances,
       parsed: parsed.scopes,
       isTargetRendered: isTargetRendered,
       isolate: isolate,
@@ -134,7 +133,6 @@ package struct LayerPlanner: ~Copyable {
       activeCacheBytes: &activeCacheBytes
     )
     assignRemainingScopes(
-      instances: instances,
       parsed: parsed.scopes,
       viewport: viewport,
       isolate: isolate,
@@ -162,7 +160,6 @@ package struct LayerPlanner: ~Copyable {
   }
 
   private mutating func claimCachedHits(
-    instances: Span<GPUInstance>,
     parsed: [ParsedLayerScope],
     isTargetRendered: (UInt64, SIMD2<Int>) -> Bool,
     isolate: Bool,
@@ -173,14 +170,15 @@ package struct LayerPlanner: ~Copyable {
     guard isolate else { return }
     for idx in parsed.indices {
       let scope = parsed[idx]
-      guard !scope.hidden, !scope.isDstIn, scope.opacity > 0.0, let key = scope.cacheKey,
+      guard !scope.hidden, scope.blendMode != .destinationIn, scope.opacity > 0.0,
+        let key = scope.cacheKey,
         !hasIneligibleAncestor(of: scope, parsed: parsed, dispositions: dispositions)
       else {
         continue
       }
       let rect = Self.rectFromEdges(scope.edges)
       guard rect.z > 0 && rect.w > 0 else { continue }
-      let size = layerPixelSize(scope, rect: rect, instances: instances)
+      let size = layerPixelSize(scope, rect: rect)
       // A cached parent suppresses every child pass. The bucket alone cannot prove coverage.
       guard
         let retIdx = retained.firstIndex(where: { $0.cacheKey == key && $0.contentSize == size }),
@@ -202,12 +200,11 @@ package struct LayerPlanner: ~Copyable {
 
 extension LayerPlanner {
   private func layerPixelSize(
-    _ scope: ParsedLayerScope, rect: SIMD4<Float>, instances: Span<GPUInstance>
+    _ scope: ParsedLayerScope, rect: SIMD4<Float>
   ) -> SIMD2<Int> {
     let pixels = Self.layerPixelRect(
-      rect, begin: scope.beginIndex, end: scope.endIndex,
-      sigma: scope.blurSigma, transformed: scope.isTurned || scope.isScaled,
-      instances: instances, maxDim: maxTargetDimension + 1
+      rect, transformed: scope.isTurned || scope.isScaled,
+      padded: scope.beginInstance.layerPadding > 0, maxDim: maxTargetDimension + 1
     )
     return SIMD2(Int(pixels.z), Int(pixels.w))
   }
@@ -234,7 +231,7 @@ extension LayerPlanner {
     while let p = parent {
       let parentScope = parsed[p]
       if parentScope.cacheKey != nil || parentScope.isTurned || parentScope.isScaled
-        || parentScope.blurSigma > 0.05
+        || parentScope.beginInstance.layerPadding > 0
       {
         return true
       }
@@ -244,7 +241,6 @@ extension LayerPlanner {
   }
 
   private mutating func assignRemainingScopes(
-    instances: Span<GPUInstance>,
     parsed: [ParsedLayerScope],
     viewport: SIMD2<Float>,
     isolate: Bool,
@@ -257,13 +253,10 @@ extension LayerPlanner {
       if case .cached = dispositions[idx] { continue }
       let scope = parsed[idx]
       let parentDisp = scope.parentIndex.map { dispositions[$0] }
-      let parentAdditive = scope.parentIndex.map { parsed[$0].isAdditive } ?? false
       let preserveParentBounds = hasUnclippedAncestor(of: scope, parsed: parsed)
       let verdict = resolveScopeDisposition(
-        instances: instances,
         scope: scope,
         parentDisp: parentDisp,
-        parentAdditive: parentAdditive,
         preserveParentBounds: preserveParentBounds,
         viewport: viewport,
         isolate: isolate,
@@ -277,10 +270,8 @@ extension LayerPlanner {
   }
 
   private mutating func resolveScopeDisposition(
-    instances: Span<GPUInstance>,
     scope: ParsedLayerScope,
     parentDisp: LayerDisposition?,
-    parentAdditive: Bool,
     preserveParentBounds: Bool,
     viewport: SIMD2<Float>,
     isolate: Bool,
@@ -292,27 +283,29 @@ extension LayerPlanner {
     if scope.hidden || isCoveredByParent(parentDisp) {
       return (.skip, nil)
     }
-    if !scope.isDstIn && (scope.opacity <= 0.0 || rect.z <= 0.0 || rect.w <= 0.0) {
+    if scope.blendMode != .destinationIn && (scope.opacity <= 0.0 || rect.z <= 0.0 || rect.w <= 0.0)
+    {
       return (.skip, nil)
     }
     if !isolate { return (.inline, nil) }
     let wantsIsolation =
-      scope.cacheKey != nil || scope.opacity < 1.0 || scope.isAdditive || scope.isDstIn
-      || scope.hasDstInChild || parentAdditive
-      || scope.blurSigma > 0.05 || scope.fade.w != 0
+      scope.cacheKey != nil || scope.opacity < 1.0 || scope.blendMode != .normal
+      || scope.hasDstInChild || scope.beginInstance.forcesIsolation
+      || scope.beginInstance.layerPadding > 0 || scope.fade.w != 0
       || !Self.isScissorClip(scope.clip, fade: scope.fade) || scope.isTurned || scope.isScaled
       || scope.hasHole
     if !wantsIsolation { return (.inline, nil) }
 
     let preserveUnclipped =
-      scope.cacheKey != nil || scope.isTurned || scope.isScaled || scope.blurSigma > 0.05
+      scope.cacheKey != nil || scope.isTurned || scope.isScaled
+      || scope.beginInstance.layerPadding > 0
       || preserveParentBounds
     var bounds = clampedTargetRect(rect, viewport: viewport, hasCache: preserveUnclipped)
     if !(bounds.z > 0 && bounds.w > 0) {
-      guard scope.isDstIn else { return (.skip, nil) }
+      guard scope.blendMode == .destinationIn else { return (.skip, nil) }
       bounds = SIMD4(0.0, 0.0, 1.0, 1.0)
     }
-    let size = layerPixelSize(scope, rect: bounds, instances: instances)
+    let size = layerPixelSize(scope, rect: bounds)
     let width = size.x
     let height = size.y
     let bucket = Self.bucketDimensions(width: width, height: height)
@@ -321,7 +314,8 @@ extension LayerPlanner {
     }
     var target = acquireTarget(
       slotIndex: slotIndex, width: width, height: height, bucket: bucket,
-      cacheKey: scope.cacheKey, needsBlur: scope.blurSigma > 0.05, reusableSlots: &reusableSlots
+      cacheKey: scope.cacheKey, needsBlur: scope.beginInstance.layerPadding > 0,
+      reusableSlots: &reusableSlots
     )
     // A reused allocation may be larger than the minimum bucket. Charge its full capacity.
     if target.cacheKey != nil, target.width <= maxCacheDimension,

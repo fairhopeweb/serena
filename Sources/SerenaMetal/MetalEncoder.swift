@@ -190,6 +190,27 @@ internal final class MetalRenderEncoder {
   }
 }
 
+/// A wait on a producer event orders one renderer's work. Giving each renderer its own queue
+/// keeps an independent window or offscreen capture runnable while that producer is stalled.
+internal final class MetalSubmissionQueue {
+  let context: MetalContext
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    let raw: any MTLCommandQueue
+  #endif
+
+  init(context: MetalContext) throws(SerenaGPUError) {
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      guard let queue = context.device.makeCommandQueue() else {
+        throw .hardwareUnavailable("Failed to create the renderer's Metal command queue")
+      }
+      self.context = context
+      self.raw = queue
+    #else
+      throw .hardwareUnavailable("SerenaMetal is unavailable without the SerenaMetal trait")
+    #endif
+  }
+}
+
 /// `@safe` owned `MTLCommandBuffer` encapsulating render passes, texture blits, and submission.
 @safe
 internal final class MetalCommandBuffer {
@@ -200,12 +221,12 @@ internal final class MetalCommandBuffer {
   private(set) var committed = false
   var submission: GPUFrameResources<MetalOwnedTexture, MetalOwnedBuffer>?
 
-  init(context: MetalContext) throws(SerenaGPUError) {
+  init(queue: MetalSubmissionQueue) throws(SerenaGPUError) {
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
-      guard let created = context.commandQueue.makeCommandBuffer() else {
+      guard let created = queue.raw.makeCommandBuffer() else {
         throw .deviceError("Failed to allocate MTLCommandBuffer")
       }
-      self.context = context
+      self.context = queue.context
       self.commandBuffer = created
     #else
       throw .hardwareUnavailable("SerenaMetal is unavailable without the SerenaMetal trait")

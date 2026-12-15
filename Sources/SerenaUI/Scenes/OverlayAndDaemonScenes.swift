@@ -131,6 +131,8 @@ public struct OverlayPanel<Content: View>: PrimitiveScene, SceneLowerable {
       titlebarStyle: .hiddenTitleBar,
       decorations: false,
       transparent: context.transparent ?? transparent,
+      backdropMask: context.backdropMask,
+      themeResolver: context.themeResolver,
       autoOpenOnLaunch: context.autoOpenOnLaunch ?? true,
       isGroup: false,
       presentMode: context.presentMode ?? .fifo,
@@ -298,12 +300,14 @@ internal struct ContentSizingScene<Content: Scene>: PrimitiveScene, SceneLowerab
 internal struct BehindWindowMaterialScene<Content: Scene>: PrimitiveScene, SceneLowerable {
   let content: Content
   let material: BehindWindowMaterial
+  let mask: BackdropMask?
   let cornerRadius: Float
 
   @AppActor
   package func collectScenes(into catalog: inout SceneCatalog, context: SceneEnvironmentContext) {
     var next = context
     next.behindWindowMaterial = material
+    next.backdropMask = mask
     next.behindWindowCornerRadius = cornerRadius
     AppSceneCatalog.collect(content, into: &catalog, context: next)
   }
@@ -348,10 +352,12 @@ extension Scene {
   /// Configures native behind-window blur / glass material for transparent scenes in this subtree.
   public func behindWindowMaterial(
     _ material: BehindWindowMaterial,
-    cornerRadius: Float = 12.0
+    cornerRadius: Float = 12.0,
+    mask: BackdropMask? = nil
   ) -> some Scene {
     let safeRadius = cornerRadius.isFinite ? max(cornerRadius, 0.0) : 0.0
-    return BehindWindowMaterialScene(content: self, material: material, cornerRadius: safeRadius)
+    return BehindWindowMaterialScene(
+      content: self, material: material, mask: mask, cornerRadius: safeRadius)
   }
 
   /// Overrides the floating `OverlaySpec` for panels in this subtree.

@@ -128,19 +128,6 @@ public enum ModifierKeySide:
   case function = 8
 }
 
-/// Native desktop backdrop material rendered behind a transparent floating panel or window.
-@frozen
-public enum BehindWindowMaterial:
-  UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable
-{
-  case none = 0
-  case sidebar = 1
-  case hudWindow = 2
-  case popover = 3
-  case menu = 4
-  case glass = 5
-}
-
 /// Native window elevation level requested for a floating overlay or panel.
 @frozen
 public enum OverlayWindowLevel:

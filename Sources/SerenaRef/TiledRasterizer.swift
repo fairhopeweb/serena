@@ -1,7 +1,7 @@
 package import SerenaRender
 
 internal protocol TileTarget {
-  mutating func blendPixel(x: Int, y: Int, source: SIMD4<Float>)
+  mutating func blendPixel(x: Int, y: Int, source: SIMD4<Float>, mode: LayerBlendMode)
   mutating func blendDstIn(x: Int, y: Int, alpha: Float)
   mutating func fillOpaqueRow(
     y: Int, x0: Int, x1: Int, source: SIMD4<Float>, cached: inout RGBA8Pixel?
@@ -21,8 +21,8 @@ internal struct RGBA8StripTarget: TileTarget {
   let stripOriginY: Int
   let srgbTarget: Bool
 
-  mutating func blendPixel(x: Int, y: Int, source: SIMD4<Float>) {
-    framebuffer.blendOver(x: x, y: y - stripOriginY, source: source, srgbTarget: srgbTarget)
+  mutating func blendPixel(x: Int, y: Int, source: SIMD4<Float>, mode: LayerBlendMode) {
+    framebuffer.composite(x: x, y: y - stripOriginY, source: source, mode: mode, srgb: srgbTarget)
   }
 
   mutating func blendDstIn(x: Int, y: Int, alpha: Float) {
@@ -50,10 +50,9 @@ internal struct RGBA8StripTarget: TileTarget {
 
 private struct LinearTarget: TileTarget {
   var framebuffer: LinearFramebuffer
-  let additive: Bool
 
-  mutating func blendPixel(x: Int, y: Int, source: SIMD4<Float>) {
-    framebuffer.blendOver(x: x, y: y, source: source, additive: additive)
+  mutating func blendPixel(x: Int, y: Int, source: SIMD4<Float>, mode: LayerBlendMode) {
+    framebuffer.composite(x: x, y: y, source: source, mode: mode)
   }
 
   mutating func blendDstIn(x: Int, y: Int, alpha: Float) {
@@ -65,8 +64,7 @@ internal struct LocalScratch {
   var buffer: LinearFramebuffer
   var begin: GPUInstance
   var clip: ClipEvaluator
-  var additive: Bool
-  var isDstIn: Bool
+  var blendMode: LayerBlendMode
   var dirty: Bool
 }
 
@@ -98,26 +96,19 @@ package enum TiledRasterizer {
       width: framebuffer.width, height: framebuffer.height, origin: .zero,
       globals: globals, instances: instances, resources: resolvedResources
     )
+    var layers = plan.prerenderedLayers
     var backdrops: [PreparedBackdrop] = []
     var effectBackdrops: [PreparedEffectBackdrop] = []
     var target = RGBA8StripTarget(framebuffer: framebuffer, stripOriginY: 0, srgbTarget: srgbTarget)
 
     for phase in plan.phases {
       rasterizePhaseIntoTarget(
-        &target, phase: phase, layers: plan.prerenderedLayers, backdrops: backdrops,
+        &target, phase: phase, layers: layers, backdrops: backdrops,
         effectBackdrops: effectBackdrops, globals: globals, resources: resolvedResources
       )
-      if let capture = phase.backdropAfter {
-        switch capture {
-        case .blur(let blurInst):
-          backdrops.append(
-            captureBackdrop(from: target.framebuffer, instance: blurInst, srgbDecode: srgbTarget))
-        case .effect(let payload):
-          effectBackdrops.append(
-            captureEffectBackdrop(
-              from: target.framebuffer, payload: payload, srgbDecode: srgbTarget))
-        }
-      }
+      phase.backdropAfter?.capture(
+        from: target.framebuffer, globals: globals, resources: resolvedResources,
+        layers: &layers, backdrops: &backdrops, effectBackdrops: &effectBackdrops)
     }
     framebuffer = target.framebuffer
   }
@@ -141,6 +132,7 @@ package enum TiledRasterizer {
 
     var framebuffer = RGBA8Framebuffer(width: width, height: height)
     framebuffer.clear(linear: clearColor, srgbEncode: srgbTarget)
+    var layers = plan.prerenderedLayers
     var backdrops: [PreparedBackdrop] = []
     var effectBackdrops: [PreparedEffectBackdrop] = []
     var target = RGBA8StripTarget(framebuffer: framebuffer, stripOriginY: 0, srgbTarget: srgbTarget)
@@ -148,20 +140,12 @@ package enum TiledRasterizer {
     for phaseIndex in 0...lastCapturePhase {
       let phase = plan.phases[phaseIndex]
       rasterizePhaseIntoTarget(
-        &target, phase: phase, layers: plan.prerenderedLayers, backdrops: backdrops,
+        &target, phase: phase, layers: layers, backdrops: backdrops,
         effectBackdrops: effectBackdrops, globals: globals, resources: resources
       )
-      if let capture = phase.backdropAfter {
-        switch capture {
-        case .blur(let blurInst):
-          backdrops.append(
-            captureBackdrop(from: target.framebuffer, instance: blurInst, srgbDecode: srgbTarget))
-        case .effect(let payload):
-          effectBackdrops.append(
-            captureEffectBackdrop(
-              from: target.framebuffer, payload: payload, srgbDecode: srgbTarget))
-        }
-      }
+      phase.backdropAfter?.capture(
+        from: target.framebuffer, globals: globals, resources: resources,
+        layers: &layers, backdrops: &backdrops, effectBackdrops: &effectBackdrops)
     }
     return (backdrops, effectBackdrops)
   }
@@ -219,11 +203,13 @@ package enum TiledRasterizer {
       width: width, height: height, origin: .zero,
       globals: globals, instances: instances, resources: finalResources
     )
+    var layers = plan.prerenderedLayers
     var backdrops: [PreparedBackdrop] = []
     var effectBackdrops: [PreparedEffectBackdrop] = []
     let rowByteStride = width * 4
 
     for phase in plan.phases {
+      let currentLayers = layers
       let currentBackdrops = backdrops
       let currentEffectBackdrops = effectBackdrops
       let snapshotBytes = framebuffer.bytes
@@ -235,7 +221,7 @@ package enum TiledRasterizer {
           group.addTask {
             await renderStrip(
               tileRow: tileRow, y0: y0, stripHeight: y1 - y0, width: width,
-              initialBytes: initialStrip, phase: phase, layers: plan.prerenderedLayers,
+              initialBytes: initialStrip, phase: phase, layers: currentLayers,
               backdrops: currentBackdrops, effectBackdrops: currentEffectBackdrops,
               globals: globals, resources: finalResources, srgbTarget: srgbTarget
             )
@@ -252,16 +238,9 @@ package enum TiledRasterizer {
         let start = tileRow * tileHeight * rowByteStride
         framebuffer.bytes.replaceSubrange(start..<(start + stripBytes.count), with: stripBytes)
       }
-      if let capture = phase.backdropAfter {
-        switch capture {
-        case .blur(let blurInst):
-          backdrops.append(
-            captureBackdrop(from: framebuffer, instance: blurInst, srgbDecode: srgbTarget))
-        case .effect(let payload):
-          effectBackdrops.append(
-            captureEffectBackdrop(from: framebuffer, payload: payload, srgbDecode: srgbTarget))
-        }
-      }
+      phase.backdropAfter?.capture(
+        from: framebuffer, globals: globals, resources: finalResources,
+        layers: &layers, backdrops: &backdrops, effectBackdrops: &effectBackdrops)
     }
     return framebuffer
   }
@@ -305,20 +284,20 @@ package enum TiledRasterizer {
     width: Int,
     height: Int,
     origin: SIMD2<Float>,
-    additiveTarget: Bool,
     globals: GlobalsUniform,
     instances: [GPUInstance],
-    resources: AtlasResources
+    resources: AtlasResources,
+    parentBackdrop: PreparedEffectBackdrop? = nil
   ) -> LinearFramebuffer {
     var target = LinearTarget(
-      framebuffer: LinearFramebuffer(width: width, height: height),
-      additive: additiveTarget
+      framebuffer: LinearFramebuffer(width: width, height: height)
     )
     guard width > 0 && height > 0 && !instances.isEmpty else { return target.framebuffer }
     let plan = TilePlanner.buildPlan(
       width: width, height: height, origin: origin,
       globals: globals, instances: instances, resources: resources
     )
+    var layers = plan.prerenderedLayers
     var backdrops: [PreparedBackdrop] = []
     var effectBackdrops: [PreparedEffectBackdrop] = []
 
@@ -330,7 +309,7 @@ package enum TiledRasterizer {
           let rect = tileBounds(col: tileCol, row: tileRow, width: width, height: height)
           rasterizeTile(
             into: &target, origin: origin, tileRect: rect, opIndices: opIndices,
-            phaseOps: phase.ops, layers: plan.prerenderedLayers, backdrops: backdrops,
+            phaseOps: phase.ops, layers: layers, backdrops: backdrops,
             effectBackdrops: effectBackdrops, globals: globals, resources: resources
           )
         }
@@ -340,7 +319,15 @@ package enum TiledRasterizer {
         case .blur(let blurInst):
           backdrops.append(
             captureBackdropFromLinear(target.framebuffer, origin: origin, instance: blurInst))
+        case .layer(let layer, let payload):
+          let backdrop = captureEffectBackdropFromLinear(
+            target.framebuffer, origin: origin, payload: payload)
+          layer.render(into: &layers, backdrop: backdrop, globals: globals, resources: resources)
         case .effect(let payload):
+          if effectBackdrops.isEmpty, let parentBackdrop {
+            effectBackdrops.append(parentBackdrop)
+            continue
+          }
           effectBackdrops.append(
             captureEffectBackdropFromLinear(
               target.framebuffer, origin: origin, payload: payload))
@@ -367,18 +354,18 @@ package enum TiledRasterizer {
     var stack: [LocalScratch] = []
     for opIdx in opIndices {
       switch phaseOps[opIdx] {
-      case .openLocalLayer(let begin, let clip, let additive, let isDstIn, _):
+      case .openLocalLayer(let begin, let clip, let mode, _):
         stack.append(
           LocalScratch(
             buffer: LinearFramebuffer(width: tileRect.width, height: tileRect.height),
-            begin: begin, clip: clip, additive: additive, isDstIn: isDstIn, dirty: false
+            begin: begin, clip: clip, blendMode: mode, dirty: false
           )
         )
-      case .closeLocalLayer(_, _, _, _, let bounds):
+      case .closeLocalLayer(_, _, _, let bounds):
         guard let top = stack.popLast() else { continue }
         let region = bounds.intersected(with: tileRect)
         let opacity = UberSDF.clamp01(top.begin.fill.w)
-        if top.isDstIn {
+        if top.blendMode == .destinationIn {
           closeDstInScratch(
             top, region: region, tileRect: tileRect, origin: origin, opacity: opacity,
             target: &target, stack: &stack
@@ -415,6 +402,29 @@ package enum TiledRasterizer {
           tileRect: tileRect, origin: origin, target: &target, stack: &stack
         )
       }
+    }
+  }
+}
+
+extension PhaseBackdropCapture {
+  func capture(
+    from framebuffer: RGBA8Framebuffer, globals: GlobalsUniform, resources: AtlasResources,
+    layers: inout [PrerenderedLayer], backdrops: inout [PreparedBackdrop],
+    effectBackdrops: inout [PreparedEffectBackdrop]
+  ) {
+    let srgb = globals.flags.x <= 0.5
+    switch self {
+    case .blur(let instance):
+      backdrops.append(
+        TiledRasterizer.captureBackdrop(from: framebuffer, instance: instance, srgbDecode: srgb))
+    case .layer(let layer, let payload):
+      let backdrop = TiledRasterizer.captureEffectBackdrop(
+        from: framebuffer, payload: payload, srgbDecode: srgb)
+      layer.render(into: &layers, backdrop: backdrop, globals: globals, resources: resources)
+    case .effect(let payload):
+      effectBackdrops.append(
+        TiledRasterizer.captureEffectBackdrop(from: framebuffer, payload: payload, srgbDecode: srgb)
+      )
     }
   }
 }

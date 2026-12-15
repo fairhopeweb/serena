@@ -36,7 +36,7 @@ struct MetalResidencyTests {
     let plan = planner.plan(instances: instances.span, viewport: SIMD2(32, 32))
     let target = try pool.ensureLayerTarget(targetID: 1, width: 24, height: 24).texture
     let slot = try pool.uploadInstancesWithSlot(instances.span).slot
-    let command = try MetalCommandBuffer(context: pool.context)
+    let command = try MetalCommandBuffer(queue: MetalSubmissionQueue(context: pool.context))
     let pass = try command.beginRenderPass(target: target, loadClear: true)
     pass.end()
     try command.commit()

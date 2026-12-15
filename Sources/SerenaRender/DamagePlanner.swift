@@ -248,10 +248,10 @@ package struct DamagePlanner: ~Copyable {
         if LayerPlanner.decodeLayerScale(inst) != nil {
           return .turnedLayerPresent
         }
-        if inst.params.x == 2.0 && depth == 1 {
+        if inst.layerBlendMode == .destinationIn && depth == 1 {
           return .turnedLayerPresent
         }
-        if inst.params.z.isFinite && inst.params.z > 0.05 {
+        if inst.layerPadding > 0 {
           return .blurredLayerPresent
         }
       case .layerEnd:

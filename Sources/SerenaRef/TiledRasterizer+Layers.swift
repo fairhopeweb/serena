@@ -4,15 +4,15 @@ package import SerenaRender
 extension TiledRasterizer {
   @inline(__always)
   private static func emitPixel<Target: TileTarget>(
-    x: Int, y: Int, color: SIMD4<Float>, tileRect: PixelRect,
+    x: Int, y: Int, color: SIMD4<Float>, mode: LayerBlendMode = .normal, tileRect: PixelRect,
     target: inout Target, stack: inout [LocalScratch]
   ) {
     if stack.isEmpty {
-      target.blendPixel(x: x, y: y, source: color)
+      target.blendPixel(x: x, y: y, source: color, mode: mode)
     } else {
       let topIdx = stack.count - 1
-      stack[topIdx].buffer.blendOver(
-        x: x - tileRect.x0, y: y - tileRect.y0, source: color, additive: stack[topIdx].additive
+      stack[topIdx].buffer.composite(
+        x: x - tileRect.x0, y: y - tileRect.y0, source: color, mode: mode
       )
       stack[topIdx].dirty = true
     }
@@ -114,12 +114,10 @@ extension TiledRasterizer {
       for x in region.x0..<region.x1 {
         let out = samplePrerenderedLayer(
           layer, clip: clip, at: SIMD2(Float(x) + 0.5 + origin.x, wy))
-        if layer.isDstIn {
-          emitPixelDstIn(
-            x: x, y: y, alpha: out.w, tileRect: tileRect, target: &target, stack: &stack
-          )
-        } else if out != .zero {
-          emitPixel(x: x, y: y, color: out, tileRect: tileRect, target: &target, stack: &stack)
+        if layer.blendMode == .destinationIn || out != .zero {
+          emitPixel(
+            x: x, y: y, color: out, mode: layer.blendMode,
+            tileRect: tileRect, target: &target, stack: &stack)
         }
       }
     }
@@ -189,15 +187,14 @@ extension TiledRasterizer {
       for x in region.x0..<region.x1 {
         var src = top.buffer.pixel(x: x - tileRect.x0, y: y - tileRect.y0)
         if src == .zero { continue }
-        if top.additive {
-          src = src.clamped(lowerBound: .zero, upperBound: SIMD4(repeating: 1.0))
-        }
+        src = top.begin.adjustedLayerColor(src)
         let p = SIMD2(Float(x) + 0.5 + origin.x, wy)
         let mask =
-          opacity * top.clip.alpha(at: p) * UberSDF.holeAlpha(at: p, hole: top.begin.radii)
+          opacity * top.clip.alpha(at: p) * UberSDF.holeAlpha(at: p, hole: top.begin.layerHole)
         if mask > 0.0 {
           emitPixel(
-            x: x, y: y, color: src * mask, tileRect: tileRect, target: &target, stack: &stack
+            x: x, y: y, color: src * mask, mode: top.blendMode, tileRect: tileRect, target: &target,
+            stack: &stack
           )
         }
       }
@@ -223,7 +220,7 @@ extension TiledRasterizer {
             let p = SIMD2(Float(x) + 0.5 + origin.x, wy)
             alpha =
               rawA * opacity * top.clip.alpha(at: p)
-              * UberSDF.holeAlpha(at: p, hole: top.begin.radii)
+              * UberSDF.holeAlpha(at: p, hole: top.begin.layerHole)
           } else {
             alpha = 0.0
           }
@@ -261,7 +258,7 @@ extension TiledRasterizer {
       p1 = SIMD2(pivot.x + c * q.x + s * q.y, pivot.y + c * q.y - s * q.x)
     }
     let rel = SIMD2(p1.x - layer.dstRect.x, p1.y - layer.dstRect.y)
-    let clampUnit = layer.additive || layer.isDstIn
+    let clampUnit = layer.blendMode != .normal
     if angle != 0.0 || layer.hasScale {
       let srcP: SIMD2<Float>
       if layer.hasScale {
@@ -301,8 +298,8 @@ extension TiledRasterizer {
     if sampled == .zero { return .zero }
     let mask =
       UberSDF.clamp01(layer.begin.fill.w) * clip.alpha(at: p)
-      * UberSDF.holeAlpha(at: p, hole: layer.begin.radii)
-    return mask <= 0.0 ? .zero : (sampled * mask)
+      * UberSDF.holeAlpha(at: p, hole: layer.begin.layerHole)
+    return mask <= 0.0 ? .zero : (layer.begin.adjustedLayerColor(sampled) * mask)
   }
 
   static func captureBackdrop(

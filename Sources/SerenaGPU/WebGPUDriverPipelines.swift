@@ -7,6 +7,9 @@ internal enum WebGPUBlendMode: UInt8, Hashable, Sendable {
   case dualSourceLCD = 2
   case none = 3
   case dstIn = 4
+  case dstOut = 5
+  case dstOver = 6
+  case unitClamp = 7
 }
 
 internal struct UberPipelineKey: Hashable, Sendable {
@@ -50,7 +53,7 @@ internal final class WebGPUPipelineCache {
   private var backdropDownPipeline: RenderPipelineHandle?
   private var backdropUpPipeline: RenderPipelineHandle?
   private var backdropCompositePipeline: RenderPipelineHandle?
-  private var layerBlurPipelines: [Bool: RenderPipelineHandle] = [:]
+  private var layerBlurPipelines: [UInt32: RenderPipelineHandle] = [:]
   private var presentBlitPipelines: [UInt32: RenderPipelineHandle] = [:]
   private var clearColorPipeline: RenderPipelineHandle?
   private var effectPipeline: RenderPipelineHandle?
@@ -315,7 +318,7 @@ extension WebGPUPipelineCache {
       layout: layout,
       module: module,
       vertexEntry: "vs",
-      fragmentEntry: "fs",
+      fragmentEntry: key.blendMode == .unitClamp ? "fs_unit_clamp" : "fs",
       attributes: unsafe Self.uberInstanceAttributes(),
       targetFormat: targetFormat,
       blendMode: key.blendMode
@@ -372,19 +375,19 @@ extension WebGPUPipelineCache {
     return pipe
   }
 
-  func layerBlur(additive: Bool) throws(SerenaGPUError) -> RenderPipelineHandle {
-    if let existing = layerBlurPipelines[additive] { return existing }
+  func layerBlur(mode: UInt32 = 0) throws(SerenaGPUError) -> RenderPipelineHandle {
+    if let existing = layerBlurPipelines[mode] { return existing }
     let mod = try shaderModule(key: "layerBlur", wgsl: ShadersWGSL.layerBlurWGSL)
     let pipe = try buildFullscreenPipeline(
-      label: additive ? "serena.pipe.layerBlur.add" : "serena.pipe.layerBlur",
+      label: "serena.pipe.layerBlur.\(mode)",
       layout: layerBlurLayout,
       module: mod,
       fragmentEntry: "fs",
-      constants: [("MODE", 0.0), ("ADDITIVE", additive ? 1.0 : 0.0)],
+      constants: [("MODE", Double(mode))],
       targetFormat: WGPUTextureFormat_RGBA16Float,
-      blendMode: .none
+      blendMode: mode == 3 ? .dstOver : .none
     )
-    layerBlurPipelines[additive] = pipe
+    layerBlurPipelines[mode] = pipe
     return pipe
   }
 

@@ -31,6 +31,11 @@ extension ShadersWGSL {
   private static let uberFragmentHeadWGSL = #"""
     const PINNED_KIND: f32 = -1.0;
 
+    @fragment
+    fn fs_unit_clamp(i: Out) -> @location(0) vec4<f32> {
+      return vec4<f32>(1.0);
+    }
+
     fn fragment_kind(i: Out) -> f32 {
       if (PINNED_KIND >= 0.0) { return PINNED_KIND; }
       return i.params.y;
@@ -85,6 +90,11 @@ extension ShadersWGSL {
           color = layer_load(vec2<i32>(floor(rel)), clamp_unit);
         }
         let mask = i.fill.a * clip_alpha_stops(screen, i.clip, i.fade, g.flags.zw);
+        if (i.fill.x != 0.0) {
+          let rgb = clamp(color.rgb + vec3<f32>(i.fill.x * color.a),
+            vec3<f32>(0.0), vec3<f32>(color.a));
+          color = vec4<f32>(rgb, color.a);
+        }
         return color * mask * hole_alpha(screen, i.radii);
       }
       let screen = i.pos.xy + projection.xy;
@@ -140,7 +150,7 @@ extension ShadersWGSL {
         let d = sd_rounded(screen - center, half, i.radii);
         if (kind > 10.5) {
           let soft = max(i.params.z, 0.5);
-          let cov = clamp(0.5 - d / (soft * 2.0), 0.0, 1.0);
+          let cov = select(clamp(0.5 - d / (soft * 2.0), 0.0, 1.0), 1.0, i.params.z < 0.0);
           let t0_raw = i.params.x;
           let t1_raw = i.params.w;
           let lower_open = t0_raw >= 1.5;
@@ -148,7 +158,18 @@ extension ShadersWGSL {
           let t0 = select(t0_raw, t0_raw - 2.0, lower_open);
           let t1 = select(t1_raw, t1_raw - 2.0, upper_open);
           var t: f32;
-          if (i.uv.z > 0.0) {
+          if (i.params.z < 0.0) {
+            let p = screen - i.rect.xy;
+            let q = vec2<f32>(dot(p, i.radii.xy), dot(p, i.radii.zw)) + i.uv.xy;
+            if (i.params.z < -2.5) {
+              let angle = select(atan2(q.y, q.x), 0.0, all(q == vec2<f32>(0.0)));
+              t = fract((angle - i.uv.z) * 0.159154943) * i.uv.w;
+            } else if (i.params.z < -1.5) {
+              t = (length(q) - i.uv.z) * i.uv.w;
+            } else {
+              t = dot(q, i.uv.zw);
+            }
+          } else if (i.uv.z > 0.0) {
             t = length((screen - i.rect.xy - i.uv.xy) / i.uv.zw);
           } else if (i.uv.z < 0.0) {
             let q = screen - i.rect.xy - i.uv.xy;

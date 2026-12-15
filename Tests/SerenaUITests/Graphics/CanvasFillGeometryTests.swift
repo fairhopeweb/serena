@@ -134,7 +134,9 @@ struct CanvasFillGeometryTests {
     #expect(mesh(path).map(\.area) == [32])
     var context = GraphicsContext()
     context.stroke(path, with: .color(.black))
-    #expect(context.primitives.count == 2)
+    let stroke = context.primitives.compactMap(Triangle.init)
+    #expect(stroke.reduce(0) { $0 + $1.area } == 16)
+    #expect(!stroke.contains { $0.contains(SIMD2(4, 4)) })
     path.closeSubpath()
     path.addLine(to: SIMD2(0, 8))
     path.addLine(to: SIMD2(8, 8))
@@ -186,7 +188,6 @@ struct CanvasFillGeometryTests {
     excessive.addPath(star(301))
     #expect(mesh(excessive, eo: true).isEmpty)
     let combined = excessive.canvasPrimitives(in: .zero, fill: .red, stroke: .blue, lineWidth: 1)
-    #expect(combined.count == 305)
-    #expect(combined.allSatisfy { if case .line = $0 { true } else { false } })
+    #expect(combined.isEmpty)
   }
 }

@@ -20,7 +20,14 @@ public enum Material:
 
   @AppActor
   public func resolve(in environment: EnvironmentValues) -> ResolvedShapeStyle {
-    let isDark = environment.colorScheme == .dark
+    let style = materialStyle(isDark: environment.colorScheme == .dark)
+    if environment.reduceTransparency {
+      return .color(style.primaryColor.opaque(over: environment.theme.palette.surface))
+    }
+    return style
+  }
+
+  private func materialStyle(isDark: Bool) -> ResolvedShapeStyle {
     switch self {
     case .ultraThin:
       let tint: Color =
@@ -62,10 +69,12 @@ public enum Material:
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
     var base = ShapeStyleViewHelper.flexibleBoxPatch(overlay: overlayPatch, session: session)
-    if case .material(let tint, let blurSigma) = resolve(in: session.environment) {
-      base.visual.background = tint
+    let style = resolve(in: session.environment)
+    base.visual.background = style.primaryColor
+    base.assigned.insert(.background)
+    if case .material(_, let blurSigma) = style {
       base.visual.backdropBlurSigma = blurSigma
-      base.assigned.formUnion([.background, .backdropBlur])
+      base.assigned.insert(.backdropBlur)
     }
     let merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
@@ -150,8 +159,7 @@ extension EnvironmentValues {
   }
 }
 
-/// Grouping container coordinating shared backdrop isolation and spacing for sibling `.glassEffect`
-/// surfaces.
+/// Groups up to eight compatible sibling `.glassEffect` surfaces into one smooth union.
 public struct GlassEffectContainer<Content: View>: PrimitiveView, ViewLowerable {
   internal let spacing: Float?
   internal let provenance: SourceProvenance
@@ -182,12 +190,11 @@ public struct GlassEffectContainer<Content: View>: PrimitiveView, ViewLowerable 
       base.layout.rowGap = spacing
       base.layout.columnGap = spacing
     }
-    base.visual.layerIsolation = true
     base.role = .group
     let merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
     var scopedEnv = session.environment
-    let gapValue = spacing
+    let gapValue = spacing ?? 12
     let containerID = nodePath.nodeID
     var shadowed = scopedEnv.setTrackingKeys(\.glassContainerSpacing, to: gapValue)
     shadowed.append(contentsOf: scopedEnv.setTrackingKeys(\.glassContainerID, to: containerID))
@@ -221,6 +228,8 @@ internal struct GlassEffectView<Content: View, ClipShape: Shape>: PrimitiveView,
   let content: Content
   let glass: Glass
   let shape: ClipShape
+  let border: Bool
+  let shadow: Bool
   let provenance: SourceProvenance
 
   @AppActor
@@ -235,11 +244,19 @@ internal struct GlassEffectView<Content: View, ClipShape: Shape>: PrimitiveView,
     let isDark = session.environment.colorScheme == .dark
     let containerID = session.environment.glassContainerID
     let containerSpacing = session.environment.glassContainerSpacing ?? 0.0
-    let base = makeGlassPatch(
+    var base = makeGlassPatch(
       isDark: isDark,
       containerID: containerID,
       containerSpacing: containerSpacing
     )
+    if session.environment.reduceTransparency {
+      let tint = glass.tintColor ?? base.visual.background
+      base.visual.background = tint.opaque(over: session.environment.theme.palette.surface)
+      base.visual.backdropBlurSigma = 0
+      base.visual.effectSpec = nil
+      base.visual.shadowSigma = 0
+      base.visual.shadowColor = .clear
+    }
     var merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
     let resolvedSize = ShapeLayoutHelper.resolveSize(
@@ -280,15 +297,19 @@ internal struct GlassEffectView<Content: View, ClipShape: Shape>: PrimitiveView,
     let bg = resolvedBackground(isDark: isDark)
     base.visual.backdropBlurSigma = blurSigma
     base.visual.background = bg
-    base.visual.borderColor =
-      isDark
-      ? .srgb(red: 1.0, green: 1.0, blue: 1.0, alpha: glass.isInteractive ? 0.30 : 0.22)
-      : .srgb(red: 1.0, green: 1.0, blue: 1.0, alpha: glass.isInteractive ? 0.68 : 0.55)
-    base.visual.borderWidth = 1.0
-    base.layout.border = .all(1.0)
-    base.visual.shadowColor = .srgb(red: 0, green: 0, blue: 0, alpha: isDark ? 0.28 : 0.10)
-    base.visual.shadowSigma = 8.0
-    base.visual.shadowOffset = SIMD2(0, 2)
+    if border {
+      base.visual.borderColor =
+        isDark
+        ? .srgb(red: 1.0, green: 1.0, blue: 1.0, alpha: glass.isInteractive ? 0.30 : 0.22)
+        : .srgb(red: 1.0, green: 1.0, blue: 1.0, alpha: glass.isInteractive ? 0.68 : 0.55)
+      base.visual.borderWidth = 1.0
+      base.layout.border = .all(1.0)
+    }
+    if shadow {
+      base.visual.shadowColor = .srgb(red: 0, green: 0, blue: 0, alpha: isDark ? 0.28 : 0.10)
+      base.visual.shadowSigma = 8.0
+      base.visual.shadowOffset = SIMD2(0, 2)
+    }
     base.visual.clipToBounds = true
     let glassStyle: GlassVisualStyle =
       if glass.variant == .clear {
@@ -310,7 +331,7 @@ internal struct GlassEffectView<Content: View, ClipShape: Shape>: PrimitiveView,
       radius: blurSigma,
       param0: 14.0,
       color0: bg,
-      color1: rimColor,
+      color1: border ? rimColor : .clear,
       glassContainerID: containerID,
       glassContainerSpacing: containerSpacing,
       isInteractiveGlass: glass.isInteractive,
@@ -368,6 +389,8 @@ extension View {
   /// Applies a GPU-accelerated liquid glass surface behind and around this view in a capsule shape.
   public func glassEffect(
     _ glass: Glass = .regular,
+    border: Bool = true,
+    shadow: Bool = true,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
@@ -375,7 +398,7 @@ extension View {
     GlassEffectView(
       content: self,
       glass: glass,
-      shape: Capsule(),
+      shape: Capsule(), border: border, shadow: shadow,
       provenance: SourceProvenance(fileID: fileID, line: line, column: column)
     )
   }
@@ -384,6 +407,8 @@ extension View {
   public func glassEffect<S: Shape>(
     _ glass: Glass = .regular,
     in shape: S,
+    border: Bool = true,
+    shadow: Bool = true,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
@@ -391,7 +416,7 @@ extension View {
     GlassEffectView(
       content: self,
       glass: glass,
-      shape: shape,
+      shape: shape, border: border, shadow: shadow,
       provenance: SourceProvenance(fileID: fileID, line: line, column: column)
     )
   }

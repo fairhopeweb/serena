@@ -1,6 +1,7 @@
 import Observation
 import SerenaA11y
 import SerenaCore
+import SerenaDesktop
 import SerenaHostSPI
 import SerenaLayout
 import SerenaRender
@@ -528,5 +529,18 @@ private struct OcclusionEpochHarnessView: View {
         .frame(width: 140, height: 80)
         .id("epoch-sheet")
     }
+  }
+}
+
+extension NativeSurfaceUITests {
+  @Test("Snapshot capture reserves custom surface bounds without making or updating a surface")
+  @AppActor
+  func captureDoesNotMount() async throws {
+    let driver = MockCustomSurfaceDriver()
+    let tracker = CustomRepresentableTracker()
+    let surface = CustomTrackedSurface(driver: driver, tracker: tracker, zoom: 1)
+    _ = try await SnapshotRenderer.capture(view: surface, size: SIMD2(32, 16))
+    #expect(tracker.events.isEmpty)
+    #expect(driver.activeCount == 0)
   }
 }

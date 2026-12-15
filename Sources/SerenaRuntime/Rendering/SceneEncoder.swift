@@ -184,7 +184,7 @@ internal final class SceneEncoder {
     state: inout EncodeState
   ) -> EmitFrame? {
     guard depth < Self.maxEmitDepth,
-      let payload = sceneTree.payloadsByID[nodeID],
+      var payload = sceneTree.payloadsByID[nodeID],
       !(context.isVisuallyHidden || payload.visual.isVisuallyHidden),
       let (presented, fromMotionScene) = sceneTree.resolvePresented(
         for: payload, inExitingSubtree: context.inExitingSubtree,
@@ -221,7 +221,7 @@ internal final class SceneEncoder {
     let isNodeExiting = effectiveContext.inExitingSubtree || presented.phase == .exiting
     let effectiveAllowsHitTesting =
       effectiveContext.allowsHitTesting && payload.visual.allowsHitTesting
-    let canPaint = opacity > 0.001
+    let canPaint = opacity > 0.001 || payload.visual.blendMode == .destinationIn
     let isEnteringInteractive =
       !isNodeExiting && (presented.phase == .entering || effectiveContext.inEnteringSubtree)
       && payload.visual.opacity > 0.001 && effectiveAllowsHitTesting
@@ -233,6 +233,7 @@ internal final class SceneEncoder {
     if payload.visual.isFrontChrome {
       startChrome(node: nodeID, transform: transformInfo, state: &state)
     }
+    payload.sampleCanvas(progress: presented.contentTransitionProgress)
     let frame = emitAndBuildFrame(
       nodeID: nodeID, payload: payload, presented: presented, fromMotionScene: fromMotionScene,
       rect: rect, stickyDeltaY: stickyDeltaY, ownOffset: ownOffset, context: effectiveContext,
@@ -304,32 +305,6 @@ internal final class SceneEncoder {
 }
 
 extension SceneEncoder {
-  private func emitHitOnlySelf(
-    payload: PresentedNodePayload,
-    rect: LayoutRect,
-    context: EmitContext,
-    transformInfo: NodeTransformInfo,
-    isEnteringInteractive: Bool,
-    hits: inout [HitEntry]
-  ) -> NodeClipState? {
-    let baseClip =
-      transformInfo.hasTransform ? RetainedSceneTree.unclippedLayoutRect : context.clipPt
-    if payload.visual.contentShapeRect || isEnteringInteractive {
-      let idx = instanceBuffer.count
-      Self.recordHit(
-        payload: payload, rect: rect, clipPt: baseClip,
-        transform: transformInfo.worldTransform, ancestorClips: transformInfo.ancestorClips,
-        instanceRange: idx..<idx, into: &hits
-      )
-    }
-    guard !payload.childIDs.isEmpty else { return nil }
-    let clips =
-      payload.visual.clipToBounds || payload.scrollSpec != nil
-      || !payload.visual.clipShapePrimitives.isEmpty || !payload.maskChildIDs.isEmpty
-    let childClip = clips ? AppSession.intersectRect(baseClip, rect) : baseClip
-    return .hitOnly(childClipPt: childClip)
-  }
-
   private func emitSelfAndRecordHit(
     payload: PresentedNodePayload,
     presented: PresentedNode,
@@ -349,25 +324,17 @@ extension SceneEncoder {
     let selfStartIdx = instanceBuffer.count
     let clipPx = SceneClipResolver.scaledClip(context.clipPt, scale: scale)
     let clipFade = context.clipFade.packed(for: clipPx)
-    if chrome.activeRoot != nil
+    let collected =
+      chrome.activeRoot != nil
       && collectChrome(
         payload: payload, rect: rect, context: context, transform: transformInfo,
         radius: abs(radiiPx.x) / scale,
         opacity: opacity, allowsHitTesting: allowsHitTesting && !isNodeExiting,
         blur: Double(presented.backdropBlur)
       )
-    {
-      // The window compositor draws the material below this subtree.
-    } else if let eff = payload.visual.effectSpec,
-      eff.kind == .liquidGlass || eff.phase == .backdrop
-    {
-      effectEmitter.emitIfNeeded(
-        visual: payload.visual, presented: presented, rect: rect, rectPx: rectPx,
-        radiiPx: radiiPx, clipPx: clipPx, clipFade: clipFade, opacity: opacity,
-        scale: scale, timestamp: state.timestamp, context: context,
-        beforeBackground: true, into: &instanceBuffer
-      )
-    } else {
+    let effect = payload.visual.effectSpec
+    let needsBackdrop = effect?.kind == .liquidGlass || effect?.phase == .backdrop
+    if !collected && !needsBackdrop {
       emitBackdropBlurIfNeeded(
         presented: presented, rectPx: rectPx, radiiPx: radiiPx,
         clipPx: clipPx, clipFade: clipFade, opacity: opacity, scale: scale
@@ -377,13 +344,24 @@ extension SceneEncoder {
       payload: payload, rect: rect, rectPx: rectPx, radiiPx: radiiPx,
       parentClipPx: clipPx, context: context, scale: scale
     )
+    let shadow = Self.nodeShadow(
+      payload: payload, presented: presented, rectPx: rectPx, radiiPx: radiiPx, scale: scale)
     layerIndex = instanceBuffer.count
     let openedLayer = beginLayerIfNeeded(
       payload: payload, presented: presented, hasChildren: hasChildren,
-      needsClipLayer: needsClipLayer, transformInfo: transformInfo,
+      shadow: shadow, needsClipLayer: needsClipLayer, transformInfo: transformInfo,
       rectPx: rectPx, clipPx: clipPx, clipFade: clipFade, opacity: opacity, scale: scale
     )
     let drawOpacity: Float = openedLayer ? 1.0 : opacity
+    if !collected && needsBackdrop {
+      effectEmitter.emitIfNeeded(
+        visual: payload.visual, presented: presented, rect: rect, rectPx: rectPx,
+        radiiPx: radiiPx, clipPx: openedLayer ? GPUInstance.noClip : clipPx,
+        clipFade: openedLayer ? .zero : clipFade, opacity: drawOpacity,
+        scale: scale, timestamp: state.timestamp, context: context,
+        beforeBackground: true, samplesParentBackdrop: openedLayer, into: &instanceBuffer
+      )
+    }
     let clipState = SceneClipResolver.resolveNodeClipState(
       payload: payload, rect: rect, rectPx: rectPx, radiiPx: radiiPx,
       openedLayer: openedLayer, hasTransform: transformInfo.hasTransform,
@@ -393,7 +371,7 @@ extension SceneEncoder {
       !payload.visual.clipShapePrimitives.isEmpty || !payload.maskChildIDs.isEmpty
     emitNodeVisuals(
       payload: payload, presented: presented, rect: rect, rectPx: rectPx, radiiPx: radiiPx,
-      clipState: clipState, openedLayer: openedLayer, opacity: drawOpacity,
+      shadow: shadow, clipState: clipState, openedLayer: openedLayer, opacity: drawOpacity,
       context: context, deferFocusRing: hasChildren || hasMasks, state: state
     )
     if !isNodeExiting && allowsHitTesting {
@@ -514,7 +492,7 @@ extension SceneEncoder {
         instanceBuffer.append(
           GPUInstance.layerBegin(
             rect: SceneClipResolver.scaledRect(layer.rect, scale: scale),
-            opacity: 1.0, blurSigma: 0.0, isAdditive: false,
+            opacity: 1.0, blurSigma: 0.0, blendMode: .normal,
             rotation: layer.rotation, pivot: layer.rotationPivotPt * scale,
             scale: layer.scale, scalePivot: layer.scalePivotPt * scale,
             clip: GPUInstance.noClip, fade: .zero

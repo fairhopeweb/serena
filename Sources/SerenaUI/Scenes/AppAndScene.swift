@@ -121,6 +121,8 @@ package struct SceneEnvironmentContext: Sendable {
   package var autoOpenOnLaunch: Bool? = nil
   package var overlaySpec: OverlaySpec? = nil
   package var behindWindowMaterial: BehindWindowMaterial? = nil
+  package var backdropMask: BackdropMask?
+  package var themeResolver: (@Sendable (ColorScheme, Bool) -> Theme)?
   package var behindWindowCornerRadius: Float? = nil
   package var contentSizing: ContentSizing? = nil
   package var initiallyVisible: Bool? = nil
@@ -248,6 +250,9 @@ public struct WindowSceneDescriptor: Sendable {
   public let titlebarStyle: TitlebarStyle
   public let decorations: Bool
   public let transparent: Bool
+  public let behindWindowMaterial: BehindWindowMaterial
+  public let backdropMask: BackdropMask?
+  package let themeResolver: (@Sendable (ColorScheme, Bool) -> Theme)?
   public let autoOpenOnLaunch: Bool
   public let isGroup: Bool
   public let presentMode: SurfacePresentMode
@@ -278,6 +283,9 @@ public struct WindowSceneDescriptor: Sendable {
     titlebarStyle: TitlebarStyle = .standard,
     decorations: Bool = true,
     transparent: Bool = false,
+    behindWindowMaterial: BehindWindowMaterial = .none,
+    backdropMask: BackdropMask? = nil,
+    themeResolver: (@Sendable (ColorScheme, Bool) -> Theme)? = nil,
     autoOpenOnLaunch: Bool = true,
     isGroup: Bool,
     presentMode: SurfacePresentMode = .fifo,
@@ -304,9 +312,14 @@ public struct WindowSceneDescriptor: Sendable {
     self.resizable = resizable
     self.resizability = resizability
     self.drawsWhileInactive = drawsWhileInactive
-    self.titlebarStyle = titlebarStyle
+    let material = overlaySpec?.behindWindowMaterial ?? behindWindowMaterial
+    self.titlebarStyle =
+      material != .none && titlebarStyle == .standard ? .unified : titlebarStyle
     self.decorations = decorations
-    self.transparent = transparent
+    self.behindWindowMaterial = material
+    self.transparent = transparent || material != .none
+    self.backdropMask = backdropMask
+    self.themeResolver = themeResolver
     self.autoOpenOnLaunch = autoOpenOnLaunch
     self.isGroup = isGroup
     self.presentMode = presentMode
@@ -349,7 +362,12 @@ public struct WindowSceneDescriptor: Sendable {
 
   /// Resolves the effective initial `Theme`, honoring whichever of `.preferredTheme` or
   /// `.preferredColorScheme` was applied innermost, or `fallback` when neither was set.
-  public func resolvedTheme(fallback: Theme = .light) -> Theme {
+  public func resolvedTheme(fallback: Theme = .light, increaseContrast: Bool = false) -> Theme {
+    let theme = preferredTheme(fallback: fallback)
+    return themeResolver?(theme.colorScheme, increaseContrast) ?? theme
+  }
+
+  package func preferredTheme(fallback: Theme) -> Theme {
     switch themePreference {
     case .theme(let theme):
       return theme
@@ -369,6 +387,7 @@ public struct WindowSceneDescriptor: Sendable {
 
 /// Resolved descriptor for a `NamedScene` declared in an `App`.
 public struct NamedSceneDescriptor: Sendable {
+  package let themeResolver: (@Sendable (ColorScheme, Bool) -> Theme)?
   public let name: String
   public let description: String
   public let width: Int?
@@ -383,6 +402,7 @@ public struct NamedSceneDescriptor: Sendable {
 
   package init(
     name: String,
+    themeResolver: (@Sendable (ColorScheme, Bool) -> Theme)? = nil,
     description: String = "",
     width: Int? = nil,
     height: Int? = nil,
@@ -395,6 +415,7 @@ public struct NamedSceneDescriptor: Sendable {
     applyEnvironment: @escaping @Sendable (inout EnvironmentValues) -> Void = { _ in }
   ) {
     self.name = name
+    self.themeResolver = themeResolver
     self.description = description
     self.width = width.map { max($0, 1) }
     self.height = height.map { max($0, 1) }
@@ -409,7 +430,12 @@ public struct NamedSceneDescriptor: Sendable {
 
   /// Resolves the effective initial `Theme`, honoring whichever of `.preferredTheme` or
   /// `.preferredColorScheme` was applied innermost, or `fallback` when neither was set.
-  public func resolvedTheme(fallback: Theme = .light) -> Theme {
+  public func resolvedTheme(fallback: Theme = .light, increaseContrast: Bool = false) -> Theme {
+    let theme = preferredTheme(fallback: fallback)
+    return themeResolver?(theme.colorScheme, increaseContrast) ?? theme
+  }
+
+  private func preferredTheme(fallback: Theme) -> Theme {
     switch themePreference {
     case .theme(let theme):
       return theme

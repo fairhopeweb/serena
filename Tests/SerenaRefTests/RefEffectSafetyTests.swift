@@ -12,8 +12,7 @@ struct RefEffectSafetyTests {
       kind: .liquidGlass, phase: .backdrop, intensity: 1.0, radius: 6.0,
       opacity: 1.0, params: SIMD4(10.0, .infinity, 0.5, 0.5),
       color0: Color.srgb(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.2).simd,
-      color1: Color.white.simd,
-      siblingRect: SIMD4(60, 8, 48, 36), siblingRadii: SIMD4(repeating: -14)
+      color1: Color.white.simd
     )
     let nonFiniteRect = GPUEffectPayload(
       rect: SIMD4(Float.nan, 0, Float.infinity, 10), kind: .meshGradient, opacity: 1.0,

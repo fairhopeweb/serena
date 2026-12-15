@@ -88,7 +88,7 @@ struct MetalHDREDRTests {
       let rawPtr = unsafe Unmanaged.passUnretained(caLayer).toOpaque()
       let layerHandle = NativeSurfaceHandle(bitPattern: UInt(bitPattern: rawPtr))
       let surface = try MetalSurface(
-        context: renderer.context, layerHandle: layerHandle, width: 64, height: 64,
+        renderer: renderer, layerHandle: layerHandle, width: 64, height: 64,
         presentMode: .fifo, colorSpace: .extendedLinearSRGB, enableEDR: true, edrMetadata: .hdr10
       )
       try withExtendedLifetime(caLayer) {
@@ -151,7 +151,7 @@ struct MetalHDREDRTests {
       let layerHandle = NativeSurfaceHandle(bitPattern: UInt(bitPattern: rawPtr))
 
       let surface = try MetalSurface(
-        context: renderer.context, layerHandle: layerHandle, width: 32, height: 32,
+        renderer: renderer, layerHandle: layerHandle, width: 32, height: 32,
         presentMode: .fifo, colorSpace: .displayP3, enableEDR: true, edrMetadata: .hdr10
       )
       try withExtendedLifetime(caLayer) {

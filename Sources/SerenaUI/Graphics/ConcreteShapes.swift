@@ -1,4 +1,5 @@
 public import SerenaCore
+private import SerenaLayout
 public import SerenaRuntime
 
 /// Axis-aligned rectangle shape with square corners.
@@ -208,14 +209,15 @@ public struct Capsule: InsettableShape, BitwiseCopyable, Sendable, Equatable, Ha
         size: bounds.size,
         fill: fill,
         borderColor: stroke,
-        borderWidth: ShapeLayoutHelper.positive(lineWidth)
+        borderWidth: ShapeLayoutHelper.positive(lineWidth),
+        continuous: style == .continuous
       )
     ]
   }
 }
 
 /// Ellipse inscribed inside its frame bounds, using the analytic circle fast-path when circular
-/// and GPU triangle fan / stroke segments when eccentric.
+/// and a single joined outline when eccentric.
 @frozen
 public struct Ellipse: InsettableShape, BitwiseCopyable, Sendable, Equatable, Hashable {
   public var insetAmount: Float
@@ -259,29 +261,8 @@ public struct Ellipse: InsettableShape, BitwiseCopyable, Sendable, Equatable, Ha
         )
       ]
     }
-    let segments = min(max(Int((max(rx, ry) * 0.75).rounded(.up)), 32), 96)
-    var pts: [SIMD2<Float>] = []
-    pts.reserveCapacity(segments)
-    let step = (Float.pi * 2.0) / Float(segments)
-    for i in 0..<segments {
-      let theta = Float(i) * step
-      pts.append(SIMD2(cx + rx * SerenaMath.cos(theta), cy + ry * SerenaMath.sin(theta)))
-    }
-    var out: [CanvasPrimitive] = []
-    if fill.alpha > 0 {
-      let center = SIMD2(cx, cy)
-      for i in 0..<segments {
-        out.append(.triangle(p0: center, p1: pts[i], p2: pts[(i + 1) % segments], fill: fill))
-      }
-    }
-    if stroke.alpha > 0 && safeStroke > 0 {
-      for i in 0..<segments {
-        out.append(
-          .line(from: pts[i], to: pts[(i + 1) % segments], width: safeStroke, color: stroke)
-        )
-      }
-    }
-    return out
+    let path = path(in: LayoutRect(x: 0, y: 0, width: size.x, height: size.y))
+    return path.canvasPrimitives(in: size, fill: fill, stroke: stroke, lineWidth: lineWidth)
   }
 }
 
@@ -323,6 +304,19 @@ public struct ConcentricRectangle: InsettableShape, BitwiseCopyable, Sendable, E
     guard let bounds = ShapeLayoutHelper.insetBounds(size: size, inset: insetAmount) else {
       return []
     }
+    return [
+      .rect(
+        origin: bounds.origin,
+        size: bounds.size,
+        fill: fill,
+        borderColor: stroke,
+        borderWidth: ShapeLayoutHelper.positive(lineWidth),
+        cornerRadii: signedRadii
+      )
+    ]
+  }
+
+  internal var signedRadii: SIMD4<Float> {
     let container = EnvironmentValues.current.containerCornerStyle
     var r = SIMD4<Float>(
       max(max(container.radii.x - insetAmount, minimumCornerRadius), 0),
@@ -334,16 +328,6 @@ public struct ConcentricRectangle: InsettableShape, BitwiseCopyable, Sendable, E
       let uniform = max(max(r.x, r.y), max(r.z, r.w))
       r = SIMD4(repeating: uniform)
     }
-    let signed = container.isContinuous ? SIMD4(-r.x, -r.y, -r.z, -r.w) : r
-    return [
-      .rect(
-        origin: bounds.origin,
-        size: bounds.size,
-        fill: fill,
-        borderColor: stroke,
-        borderWidth: ShapeLayoutHelper.positive(lineWidth),
-        cornerRadii: signed
-      )
-    ]
+    return container.isContinuous ? SIMD4(-r.x, -r.y, -r.z, -r.w) : r
   }
 }

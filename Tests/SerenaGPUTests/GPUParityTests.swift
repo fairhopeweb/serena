@@ -129,7 +129,8 @@ struct GPUParityTests {
         params: SIMD4(0, PrimitiveKind.verticalGradient.shaderValue, 0.5, 1.0),
         uv: blue
       ),
-      GPUInstance.layerBegin(rect: SIMD4(16, 16, 100, 100), opacity: 1.0, isDstIn: true),
+      GPUInstance.layerBegin(
+        rect: SIMD4(16, 16, 100, 100), opacity: 1.0, blendMode: .destinationIn),
       GPUInstance(
         rect: SIMD4(24, 24, 84, 42),
         radii: SIMD4(66, 24, 108, 66),
@@ -152,7 +153,7 @@ struct GPUParityTests {
         rect: SIMD4(122, 26, 48, 48),
         fill: Color(red: 0.2, green: 0.95, blue: 0.65, alpha: 1.0)
       ),
-      GPUInstance.layerBegin(rect: SIMD4(122, 26, 48, 48), opacity: 1.0, isDstIn: true),
+      GPUInstance.layerBegin(rect: SIMD4(122, 26, 48, 48), opacity: 1.0, blendMode: .destinationIn),
       GPUInstance.roundedRect(
         rect: SIMD4(126, 30, 40, 40),
         radius: 20,

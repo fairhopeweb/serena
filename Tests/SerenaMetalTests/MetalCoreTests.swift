@@ -66,12 +66,12 @@ struct MetalCoreTests {
     #expect(msl.contains("function_constant(1)"))
     #expect(msl.contains("function_constant(2)"))
     #expect(msl.contains("function_constant(3)"))
-    #expect(msl.contains("function_constant(4)"))
 
     let expectedEntries = [
       "uber_vs",
       "uber_fs",
       "uber_fs_lcd",
+      "uber_fs_unit_clamp",
       "backdrop_blur_vs",
       "backdrop_blur_fs_down",
       "backdrop_blur_fs_up",
@@ -113,6 +113,7 @@ struct MetalCoreTests {
     #expect(validated.contains("uber.classic.sourceOver"))
     #expect(validated.contains("uber.windfoil.sourceOver"))
     #expect(validated.contains("uber.windfoil.additive"))
+    #expect(validated.contains("uber.windfoil.unitClamp"))
     #expect(validated.contains("uber.lcdDualSource"))
     #expect(validated.contains("uber.pinned.rect"))
     #expect(validated.contains("uber.pinned.shadow"))
@@ -121,7 +122,7 @@ struct MetalCoreTests {
     #expect(validated.contains("backdropBlur.up"))
     #expect(validated.contains("backdropComposite"))
     #expect(validated.contains("layerBlur.normal"))
-    #expect(validated.contains("layerBlur.additive"))
+    #expect(validated.contains("uber.windfoil.dstOut"))
     #expect(validated.contains("clearColor"))
     #expect(validated.contains("presentBlit.rgba8Unorm"))
     #expect(validated.contains("presentBlit.bgra8Unorm"))
@@ -236,7 +237,7 @@ struct MetalCoreTests {
     let clearPipe = try ctx.pipelines.clearColor()
     let blitPipe = try ctx.pipelines.presentBlit(format: .rgba8Unorm)
 
-    let cmd = try MetalCommandBuffer(context: ctx)
+    let cmd = try MetalCommandBuffer(queue: MetalSubmissionQueue(context: ctx))
     do {
       let enc = try cmd.beginRenderPass(target: linearTarget, loadClear: true)
       enc.setPipeline(clearPipe)
@@ -303,7 +304,7 @@ struct MetalCoreTests {
       variant: .windfoil, blendMode: .sourceOver, pinnedKind: .rect)
     let blitPipe = try ctx.pipelines.presentBlit(format: .rgba8Unorm)
 
-    let cmd = try MetalCommandBuffer(context: ctx)
+    let cmd = try MetalCommandBuffer(queue: MetalSubmissionQueue(context: ctx))
     do {
       let enc = try cmd.beginRenderPass(
         target: linearTarget, loadClear: true, clearColor: SIMD4(0, 0, 0, 1))

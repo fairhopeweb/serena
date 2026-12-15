@@ -234,11 +234,11 @@ extension SerenaGPUMetalBridgeTests {
     #expect(surface.presentMode == .fifo)
     #expect(surface.isConfigured == false)
 
-    // Cross-context Metal mismatch & reference-only backend reject cleanly.
+    // Cross-renderer Metal mismatch & reference-only backend reject cleanly.
     do {
       _ = try surface.renderAndPresent(
         using: metalB, globals: globals, instances: Span<GPUInstance>())
-      Issue.record("Expected .surfaceError when presenting Metal surface on different context")
+      Issue.record("Expected .surfaceError when presenting Metal surface on another renderer")
     } catch SerenaGPUError.surfaceError {}
 
     do {

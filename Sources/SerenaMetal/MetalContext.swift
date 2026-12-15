@@ -247,6 +247,21 @@ internal final class MetalLibraryCache: Sendable {
 /// and thread-safe compiled render pipeline cache.
 @safe
 package final class MetalContext: Sendable {
+  /// Windows and offscreen captures share the device, library and pipeline state.
+  /// Each renderer owns a separate, independently releasable texture and buffer pool.
+  private static let shared = Mutex<MetalContext?>(nil)
+
+  internal static func processContext() throws(SerenaGPUError) -> MetalContext {
+    try shared.withLock { (slot: inout MetalContext?) throws(SerenaGPUError) in
+      if let slot { return slot }
+      let context = try MetalContext()
+      slot = context
+      return context
+    }
+  }
+
+  package var pipelineCacheID: ObjectIdentifier { ObjectIdentifier(pipelines) }
+
   /// Returns `true` when compiled with the `SerenaMetal` trait on Apple platforms and a hardware
   /// Metal device is available.
   package static var isSupported: Bool {
@@ -275,7 +290,7 @@ package final class MetalContext: Sendable {
 
   #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
     internal let device: any MTLDevice
-    internal let commandQueue: any MTLCommandQueue
+    internal let readbackQueue: any MTLCommandQueue
     internal let library: any MTLLibrary
   #endif
 
@@ -357,7 +372,7 @@ package final class MetalContext: Sendable {
         archiveLoadMs: archiveCache.loadDurationMs
       )
       self.device = device
-      self.commandQueue = commandQueue
+      self.readbackQueue = commandQueue
       self.library = loadedLib.library
       self.linearSampler = sampler
       self.binaryArchive = archiveCache
@@ -391,7 +406,7 @@ package final class MetalContext: Sendable {
   /// the validated pipeline names.
   package func validateAllShaders() throws(SerenaGPUError) -> [String] {
     var validated: [String] = []
-    validated.reserveCapacity(19)
+    validated.reserveCapacity(20)
 
     _ = try pipelines.uberPipeline(variant: .classic, blendMode: .sourceOver)
     validated.append("uber.classic.sourceOver")
@@ -401,6 +416,8 @@ package final class MetalContext: Sendable {
 
     _ = try pipelines.uberPipeline(variant: .windfoil, blendMode: .additive)
     validated.append("uber.windfoil.additive")
+    _ = try pipelines.uberPipeline(variant: .windfoil, blendMode: .unitClamp)
+    validated.append("uber.windfoil.unitClamp")
 
     if adapterInfo.supportsDualSourceBlending {
       _ = try pipelines.uberPipeline(variant: .lcdDualSource, blendMode: .dualSourceLCD)
@@ -419,14 +436,14 @@ package final class MetalContext: Sendable {
     _ = try pipelines.backdropComposite()
     validated.append("backdropComposite")
 
-    _ = try pipelines.layerBlur(mode: 0, additive: false)
+    _ = try pipelines.layerBlur(mode: 0)
     validated.append("layerBlur.normal")
-    _ = try pipelines.layerBlur(mode: 0, additive: true)
-    validated.append("layerBlur.additive")
-    _ = try pipelines.layerBlur(mode: 2, additive: false)
+    _ = try pipelines.uberPipeline(variant: .windfoil, blendMode: .dstOut)
+    validated.append("uber.windfoil.dstOut")
+    _ = try pipelines.layerBlur(mode: 2)
     validated.append("layerBlur.areaPrefilter")
-    _ = try pipelines.layerBlur(mode: 3, additive: false)
-    validated.append("layerBlur.downsample")
+    _ = try pipelines.layerBlur(mode: 3)
+    validated.append("layerBlur.shadowComposite")
 
     _ = try pipelines.clearColor()
     validated.append("clearColor")

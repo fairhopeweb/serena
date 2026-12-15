@@ -162,8 +162,11 @@ internal final class Phase36OverlayMockHost: LiveWindowHost, Sendable {
     }
   }
 
-  func setBehindWindowMaterial(_ material: BehindWindowMaterial, cornerRadius: Float) {
+  func setBehindWindowMaterial(
+    _ material: BehindWindowMaterial, cornerRadius: Float, mask: BackdropMask?, transparent: Bool
+  ) -> Bool {
     state.withLock { $0.materials.append((material, cornerRadius)) }
+    return true
   }
 
   func windowFrame() -> LayoutRect {

@@ -4,6 +4,8 @@ public import SerenaText
 
 /// Custom 2D GPU canvas primitive emitted directly into Serena's instanced uber-quad buffer.
 public enum CanvasPrimitive: Sendable, Equatable {
+  /// Scoped graphics state, gradient paint or a render-clock stroke.
+  case drawing(CanvasDrawing)
   case rect(
     origin: SIMD2<Float>,
     size: SIMD2<Float>,
@@ -24,7 +26,8 @@ public enum CanvasPrimitive: Sendable, Equatable {
     size: SIMD2<Float>,
     fill: Color,
     borderColor: Color = .clear,
-    borderWidth: Float = 0
+    borderWidth: Float = 0,
+    continuous: Bool = false
   )
   case line(
     from: SIMD2<Float>,

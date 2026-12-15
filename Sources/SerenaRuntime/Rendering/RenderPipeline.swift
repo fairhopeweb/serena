@@ -149,11 +149,10 @@ package final class RenderPipeline {
     let isIncremental =
       commit.incrementalBaseCommitID.map { $0 == latestCommitID } ?? false
 
-    encoder.chrome.hasChildren = commit.hasNativeChildren
+    applyDisplayPreferences(commit)
     latestCommitID = commit.commitID
     viewport = safeViewport
     scale = safeScale
-    clearColor = commit.clearColor
     pendingLowerMs = commit.lowerMs
     pendingLayoutMs = commit.layoutMs
 

@@ -137,7 +137,7 @@
     "family MacWebViewSurface" : 2
   },
   "Sources/SerenaMacWindow/MacOverlayPanel.swift" : {
-    "type MacOverlayPanel" : 440
+    "type MacOverlayPanel" : 378
   },
   "Sources/SerenaMarkdown" : {
     "family MarkdownParser" : 2
@@ -199,9 +199,6 @@
   "Sources/SerenaRuntime/Rendering" : {
     "family RenderPipeline" : 2,
     "family SceneEncoder" : 3
-  },
-  "Sources/SerenaRuntime/Rendering/SceneEncoder+Visuals.swift" : {
-    "extension SceneEncoder" : 375
   },
   "Sources/SerenaRuntime/Scene" : {
     "family RetainedNode" : 8,
@@ -313,9 +310,6 @@
   },
   "Sources/SerenaWebView" : {
     "family WebView" : 2
-  },
-  "Tests/SerenaGPUTests/EffectsParityTests.swift" : {
-    "type EffectsParityTests" : 354
   },
   "Tests/SerenaGPUTests/SerenaGPUBundledTests.swift" : {
     "type SerenaGPUBundledTests" : 354

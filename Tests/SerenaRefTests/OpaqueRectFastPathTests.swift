@@ -22,7 +22,7 @@ struct OpaqueRectFastPathTests {
     )
     let scratch = LocalScratch(
       buffer: LinearFramebuffer(width: w, height: h), begin: inst,
-      clip: clip, additive: false, isDstIn: false, dirty: false
+      clip: clip, blendMode: .normal, dirty: false
     )
     var fastStack: [LocalScratch] = inLayer ? [scratch] : []
     var slowStack: [LocalScratch] = inLayer ? [scratch] : []

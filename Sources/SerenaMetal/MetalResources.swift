@@ -372,7 +372,7 @@ internal final class MetalOwnedTexture: GPUTextureAllocation {
       }
       let staging = try MetalOwnedBuffer(context: context, owner: owner, byteLength: totalBytes)
       guard
-        let cmd = context.commandQueue.makeCommandBuffer(),
+        let cmd = context.readbackQueue.makeCommandBuffer(),
         let blit = cmd.makeBlitCommandEncoder()
       else {
         throw .deviceError("Failed to allocate Metal readback staging resources")

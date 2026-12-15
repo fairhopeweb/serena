@@ -45,7 +45,8 @@ public struct Path: Shape, Sendable, Equatable {
     cornerRadius: Float,
     style: RoundedCornerStyle = .circular
   ) {
-    let r = cornerRadius.isFinite ? max(cornerRadius, 0) : 0
+    let limit = min(rect.width, rect.height) * 0.5
+    let r = cornerRadius.isFinite ? min(max(cornerRadius, 0), limit) : 0
     addRoundedRect(in: rect, cornerSize: SIMD2(r, r), style: style)
   }
 
@@ -152,7 +153,14 @@ public struct Path: Shape, Sendable, Equatable {
       addRect(rect)
       return
     }
-    let kappa: Float = (style == .continuous) ? 0.62 : 0.55228475
+    if style == .continuous {
+      let radius = min(rx, ry)
+      addPath(
+        Path(
+          bounds: rect, signedRadii: SIMD4(repeating: -radius), axisScale: SIMD2(rx, ry) / radius))
+      return
+    }
+    let kappa: Float = 0.55228475
     let kx = rx * kappa
     let ky = ry * kappa
     let x0 = rect.x
@@ -231,6 +239,7 @@ public struct Path: Shape, Sendable, Equatable {
     guard Self.isFinite(center), radius.isFinite, radius > 0 else { return }
     let twoPi = Double.pi * 2.0
     var sweep = endAngle.radians - startAngle.radians
+    guard sweep.isFinite else { return }
     if clockwise {
       if sweep >= 0.0 {
         sweep = sweep.truncatingRemainder(dividingBy: twoPi) - twoPi
@@ -244,7 +253,10 @@ public struct Path: Shape, Sendable, Equatable {
         sweep = twoPi
       }
     }
-    let steps = min(max(Int((abs(sweep) / (Double.pi / 16.0)).rounded(.up)), 4), 256)
+    // Circular cubic arcs split at quarter turns. Bézier flattening then adapts to
+    // the destination scale, including paths enlarged after construction.
+    let segmentAngle = min(Double.pi / 2, 1.4 / max(1, Double(radius) / 200).squareRoot())
+    let steps = Int(min(1_024, max(1, (abs(sweep) / segmentAngle).rounded(.up))))
     let startPt = SIMD2<Float>(
       center.x + radius * Float(SerenaMath.cos(startAngle.radians)),
       center.y + radius * Float(SerenaMath.sin(startAngle.radians))
@@ -254,14 +266,18 @@ public struct Path: Shape, Sendable, Equatable {
     } else {
       addLine(to: startPt)
     }
+    let delta = sweep / Double(steps)
+    let factor = Float(4.0 / 3 * SerenaMath.tan(delta / 4))
+    var from = startPt
     for i in 1...steps {
-      let theta = startAngle.radians + sweep * (Double(i) / Double(steps))
-      addLine(
-        to: SIMD2<Float>(
-          center.x + radius * Float(SerenaMath.cos(theta)),
-          center.y + radius * Float(SerenaMath.sin(theta))
-        )
-      )
+      let theta = startAngle.radians + Double(i) * delta
+      let to = center + SIMD2(Float(SerenaMath.cos(theta)), Float(SerenaMath.sin(theta))) * radius
+      let u = from - center
+      let v = to - center
+      addCurve(
+        to: to, control1: from + SIMD2(-u.y, u.x) * factor,
+        control2: to - SIMD2(-v.y, v.x) * factor)
+      from = to
     }
   }
 

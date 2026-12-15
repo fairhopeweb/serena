@@ -1,33 +1,21 @@
 private import SerenaA11y
 public import SerenaCore
 public import SerenaLayout
+internal import SerenaMotion
 private import SerenaRender
 public import SerenaRuntime
 internal import SerenaText
 
 /// Immediate-mode 2D drawing accumulator emitting zero-texture GPU `CanvasPrimitive`s.
 public struct GraphicsContext: Sendable, Equatable {
-  /// Paint shading specification for `GraphicsContext.fill(_:with:)` and
-  /// `stroke(_:with:lineWidth:)`.
-  @frozen
-  public struct Shading: BitwiseCopyable, Sendable, Equatable, Hashable {
-    public let color: Color
-
-    @inlinable
-    public init(color: Color) {
-      self.color = color
-    }
-
-    @inlinable
-    public static func color(_ color: Color) -> Self {
-      Self(color: color)
-    }
-
-    @AppActor
-    public static func style<S: ShapeStyle>(_ style: S) -> Self {
-      Self(color: style.resolve(in: EnvironmentValues.current).primaryColor)
-    }
+  /// Local geometry is transformed before clipping. Gradients use the same coordinate space.
+  public var transform: Transform = .identity
+  public var opacity: Float = 1 {
+    didSet { opacity = opacity.isFinite ? min(max(opacity, 0), 1) : 0 }
   }
+  internal var clips: [Clip] = []
+  internal var displayScale: Float = 1
+  internal var animatesDashes = false
 
   public var primitives: [CanvasPrimitive]
   internal let environment: EnvironmentValues
@@ -50,49 +38,9 @@ public struct GraphicsContext: Sendable, Equatable {
   }
 
   public static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.primitives == rhs.primitives
-  }
-
-  public mutating func append(_ primitive: CanvasPrimitive) {
-    primitives.append(primitive)
-  }
-
-  // MARK: - SwiftUI-Idiomatic Path, Text, & Image Drawing
-
-  /// Fills all contours of `path` together, implicitly closing open contours. The default
-  /// rule paints nonzero winding; `FillStyle(eoFill: true)` paints odd winding instead.
-  /// A fill exceeding the tessellation budget is omitted as a whole.
-  public mutating func fill(
-    _ path: Path,
-    with shading: Shading,
-    style: FillStyle = FillStyle()
-  ) {
-    guard shading.color.alpha > 0, !path.isEmpty else { return }
-    let emitted = PathTessellator.tessellate(
-      elements: path.elements,
-      fill: shading.color,
-      stroke: .clear,
-      lineWidth: 0,
-      style: style
-    )
-    primitives.append(contentsOf: emitted)
-  }
-
-  /// Strokes `path` using `shading` and `lineWidth`, emitting GPU `CanvasPrimitive.line` segments.
-  public mutating func stroke(
-    _ path: Path,
-    with shading: Shading,
-    lineWidth: Float = 1
-  ) {
-    let safeWidth = ShapeLayoutHelper.positive(lineWidth)
-    guard shading.color.alpha > 0, safeWidth > 0, !path.isEmpty else { return }
-    let emitted = PathTessellator.tessellate(
-      elements: path.elements,
-      fill: .clear,
-      stroke: shading.color,
-      lineWidth: safeWidth
-    )
-    primitives.append(contentsOf: emitted)
+    lhs.primitives == rhs.primitives && lhs.transform == rhs.transform
+      && lhs.opacity == rhs.opacity && lhs.clips == rhs.clips
+      && lhs.displayScale == rhs.displayScale
   }
 
   /// Draws `text` at `point` aligned by `anchor` directly via GPU `CanvasPrimitive.text`.
@@ -113,7 +61,7 @@ public struct GraphicsContext: Sendable, Equatable {
       origin.y -= anchor.y * measured.y
     }
     guard ShapeLayoutHelper.isFinitePoint(origin) else { return }
-    primitives.append(.text(text.content, style: style, origin: origin, maxWidth: nil))
+    append(.text(text.content, style: style, origin: origin, maxWidth: nil))
   }
 
   /// Draws `image` stretched/fitted into `rect` directly via GPU `CanvasPrimitive.image`.
@@ -123,7 +71,7 @@ public struct GraphicsContext: Sendable, Equatable {
       rect.width > 0 && rect.height > 0,
       let nodeImage = resolveNodeImage(image)
     else { return }
-    primitives.append(.image(nodeImage, rect: rect))
+    append(.image(nodeImage, rect: rect))
   }
 
   /// Draws `image` at its intrinsic size anchored around `point` via GPU `CanvasPrimitive.image`.
@@ -145,7 +93,7 @@ public struct GraphicsContext: Sendable, Equatable {
       point.y - anchor.y * size.y
     )
     guard ShapeLayoutHelper.isFinitePoint(origin) else { return }
-    primitives.append(
+    append(
       .image(nodeImage, rect: LayoutRect(x: origin.x, y: origin.y, width: size.x, height: size.y))
     )
   }
@@ -162,7 +110,7 @@ public struct GraphicsContext: Sendable, Equatable {
       return
     }
     let r = cornerRadius.isFinite ? cornerRadius : 0
-    primitives.append(
+    append(
       .rect(origin: origin, size: size, fill: color, cornerRadii: SIMD4(repeating: r))
     )
   }
@@ -178,7 +126,7 @@ public struct GraphicsContext: Sendable, Equatable {
       lineWidth.isFinite, lineWidth > 0
     else { return }
     let r = cornerRadius.isFinite ? cornerRadius : 0
-    primitives.append(
+    append(
       .rect(
         origin: origin,
         size: size,
@@ -192,7 +140,7 @@ public struct GraphicsContext: Sendable, Equatable {
 
   public mutating func fillCircle(center: SIMD2<Float>, radius: Float, color: Color) {
     guard ShapeLayoutHelper.isFinitePoint(center), radius.isFinite, radius > 0 else { return }
-    primitives.append(.circle(center: center, radius: radius, fill: color))
+    append(.circle(center: center, radius: radius, fill: color))
   }
 
   public mutating func strokeCircle(
@@ -204,7 +152,7 @@ public struct GraphicsContext: Sendable, Equatable {
     guard ShapeLayoutHelper.isFinitePoint(center), radius.isFinite, radius > 0,
       lineWidth.isFinite, lineWidth > 0
     else { return }
-    primitives.append(
+    append(
       .circle(
         center: center, radius: radius, fill: .clear, borderColor: color, borderWidth: lineWidth)
     )
@@ -214,7 +162,7 @@ public struct GraphicsContext: Sendable, Equatable {
     guard ShapeLayoutHelper.isFinitePoint(origin), ShapeLayoutHelper.isValidSize(size) else {
       return
     }
-    primitives.append(.capsule(origin: origin, size: size, fill: color))
+    append(.capsule(origin: origin, size: size, fill: color))
   }
 
   public mutating func strokeLine(
@@ -226,7 +174,7 @@ public struct GraphicsContext: Sendable, Equatable {
     guard ShapeLayoutHelper.isFinitePoint(start), ShapeLayoutHelper.isFinitePoint(end),
       width.isFinite, width > 0
     else { return }
-    primitives.append(.line(from: start, to: end, width: width, color: color))
+    append(.line(from: start, to: end, width: width, color: color))
   }
 
   public mutating func fillTriangle(
@@ -238,7 +186,7 @@ public struct GraphicsContext: Sendable, Equatable {
     guard ShapeLayoutHelper.isFinitePoint(p0), ShapeLayoutHelper.isFinitePoint(p1),
       ShapeLayoutHelper.isFinitePoint(p2)
     else { return }
-    primitives.append(.triangle(p0: p0, p1: p1, p2: p2, fill: color))
+    append(.triangle(p0: p0, p1: p1, p2: p2, fill: color))
   }
 
   @AppActor
@@ -308,6 +256,8 @@ public struct Canvas: PrimitiveView, ViewLowerable, PaintedLeafView {
         environment: session.environment,
         measureText: { text, style in cache.measureCanvasText(text, style: style) }
       )
+      ctx.displayScale = session.scale
+      ctx.animatesDashes = merged.loopSpecs.contains { $0.property == .lineDashPhase }
       if resolved.size.x > 0 && resolved.size.y > 0 {
         renderer(&ctx, resolved.size)
       }

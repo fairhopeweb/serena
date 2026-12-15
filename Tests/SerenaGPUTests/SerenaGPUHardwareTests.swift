@@ -110,10 +110,11 @@ struct SerenaGPUHardwareTests {
     if gpu.adapterInfo.backendKind == .metalNative {
       let requiredMetalPipelines = [
         "uber.classic.sourceOver", "uber.windfoil.sourceOver", "uber.windfoil.additive",
+        "uber.windfoil.unitClamp",
         "uber.pinned.rect", "uber.pinned.shadow", "uber.pinned.glyph",
         "backdropBlur.down", "backdropBlur.up", "backdropComposite",
-        "layerBlur.normal", "layerBlur.additive", "layerBlur.areaPrefilter",
-        "layerBlur.downsample", "clearColor", "effect",
+        "layerBlur.normal", "uber.windfoil.dstOut", "layerBlur.areaPrefilter",
+        "layerBlur.shadowComposite", "clearColor", "effect",
         "presentBlit.rgba8Unorm", "presentBlit.bgra8Unorm", "presentBlit.bgra8UnormSRGB",
       ]
       for name in requiredMetalPipelines {
@@ -121,7 +122,7 @@ struct SerenaGPUHardwareTests {
       }
       if gpu.adapterInfo.supportsDualSourceBlending {
         #expect(validated.contains("uber.lcdDualSource"))
-        #expect(validated.count == 19)
+        #expect(validated.count == 20)
       }
     } else {
       let requiredNames = [

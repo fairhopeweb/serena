@@ -95,6 +95,7 @@ extension SerenaAppHost {
     commitMode: Bool,
     slotTransactions: [Int: AnimationTransaction] = [:],
     currentTime: Double? = nil,
+    snapshot: Bool = false,
     protectedStatePath: StructuralPath? = nil
   ) -> LoweredRootResult {
     let sessionRef = session
@@ -113,6 +114,7 @@ extension SerenaAppHost {
         activeSlotTransactions: slotTransactions,
         currentTime: currentTime ?? lastTimestamp
       )
+      lowering.isSnapshot = snapshot
       lowering.visualRectLookup = { geometry.visualRect($0, session: sessionRef) }
       return lowering
     }
@@ -120,28 +122,20 @@ extension SerenaAppHost {
     var rootNode: LoweredNode
     var protectedPathWasVisited = false
     if commitMode {
-      let tracker = subtreeCache.tracker
-      // Only the settled window can prune state. A presentation withdrawal can consume
-      // a one-shot callback during measurement, so carry it through to the final commit.
       var probes = ScrollLayoutProgress()
       while true {
-        tracker.clearRootDirty()
-        let lowered = EnvironmentValues.$current.withValue(environment) {
-          EnvironmentValues.$activeRecorder.withValue(recorder) {
-            withObservationTracking(options: .didSet) {
-              lowering.lowerView(root, path: .root, overlayPatch: nil)
-            } onChange: { [weak tracker] _ in
-              tracker?.markRootDirty()
-            }
-          }
-        }
+        let lowered = lowerTrackedRoot(in: &lowering)
         rootNode = wrapRootWithPresentations(lowered, lowering: &lowering)
-        guard probes.canMeasure, resolveScrollLayout(in: rootNode, progress: &probes) else {
+        if snapshot { lowering.recordPreferenceGeometry(in: [rootNode]) }
+        guard measureProposals(in: rootNode, lowering: &lowering, progress: &probes) else {
           break
         }
-        let callbacks = lowering.collectedPostCommitCallbacks
-        lowering = makeSession()
-        lowering.collectedPostCommitCallbacks = callbacks
+        var next = makeSession()
+        next.measuredChanges = lowering.measuredChanges
+        next.evaluatedSlots = lowering.evaluatedSlots
+        next.collectedPostCommitCallbacks = lowering.collectedPostCommitCallbacks
+        next.effects = lowering.effects
+        lowering = next
       }
       subtreeCache.pruneUnvisited(keeping: lowering.visitedSubtreePaths)
       if let protectedStatePath {
@@ -168,12 +162,26 @@ extension SerenaAppHost {
       presentationOverlays: lowering.collectedPresentationOverlays,
       presentationEscapeHandlers: lowering.collectedPresentationOverlays.map(\.escapeHandler),
       openURLHandlers: lowering.collectedOpenURLHandlers,
-      postCommitCallbacks: lowering.collectedPostCommitCallbacks,
+      postCommitCallbacks: lowering.finalCallbacks,
       coordinateSpaces: lowering.collectedCoordinateSpaces,
-      animationCompletions: lowering.collectedAnimationCompletions,
+      animationCompletions: lowering.finalAnimationCompletions,
       activeKeyframes: lowering.collectedActiveKeyframes,
       protectedPathWasVisited: protectedPathWasVisited
     )
+  }
+
+  private func lowerTrackedRoot(in lowering: inout LoweringSession) -> [LoweredNode] {
+    let tracker = subtreeCache.tracker
+    tracker.clearRootDirty()
+    return EnvironmentValues.$current.withValue(environment) {
+      EnvironmentValues.$activeRecorder.withValue(lowering.accessRecorder) {
+        withObservationTracking(options: .didSet) {
+          lowering.lowerView(root, path: .root, overlayPatch: nil)
+        } onChange: { [weak tracker] _ in
+          tracker?.markRootDirty()
+        }
+      }
+    }
   }
 
   /// Drains completed `MotionCompletionEvent`s from `@RenderActor` and invokes registered
@@ -193,5 +201,17 @@ extension SerenaAppHost {
     }
     _ = await commit(at: timestamp)
     return true
+  }
+}
+
+extension SerenaAppHost {
+  /// Resolve all geometry in the capture itself. Snapshot hosts never mount a live window
+  /// or deliver appearance, task, preference observer, or post-commit callbacks.
+  package func snapshotCommit() -> SceneCommit {
+    let lowered = evaluateAndLowerRoot(commitMode: true, currentTime: 0, snapshot: true)
+    return session.buildCommit(
+      root: lowered.node.materializeDescriptor(), viewport: environment.viewportSize,
+      scale: scale, at: 0, clearColor: .clear, animateInsertions: false
+    )
   }
 }

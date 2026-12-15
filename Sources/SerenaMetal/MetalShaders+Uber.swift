@@ -12,7 +12,7 @@ extension MetalShaders {
       float2 corner = float2(float(vi & 1u), float(vi >> 1u));
       float kind = i.params.y;
       bool is_sentinel = kind == KIND_LAYER_END || kind > 11.5f;
-      float grow = 1.0f + i.params.z * 2.0f;
+      float grow = 1.0f + max(0.0f, i.params.z) * 2.0f;
       if (is_sentinel) {
         grow = 0.0f;
       } else if (kind > 0.5f && kind < 1.5f) {

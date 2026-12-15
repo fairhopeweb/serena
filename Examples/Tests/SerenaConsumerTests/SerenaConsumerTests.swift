@@ -2,6 +2,13 @@ import Serena
 import Testing
 
 private struct Diagonal: Shape {
+  func path(in rect: LayoutRect) -> Path {
+    Path { path in
+      path.move(to: SIMD2(rect.x, rect.y))
+      path.addLine(to: SIMD2(rect.x + rect.width, rect.y + rect.height))
+    }
+  }
+
   func canvasPrimitives(
     in size: SIMD2<Float>, fill _: Color, stroke: Color, lineWidth: Float
   ) -> [CanvasPrimitive] {

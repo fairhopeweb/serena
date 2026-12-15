@@ -1,5 +1,61 @@
 package import SerenaCore
 
+/// How an isolated source composites into its destination, in premultiplied linear color.
+@frozen
+public enum LayerBlendMode: UInt8, Sendable, BitwiseCopyable, Hashable {
+  case normal
+  case plusLighter
+  case destinationIn
+  case destinationOut
+}
+
+extension GPUInstance {
+  package var layerBlendMode: LayerBlendMode {
+    guard let raw = UInt8(exactly: params.x) else { return .normal }
+    return LayerBlendMode(rawValue: raw) ?? .normal
+  }
+
+  package var forcesIsolation: Bool { border.x != 0 || fill.x != 0 }
+
+  // Layer-only lanes. Positive border.x stores a shadow sigma, -1 forces isolation.
+  package var alphaShadow: LayerShadow? {
+    guard border.x > 0, border.x.isFinite else { return nil }
+    return LayerShadow(color: radii, sigma: border.x, offset: SIMD2(fill.y, fill.z))
+  }
+
+  package var layerHole: SIMD4<Float> { border.x > 0 ? .zero : radii }
+
+  package var layerPadding: Float {
+    let sigma = params.z.isFinite ? min(max(params.z, 0), 256) : 0
+    return (sigma > 0.05 ? (sigma * 3).rounded(.up) + 1 : 0) + (alphaShadow?.padding ?? 0)
+  }
+}
+
+package struct LayerShadow: Sendable, BitwiseCopyable {
+  package let color: SIMD4<Float>
+  package let sigma: Float
+  package let offset: SIMD2<Float>
+
+  package init(color: SIMD4<Float>, sigma: Float, offset: SIMD2<Float>) {
+    self.color = color
+    self.sigma = sigma.isFinite ? min(max(sigma, 0.01), 256) : 0.01
+    self.offset =
+      offset.x.isFinite && offset.y.isFinite
+      ? offset.clamped(lowerBound: SIMD2(repeating: -2048), upperBound: SIMD2(repeating: 2048))
+      : .zero
+  }
+
+  package var stride: Int { sigma >= 32 ? 8 : sigma >= 12 ? 4 : sigma >= 3 ? 2 : 1 }
+
+  var padding: Float {
+    (3 * sigma + max(abs(offset.x), abs(offset.y))).rounded(.up) + Float(stride)
+  }
+
+  package var mapping: SIMD4<Float> {
+    SIMD4(1, 1, -offset.x, -offset.y) / Float(stride)
+  }
+}
+
 /// Cache identity `(nodeID, signature)` attached to a retained `.layer` scope (`El::cache`).
 package struct LayerCacheKey: BitwiseCopyable, Sendable, Equatable, Hashable {
   package var nodeID: UInt64
@@ -109,8 +165,7 @@ package struct PlannedLayerScope: Sendable, Equatable {
   package let depth: Int
   package let disposition: LayerDisposition
   package let blurSigma: Float
-  package let isAdditive: Bool
-  package let isDstIn: Bool
+  package let blendMode: LayerBlendMode
   package let isTurned: Bool
   package let isScaled: Bool
 
@@ -124,8 +179,7 @@ package struct PlannedLayerScope: Sendable, Equatable {
     depth: Int,
     disposition: LayerDisposition,
     blurSigma: Float,
-    isAdditive: Bool,
-    isDstIn: Bool = false,
+    blendMode: LayerBlendMode,
     isTurned: Bool,
     isScaled: Bool = false
   ) {
@@ -136,8 +190,7 @@ package struct PlannedLayerScope: Sendable, Equatable {
     self.depth = depth
     self.disposition = disposition
     self.blurSigma = blurSigma
-    self.isAdditive = isAdditive
-    self.isDstIn = isDstIn
+    self.blendMode = blendMode
     self.isTurned = isTurned
     self.isScaled = isScaled
   }
@@ -203,8 +256,7 @@ struct ParsedLayerScope {
   let clip: SIMD4<Float>
   let fade: SIMD4<UInt32>
   let opacity: Float
-  let isAdditive: Bool
-  let isDstIn: Bool
+  let blendMode: LayerBlendMode
   let blurSigma: Float
   let isTurned: Bool
   let isScaled: Bool
@@ -221,8 +273,10 @@ extension GPUInstance {
     rect: SIMD4<Float> = .zero,
     opacity: Float = 1.0,
     blurSigma: Float = 0.0,
-    isAdditive: Bool = false,
-    isDstIn: Bool = false,
+    blendMode: LayerBlendMode = .normal,
+    brightness: Float = 0,
+    isolated: Bool = false,
+    shadow: LayerShadow? = nil,
     rotation: Float = 0.0,
     pivot: SIMD2<Float> = .zero,
     scale: SIMD2<Float> = SIMD2(1.0, 1.0),
@@ -254,13 +308,14 @@ extension GPUInstance {
       }
       cacheFlag = 0.0
     }
-    let blendFlag: Float = isDstIn ? 2.0 : (isAdditive ? 1.0 : 0.0)
+    let adjustment = brightness.isFinite ? min(max(brightness, -1), 1) : 0
     return GPUInstance(
       rect: rect,
-      radii: cacheKey == nil ? cutoutHole : .zero,
-      fill: SIMD4(0.0, 0.0, 0.0, opacity),
-      border: SIMD4(0.0, rotation, pivot.x, pivot.y),
-      params: SIMD4(blendFlag, PrimitiveKind.layer.shaderValue, blurSigma, cacheFlag),
+      radii: shadow?.color ?? (cacheKey == nil ? cutoutHole : .zero),
+      fill: SIMD4(adjustment, shadow?.offset.x ?? 0, shadow?.offset.y ?? 0, opacity),
+      border: SIMD4(shadow?.sigma ?? (isolated ? -1 : 0), rotation, pivot.x, pivot.y),
+      params: SIMD4(
+        Float(blendMode.rawValue), PrimitiveKind.layer.shaderValue, blurSigma, cacheFlag),
       uv: uv,
       clip: clip,
       fade: fade

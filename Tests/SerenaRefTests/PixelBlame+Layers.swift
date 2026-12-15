@@ -112,8 +112,9 @@ extension PixelBlameEvaluator {
     depth: Int,
     stack: inout [BlameLayerScratch]
   ) {
-    let isDstIn = TilePlanner.isDstInLayer(begin)
-    if !isDstIn && !(begin.fill.w.isFinite && begin.fill.w > 0.0 && !children.isEmpty) {
+    let mode = begin.layerBlendMode
+    if mode != .destinationIn && !(begin.fill.w.isFinite && begin.fill.w > 0.0 && !children.isEmpty)
+    {
       return
     }
     if needsPrerenderedLayer(begin: begin, children: children) {
@@ -123,16 +124,15 @@ extension PixelBlameEvaluator {
       return
     }
 
-    let additive = !isDstIn && begin.params.x == 1.0
     let startContrib = contributions.count
-    stack.append(BlameLayerScratch(additive: additive))
+    stack.append(BlameLayerScratch())
     walkRange(childRange, depth: depth + 1, allowTopBackdrops: false, stack: &stack)
     guard let closed = stack.popLast() else { return }
 
     let opacity = UberSDF.clamp01(begin.fill.w)
     let clip = ClipEvaluator(clip: begin.clip, fade: begin.fade, fadeStops: fadeStops)
     let layerClipAlpha = clip.alpha(at: point)
-    let hole = UberSDF.holeAlpha(at: point, hole: begin.radii)
+    let hole = UberSDF.holeAlpha(at: point, hole: begin.layerHole)
     let mask = opacity * layerClipAlpha * hole
     let layerClipped = layerClipAlpha < 1.0 - 1e-5 || hole < 1.0 - 1e-5
 
@@ -150,21 +150,17 @@ extension PixelBlameEvaluator {
       )
     }
 
-    if isDstIn {
+    if mode == .destinationIn || mode == .destinationOut {
       let alpha: Float =
         (closed.dirty && opacity > 0.0) ? (UberSDF.clamp01(closed.color.w) * mask) : 0.0
-      emitDstIn(alpha, stack: &stack)
+      emitDstIn(mode == .destinationIn ? alpha : 1 - alpha, stack: &stack)
     } else if closed.dirty && closed.color != .zero && mask > 0.0 {
-      var src = closed.color
-      if closed.additive {
-        src = src.clamped(lowerBound: .zero, upperBound: SIMD4(repeating: 1.0))
-      }
-      emitColor(src * mask, stack: &stack)
+      emitColor(begin.adjustedLayerColor(closed.color) * mask, mode: mode, stack: &stack)
     }
   }
 
   private func needsPrerenderedLayer(begin: GPUInstance, children: [GPUInstance]) -> Bool {
-    if begin.params.z > 0.05 || TilePlanner.decodeLayerScale(begin) != nil {
+    if begin.layerPadding > 0 || TilePlanner.decodeLayerScale(begin) != nil {
       return true
     }
     if begin.border.y.isFinite && begin.border.y != 0.0 {
@@ -197,9 +193,9 @@ extension PixelBlameEvaluator {
     let sampled = TiledRasterizer.samplePrerenderedLayerRaw(layer, at: point)
     let clip = ClipEvaluator(clip: begin.clip, fade: begin.fade, fadeStops: fadeStops)
     let clipAlpha = clip.alpha(at: point)
-    let hole = UberSDF.holeAlpha(at: point, hole: begin.radii)
+    let hole = UberSDF.holeAlpha(at: point, hole: begin.layerHole)
     let mask = UberSDF.clamp01(begin.fill.w) * clipAlpha * hole
-    let out = mask > 0.0 ? (sampled * mask) : .zero
+    let out = mask > 0.0 ? (begin.adjustedLayerColor(sampled) * mask) : .zero
 
     if sampled != .zero {
       contributions.append(
@@ -216,10 +212,10 @@ extension PixelBlameEvaluator {
       )
     }
 
-    if layer.isDstIn {
-      emitDstIn(out.w, stack: &stack)
+    if layer.blendMode == .destinationIn || layer.blendMode == .destinationOut {
+      emitDstIn(layer.blendMode == .destinationIn ? out.w : 1 - out.w, stack: &stack)
     } else if out != .zero {
-      emitColor(out, stack: &stack)
+      emitColor(out, mode: layer.blendMode, stack: &stack)
     }
   }
 }

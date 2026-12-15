@@ -55,13 +55,9 @@ extension SerenaAppHost {
   /// Measure the bounded window of materialized rows against the actual parent proposal.
   /// Requests another lowering only for a viewport, measured row or inset that changed.
   internal func resolveScrollLayout(
-    in root: LoweredNode, progress: inout ScrollLayoutProgress
+    in descriptor: NodeDescriptor, progress: inout ScrollLayoutProgress
   ) -> Bool {
     let bucket = subtreeCache.scrollHost
-    guard !bucket.autoMeasureLists.isEmpty || !bucket.insetOverlays.isEmpty else { return false }
-    progress.begin()
-    let descriptor = root.materializeDescriptor()
-    session.measureScrollLayout(root: descriptor, viewport: environment.viewportSize)
     var needsLayout = false
     var pendingInsets: Set<NodeID> = []
     var stack = [descriptor]

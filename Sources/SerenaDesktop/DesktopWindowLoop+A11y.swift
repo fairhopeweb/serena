@@ -8,6 +8,7 @@ private import Synchronization
 
 #if os(macOS)
   private import Darwin
+  private import SerenaMacShell
 #endif
 
 // MARK: - Per-Window Accessibility Bridge
@@ -68,6 +69,7 @@ internal final class DesktopA11yActionQueue: Sendable {
 internal final class DesktopAccessibilityBridge: Sendable {
   private struct State: Sendable {
     var adapter: AccessKitAdapter
+    var announcementID: SemanticNodeID?
     var isTornDown: Bool = false
     var focused: Bool?
     var frame: LayoutRect?
@@ -210,10 +212,30 @@ internal final class DesktopAccessibilityBridge: Sendable {
     return tree
   }
 
+  /// Insert a live node under the platform root without changing focus or app node identity.
+  /// Clear its label before an identical repeat so screen readers receive a fresh delta.
+  internal func announce(_ announcement: AccessibilityAnnouncement) {
+    state.withLock { current in
+      guard !current.isTornDown, var tree = current.adapter.previousTree else { return }
+      var id = current.announcementID ?? SemanticNodeID(UInt64.max)
+      if current.announcementID == nil {
+        while tree.nodes[id] != nil { id = SemanticNodeID(id.rawValue &- 1) }
+        current.announcementID = id
+        tree.nodes[tree.rootID]?.children.append(id)
+      }
+      let priority: LiveRegionPoliteness = announcement.priority == .high ? .assertive : .polite
+      tree.nodes[id] = SemanticNode(id: id, role: .text, label: "", liveRegion: priority)
+      _ = current.adapter.submit(tree)
+      tree.nodes[id]?.label = announcement.text
+      _ = current.adapter.submit(tree)
+    }
+  }
+
   @discardableResult
   internal func submit(_ tree: SemanticTree) -> Bool {
     state.withLock { current in
       guard !current.isTornDown, let window = current.window else { return false }
+      current.announcementID = nil
       return current.adapter.submit(Self.windowTree(tree, window: window)) != nil
     }
   }
@@ -298,6 +320,7 @@ extension DesktopWindowLoop {
         title: resolvedName,
         width: first.width ?? 1280,
         height: first.height ?? 800,
+        themeResolver: first.themeResolver,
         isGroup: false,
         presentMode: first.presentMode,
         explicitTheme: first.explicitTheme,
@@ -467,5 +490,22 @@ extension DesktopWindowLoop {
     let components = start.duration(to: clock.now).components
     let seconds = Double(components.seconds) + Double(components.attoseconds) * 1e-18
     return seconds.isFinite ? max(seconds, 0.0) : 0.0
+  }
+}
+
+extension DesktopWindowLoop {
+  internal static func postAnnouncement(
+    _ item: AccessibilityAnnouncement, slots: [DesktopWindowSlot]
+  ) {
+    #if os(macOS)
+      if slots.contains(where: { $0.context.host.videoDriverName == "cocoa" }) {
+        MacAccessibilityAnnouncement.post(item.text, priority: item.priority.rawValue)
+        return
+      }
+    #endif
+    let slot =
+      slots.first { $0.context.host.windowState.isFocused }
+      ?? slots.first { $0.context.host.windowState.isVisible }
+    slot?.context.a11yBridge?.announce(item)
   }
 }

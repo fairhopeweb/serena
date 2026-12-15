@@ -158,7 +158,8 @@ extension MotionScene {
 
     if target.contentTransitionGeneration != previous.contentTransitionGeneration {
       if animateContentTransitionSlot(
-        id: id, slot: &ext.contentTransition, spec: fadeSpec, at: time
+        id: id, slot: &ext.contentTransition,
+        spec: target.isShapeTransition ? spatialSpec : fadeSpec, at: time
       ) {
         mutated = true
       }
@@ -200,7 +201,7 @@ extension MotionScene {
   ) -> Bool {
     guard !spec.isInstantWithoutDelay || slots.x >= 0 else { return false }
     if slots.x < 0 {
-      let prevLab = OKLab(prevColor)
+      let prevLab = OKLabColor(prevColor)
       slots = SIMD4(
         store.setReturningTrackIndex(node: id, property: props.0, value: prevLab.l, at: time),
         store.setReturningTrackIndex(node: id, property: props.1, value: prevLab.a, at: time),
@@ -208,7 +209,7 @@ extension MotionScene {
         store.setReturningTrackIndex(node: id, property: props.3, value: prevLab.alpha, at: time)
       )
     }
-    let nextLab = OKLab(nextColor)
+    let nextLab = OKLabColor(nextColor)
     _ = store.animate(node: id, property: props.0, to: nextLab.l, spec: spec, at: time)
     _ = store.animate(node: id, property: props.1, to: nextLab.a, spec: spec, at: time)
     _ = store.animate(node: id, property: props.2, to: nextLab.b, spec: spec, at: time)

@@ -1,5 +1,5 @@
 #if os(macOS)
-  private import AppKit
+  internal import AppKit
   private import QuartzCore
   package import SerenaCore
   package import SerenaHostSPI
@@ -66,7 +66,7 @@
   /// `NSGlassEffectView` / `NSVisualEffectView` backdrop, and daemon RunLoop helpers.
   @safe
   package enum MacOverlayPanel {
-    private static let backdropViewID = NSUserInterfaceItemIdentifier(
+    internal static let backdropViewID = NSUserInterfaceItemIdentifier(
       "com.serena.behindWindowMaterial"
     )
     private static let metalHostViewID = NSUserInterfaceItemIdentifier(
@@ -305,68 +305,6 @@
       } ?? existing
     }
 
-    /// Installs or removes a behind-window `NSGlassEffectView` / `NSVisualEffectView` backdrop.
-    @discardableResult
-    package static func setBehindWindowMaterial(
-      _ material: BehindWindowMaterial,
-      cornerRadius: Float,
-      on window: NativeSurfaceHandle
-    ) -> Bool {
-      MacThread0Trampoline.runIfMainThread {
-        guard let win = MacThread0Trampoline.checkedNSWindow(from: window),
-          let cv = win.contentView
-        else {
-          return false
-        }
-        let existing = findSubview(in: cv, identifier: backdropViewID)
-        if material == .none {
-          existing?.removeFromSuperview()
-          return true
-        }
-        let safeR = (cornerRadius.isFinite && cornerRadius > 0.0) ? CGFloat(cornerRadius) : 0.0
-        let backdrop: NSView
-        if material == .glass {
-          let glassView: NSGlassEffectView
-          if let reused = existing as? NSGlassEffectView {
-            glassView = reused
-          } else {
-            existing?.removeFromSuperview()
-            glassView = NSGlassEffectView(frame: cv.bounds)
-          }
-          glassView.cornerRadius = safeR
-          backdrop = glassView
-        } else {
-          let effectView: NSVisualEffectView
-          if let reused = existing as? NSVisualEffectView {
-            effectView = reused
-          } else {
-            existing?.removeFromSuperview()
-            effectView = NSVisualEffectView(frame: cv.bounds)
-          }
-          effectView.material = mapEffectMaterial(material)
-          effectView.blendingMode = .behindWindow
-          effectView.state = .active
-          backdrop = effectView
-        }
-        backdrop.identifier = backdropViewID
-        backdrop.autoresizingMask = [.width, .height]
-        backdrop.frame = cv.bounds
-        backdrop.wantsLayer = true
-        if let layer = backdrop.layer {
-          layer.cornerRadius = safeR
-          layer.masksToBounds = safeR > 0.0
-        }
-        if unsafe backdrop.superview == nil {
-          if let anchor = findMetalSubview(in: cv) ?? cv.subviews.first {
-            cv.addSubview(backdrop, positioned: .below, relativeTo: anchor)
-          } else {
-            cv.addSubview(backdrop)
-          }
-        }
-        return true
-      } ?? false
-    }
-
     /// Switches the macOS application between accessory (no Dock icon) and regular policy.
     @discardableResult
     package static func setAccessoryPolicy(_ accessory: Bool) -> Bool {
@@ -479,7 +417,7 @@
     }
 
     @MainActor
-    private static func findMetalSubview(in parent: NSView) -> NSView? {
+    internal static func findMetalSubview(in parent: NSView) -> NSView? {
       if let byID = findSubview(in: parent, identifier: metalHostViewID) {
         return byID
       }
@@ -494,7 +432,7 @@
       }
     }
 
-    private static func mapEffectMaterial(
+    internal static func mapEffectMaterial(
       _ material: BehindWindowMaterial
     ) -> NSVisualEffectView.Material {
       switch material {

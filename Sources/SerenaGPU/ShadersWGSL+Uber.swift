@@ -65,7 +65,7 @@ extension ShadersWGSL {
       let corner = vec2<f32>(f32(i.vi & 1u), f32(i.vi >> 1u));
       let kind = i.params.y;
       let is_sentinel = kind == KIND_LAYER_END || kind > 11.5;
-      var grow = 1.0 + i.params.z * 2.0;
+      var grow = 1.0 + max(0.0, i.params.z) * 2.0;
       if (is_sentinel) {
         grow = 0.0;
       } else if (kind > 0.5 && kind < 1.5) {

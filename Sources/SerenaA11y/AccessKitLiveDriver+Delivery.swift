@@ -269,6 +269,9 @@ extension AccessKitNativeDelivery {
         preconditionFailure("Missing native AccessKit node")
       }
       unsafe procs.nodeSetBounds(nodePtr, rect(record.bounds))
+      if record.liveRegionCode != 0 {
+        unsafe procs.nodeSetLive(nodePtr, record.liveRegionCode)
+      }
       if let label = update.string(for: record.label) {
         label.withCString { cLabel in
           unsafe procs.nodeSetLabel(nodePtr, cLabel)

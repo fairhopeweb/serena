@@ -29,6 +29,7 @@ internal struct DesktopWindowSlot {
 
   @discardableResult
   mutating func applyPendingShellUpdates() -> DesktopShellControlSnapshot {
+    context.appState.backdrop.applyPending(on: context.host)
     let (snapshot, pendingTree) = context.shellControls.takeShellUpdate()
     let hasPendingNativeCommands = context.nativeSurfaceReconciler.hasPendingCommands
     let childTookFocus =

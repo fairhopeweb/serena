@@ -135,7 +135,7 @@ struct SerenaMotionTests {
     ]
 
     for original in palette {
-      let restored = OKLab(original).toColor()
+      let restored = OKLabColor(original).toColor()
       #expect(abs(restored.red - original.red) < 1e-4)
       #expect(abs(restored.green - original.green) < 1e-4)
       #expect(abs(restored.blue - original.blue) < 1e-4)
@@ -144,7 +144,7 @@ struct SerenaMotionTests {
 
     // Fading opaque red to clear in premultiplied OKLab keeps unpremultiplied hue pure red.
     let red = Color(red: 1.0, green: 0.0, blue: 0.0, alpha: 1.0)
-    let mid = OKLab.lerp(OKLab(red), OKLab(.clear), t: 0.5).toColor()
+    let mid = OKLabColor.lerp(OKLabColor(red), OKLabColor(.clear), t: 0.5).toColor()
     #expect(abs(mid.alpha - 0.5) < 1e-4)
     #expect(abs((mid.red / mid.alpha) - 1.0) < 1e-4)
     #expect(abs(mid.green / mid.alpha) < 1e-4)

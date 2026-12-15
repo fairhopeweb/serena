@@ -336,15 +336,11 @@ public struct LinearFramebuffer: Sendable, Equatable {
   }
 
   @inlinable
-  public mutating func blendOver(x: Int, y: Int, source: SIMD4<Float>, additive: Bool = false) {
+  public mutating func blendOver(x: Int, y: Int, source: SIMD4<Float>) {
     guard source.x.isFinite && source.y.isFinite && source.z.isFinite && source.w.isFinite else {
       return
     }
     let idx = y * width + x
-    if additive {
-      pixels[idx] += source
-      return
-    }
     if source.w <= 0.0 && source.x <= 0.0 && source.y <= 0.0 && source.z <= 0.0 {
       return
     }

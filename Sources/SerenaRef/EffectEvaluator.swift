@@ -80,8 +80,17 @@ package enum EffectEvaluator {
       return evalGrain(payload, point: point, shapeCov: shapeCov, opacity: opacity)
     case .shimmer:
       return evalShimmer(payload, uv: uv, shapeCov: shapeCov, opacity: opacity)
-    case .liquidGlass:
-      return evalLiquidGlass(payload, point: point, opacity: opacity, backdrop: backdrop)
+    case .metaball, .liquidGlass:
+      func render(_ values: Span<SIMD4<Float>>) -> SIMD4<Float> {
+        if payload.kind == .metaball {
+          guard values.count >= 3 else { return .zero }
+          let surface = glassSDF(point: point, payload: payload, values: values)
+          return surface.1 * (shapeCov * opacity * UberSDF.clamp01(0.5 - surface.0))
+        }
+        return evalLiquidGlass(
+          payload, point: point, opacity: opacity, backdrop: backdrop, values: values)
+      }
+      return resources.effectArena?.withUniforms(for: payload, render) ?? render(.init())
     case .audioBars:
       return evalAudioBars(payload, point: point, shapeCov: shapeCov, opacity: opacity)
     case .custom:
@@ -256,19 +265,27 @@ extension EffectEvaluator {
     _ p: GPUEffectPayload,
     point: SIMD2<Float>,
     opacity: Float,
-    backdrop: PreparedEffectBackdrop?
+    backdrop: PreparedEffectBackdrop?, values: Span<SIMD4<Float>>
   ) -> SIMD4<Float> {
-    let (d, blendH) = glassSDF(point: point, payload: p)
+    let (d, tint) = glassSDF(point: point, payload: p, values: values)
     let cov = UberSDF.clamp01(0.5 - d)
-    if cov <= 0.0 { return .zero }
+    var shadow = SIMD4<Float>.zero
+    if p.shadowColor.w > 0 && cov < 1 {
+      let pos = point - SIMD2(p.shadowParams.x, p.shadowParams.y)
+      let sd = glassSDF(point: pos, payload: p, values: values).0
+      let extent = max(2 * p.shadowParams.z, 0.5)
+      let t = UberSDF.clamp01(0.5 - sd / (2 * extent))
+      shadow = p.shadowColor * (t * t * (3 - 2 * t) * (1 - cov))
+    }
+    if cov <= 0.0 { return shadow * opacity }
 
     let eps: Float = 0.75
     let gx =
-      glassSDF(point: point + SIMD2(eps, 0.0), payload: p).0
-      - glassSDF(point: point - SIMD2(eps, 0.0), payload: p).0
+      glassSDF(point: point + SIMD2(eps, 0.0), payload: p, values: values).0
+      - glassSDF(point: point - SIMD2(eps, 0.0), payload: p, values: values).0
     let gy =
-      glassSDF(point: point + SIMD2(0.0, eps), payload: p).0
-      - glassSDF(point: point - SIMD2(0.0, eps), payload: p).0
+      glassSDF(point: point + SIMD2(0.0, eps), payload: p, values: values).0
+      - glassSDF(point: point - SIMD2(0.0, eps), payload: p, values: values).0
     let glen = (gx * gx + gy * gy).squareRoot()
     let n = glen > 1e-4 ? SIMD2(gx / glen, gy / glen) : SIMD2<Float>(0.0, -1.0)
 
@@ -283,15 +300,6 @@ extension EffectEvaluator {
       point: point, refractPx: refractPx, dispPx: dispPx,
       edgeDepth: edgeDepth, style: p.style, backdrop: backdrop
     )
-    let hasValidSibling =
-      p.siblingRect.x.isFinite && p.siblingRect.y.isFinite
-      && p.siblingRect.z.isFinite && p.siblingRect.w.isFinite
-      && p.siblingRect.z > 0.0 && p.siblingRect.w > 0.0
-      && p.params.y.isFinite && p.params.y > 0.0 && p.params.y < 1e20
-    let tint: SIMD4<Float> =
-      (hasValidSibling && p.color2.w > 0.001)
-      ? mix4(p.color2, p.color0, blendH)
-      : p.color0
     let baseRGB = SIMD3(
       tint.x + refracted.x * (1.0 - tint.w),
       tint.y + refracted.y * (1.0 - tint.w),
@@ -311,7 +319,7 @@ extension EffectEvaluator {
     let r = min(max(baseRGB.x + rimCol.x * spec * (1.0 - baseRGB.x * 0.35), 0.0), outA)
     let g = min(max(baseRGB.y + rimCol.y * spec * (1.0 - baseRGB.y * 0.35), 0.0), outA)
     let b = min(max(baseRGB.z + rimCol.z * spec * (1.0 - baseRGB.z * 0.35), 0.0), outA)
-    return SIMD4(r, g, b, outA) * (cov * opacity)
+    return (SIMD4(r, g, b, outA) * cov + shadow) * opacity
   }
 
   private static func sampleRefractedGlass(
@@ -358,7 +366,7 @@ extension EffectEvaluator {
     let v3 = SIMD3<Float>(0.0, 0.0, 1.0)
     let ndotv = UberSDF.clamp01(n3.z)
     let fresnel = 0.04 + 0.96 * safePow(1.0 - ndotv, 4.0)
-    let rimBand = SerenaMath.exp(-abs(d + 0.75) * 0.9)
+    let rimBand: Float = p.color1.w > 0 ? SerenaMath.exp(-abs(d + 0.75) * 0.9) : 0
 
     let dirLight = normalize3(SIMD3<Float>(-0.45, -0.75, 0.48))
     let dirHalf = normalize3(dirLight + v3)
@@ -367,18 +375,7 @@ extension EffectEvaluator {
     var ptrSpec: Float = 0.0
     var ptrSheen: Float = 0.0
     if p.params.z.isFinite && p.params.w.isFinite && p.params.z >= 0.0 && p.params.w >= 0.0 {
-      var ptrBox = p.rect
-      if p.siblingRect.x.isFinite && p.siblingRect.y.isFinite
-        && p.siblingRect.z.isFinite && p.siblingRect.w.isFinite
-        && p.siblingRect.z > 0.0 && p.siblingRect.w > 0.0
-        && p.params.y.isFinite && p.params.y > 0.0 && p.params.y < 1e20
-      {
-        let ux0 = min(ptrBox.x, p.siblingRect.x)
-        let uy0 = min(ptrBox.y, p.siblingRect.y)
-        let ux1 = max(ptrBox.x + ptrBox.z, p.siblingRect.x + p.siblingRect.z)
-        let uy1 = max(ptrBox.y + ptrBox.w, p.siblingRect.y + p.siblingRect.w)
-        ptrBox = SIMD4(ux0, uy0, ux1 - ux0, uy1 - uy0)
-      }
+      let ptrBox = p.rect
       let ptrPx = SIMD2(ptrBox.x + p.params.z * ptrBox.z, ptrBox.y + p.params.w * ptrBox.w)
       let toPtr = ptrPx - point
       let ptrDist = (toPtr.x * toPtr.x + toPtr.y * toPtr.y).squareRoot()
@@ -394,31 +391,32 @@ extension EffectEvaluator {
     )
   }
 
-  private static func glassSDF(point: SIMD2<Float>, payload p: GPUEffectPayload) -> (Float, Float) {
-    let h1 = SIMD2(p.rect.z * 0.5, p.rect.w * 0.5)
-    let d1 = UberSDF.sdRounded(
-      point: SIMD2(point.x - (p.rect.x + h1.x), point.y - (p.rect.y + h1.y)),
-      half: h1,
-      radii: p.radii
-    )
-    if p.siblingRect.x.isFinite && p.siblingRect.y.isFinite
-      && p.siblingRect.z.isFinite && p.siblingRect.w.isFinite
-      && p.siblingRect.z > 0.0 && p.siblingRect.w > 0.0
-      && p.params.y.isFinite && p.params.y > 0.0 && p.params.y < 1e20
-    {
-      let h2 = SIMD2(p.siblingRect.z * 0.5, p.siblingRect.w * 0.5)
-      let d2 = UberSDF.sdRounded(
-        point: SIMD2(
-          point.x - (p.siblingRect.x + h2.x), point.y - (p.siblingRect.y + h2.y)
-        ),
-        half: h2,
-        radii: p.siblingRadii
-      )
-      let k = min(p.params.y, 4_096.0)
-      let h = UberSDF.clamp01(0.5 + 0.5 * (d2 - d1) / k)
-      return (d2 + (d1 - d2) * h - k * h * (1.0 - h), h)
+  private static func glassSDF(
+    point: SIMD2<Float>, payload p: GPUEffectPayload, values: Span<SIMD4<Float>>
+  ) -> (Float, SIMD4<Float>) {
+    let count = min(values.count / 3, 8)
+    let k = p.params.y > 0 && p.params.y < 1e20 ? min(p.params.y, 4096) : 0
+    var distance: Float = 0
+    var tint = p.color0
+    for i in 0..<max(1, count) {
+      let rect = count > 0 ? values[i * 3] : p.rect
+      let radii = count > 0 ? values[i * 3 + 1] : p.radii
+      let color = count > 0 ? values[i * 3 + 2] : p.color0
+      let half = SIMD2(rect.z, rect.w) * 0.5
+      let d = UberSDF.sdRounded(
+        point: point - (SIMD2(rect.x, rect.y) + half), half: half, radii: radii)
+      if i == 0 || k == 0 {
+        if i == 0 || d < distance {
+          distance = d
+          tint = color
+        }
+      } else {
+        let h = UberSDF.clamp01(0.5 + 0.5 * (d - distance) / k)
+        distance = d + (distance - d) * h - k * h * (1 - h)
+        tint = mix4(color, tint, h)
+      }
     }
-    return (d1, 1.0)
+    return (distance, tint)
   }
 
   internal static func evalAudioBars(

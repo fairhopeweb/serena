@@ -322,6 +322,18 @@ extension AnimationStore {
 }
 
 extension AnimationStore {
+  /// Cancel delays and finish even an infinite autoreverse on the authored endpoint.
+  /// Snapping through the normal completion counters preserves grouped and logical completions.
+  internal mutating func settleActiveTracks() {
+    while !activeIndices.isEmpty {
+      let idx = Int(activeIndices[activeIndices.count - 1])
+      let endpoint = hasPending[idx] != 0 ? pending[idx].target : trackMeta[idx].finalTarget
+      pending[idx] = .empty
+      hasPending[idx] = 0
+      snapTrack(trackIndex: idx, target: endpoint, emitSettle: true)
+    }
+  }
+
   internal mutating func snapTrack(trackIndex idx: Int, target: Double, emitSettle: Bool) {
     clearAdditive(trackIndex: idx)
     targets[idx] = target
@@ -354,6 +366,20 @@ extension AnimationStore {
     trackMeta[idx].completionToken = token
     trackMeta[idx].completionCriteria = criteria
     trackMeta[idx].logicalEmitted = 0
+    retainCompletionCount(token)
+  }
+
+  /// Hold each transaction open until every lane has registered. An unchanged leading
+  /// edge may settle synchronously before the trailing edge even starts animating.
+  internal mutating func beginCommit(tokens: [UInt64]) {
+    for token in tokens where token != 0 { retainCompletionCount(token) }
+  }
+
+  internal mutating func endCommit(tokens: [UInt64]) {
+    for token in tokens where token != 0 { releaseCompletionCount(token: token, finished: true) }
+  }
+
+  private mutating func retainCompletionCount(_ token: UInt64) {
     var counter = completionCounters[token] ?? CompletionCounter(activeCount: 0, anyInterrupted: 0)
     counter.activeCount &+= 1
     completionCounters[token] = counter

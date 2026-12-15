@@ -151,6 +151,7 @@
           if (n) n->role = role;
           return n;
         }
+        void accesskit_node_set_live(void *p, uint8_t v) { (void)p; (void)v; }
         void accesskit_node_set_label(void *p, const char *s) {
           mock_node *n = (mock_node *)p;
           if (n && s) snprintf(n->label, sizeof(n->label), "%s", s);

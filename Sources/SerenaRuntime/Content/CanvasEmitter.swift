@@ -95,7 +95,7 @@ extension GPUInstance {
 
 /// Stateless leaf encoder translating `CanvasPrimitive` arrays into `GPUInstance` primitives.
 internal enum CanvasEmitter {
-  private struct Context {
+  struct Context {
     let originPx: SIMD2<Float>
     let scale: Float
     let clipPx: SIMD4<Float>
@@ -122,6 +122,7 @@ internal enum CanvasEmitter {
     return hasBackground || hasBorder || hasText
   }
 
+  @RenderActor
   internal static func emitPrimitives(
     _ primitives: [CanvasPrimitive],
     textInstances: [Int: [GPUInstance]],
@@ -131,17 +132,54 @@ internal enum CanvasEmitter {
     clipPx: SIMD4<Float>,
     clipFade: SIMD4<UInt32>,
     opacity: Float,
+    dashPhase: Double = 0,
     into instances: inout UniqueArray<GPUInstance>
   ) {
     guard !primitives.isEmpty, rect.x.isFinite && rect.y.isFinite else { return }
     let originPx = SIMD2<Float>(rect.x * scale, rect.y * scale)
-    guard originPx.x.isFinite && originPx.y.isFinite else { return }
+    guard originPx.x.isFinite, originPx.y.isFinite, scale.isFinite, scale > 0,
+      opacity.isFinite, opacity >= 0, opacity <= 1
+    else { return }
     let ctx = Context(
       originPx: originPx, scale: scale, clipPx: clipPx, clipFade: clipFade,
       opacity: opacity, textInstances: textInstances, resolvedImages: resolvedImages
     )
-    for idx in primitives.indices {
-      emitPrimitive(primitives[idx], index: idx, in: ctx, into: &instances)
+    var depth = 0
+    var idx = primitives.startIndex
+    while idx < primitives.endIndex {
+      defer { idx += 1 }
+      if case .drawing(let op) = primitives[idx] {
+        switch op.command {
+        case .begin(let opacity, let mask, let pivot, let scale, let rotation):
+          let anchor = originPx + pivot * ctx.scale
+          let valid =
+            anchor.x.isFinite && anchor.y.isFinite && scale.x.isFinite
+            && scale.y.isFinite && rotation.isFinite
+          let safeAnchor = valid ? anchor : .zero
+          instances.append(
+            GPUInstance.layerBegin(
+              opacity: valid ? opacity : 0, blendMode: mask ? .destinationIn : .normal,
+              rotation: valid ? rotation : 0,
+              pivot: safeAnchor, scale: valid ? scale : SIMD2(1, 1), scalePivot: safeAnchor))
+          depth += 1
+        case .end:
+          guard depth > 0 else { continue }
+          instances.append(GPUInstance.layerEnd())
+          depth -= 1
+        case .gradient(let gradient, let edges):
+          gradient.emit(edges: edges, in: ctx, into: &instances)
+        case .dash(let animation):
+          animation.emit(phase: dashPhase, in: ctx, into: &instances)
+        }
+      } else {
+        emitPrimitive(primitives[idx], index: idx, in: ctx, into: &instances)
+      }
+    }
+    // A caller can remove entries from the public primitives array. Never let an
+    // incomplete graphics context close or capture layers belonging to another node.
+    while depth > 0 {
+      instances.append(GPUInstance.layerEnd())
+      depth -= 1
     }
   }
 
@@ -152,6 +190,7 @@ internal enum CanvasEmitter {
     into instances: inout UniqueArray<GPUInstance>
   ) {
     switch primitive {
+    case .drawing: break
     case .rect(let origin, let size, let fill, let borderColor, let borderWidth, let cornerRadii):
       emitRect(
         origin: origin, size: size, fill: fill, borderColor: borderColor,
@@ -167,11 +206,12 @@ internal enum CanvasEmitter {
         fill: fill, borderColor: borderColor, borderWidth: borderWidth,
         cornerRadii: SIMD4(repeating: radius), in: ctx, into: &instances
       )
-    case .capsule(let origin, let size, let fill, let borderColor, let borderWidth):
+    case .capsule(let origin, let size, let fill, let borderColor, let borderWidth, let continuous):
       guard size.x.isFinite && size.y.isFinite && size.x > 0.0 && size.y > 0.0 else { return }
       emitRect(
         origin: origin, size: size, fill: fill, borderColor: borderColor,
-        borderWidth: borderWidth, cornerRadii: SIMD4(repeating: min(size.x, size.y) * 0.5),
+        borderWidth: borderWidth,
+        cornerRadii: SIMD4(repeating: min(size.x, size.y) * (continuous ? -0.5 : 0.5)),
         in: ctx, into: &instances
       )
     case .line(let from, let to, let width, let color):
@@ -188,6 +228,9 @@ internal enum CanvasEmitter {
     }
   }
 
+}
+
+extension CanvasEmitter {
   private static func emitText(
     index: Int,
     origin: SIMD2<Float>,
@@ -321,7 +364,7 @@ internal enum CanvasEmitter {
     )
   }
 
-  private static func emitTriangle(
+  static func emitTriangle(
     p0: SIMD2<Float>,
     p1: SIMD2<Float>,
     p2: SIMD2<Float>,
@@ -366,11 +409,11 @@ internal enum CanvasEmitter {
     return scaled.isFinite ? scaled : 0.0
   }
 
-  private static func sanitizeColor(_ color: Color) -> Color {
+  static func sanitizeColor(_ color: Color) -> Color {
     Color(
-      red: color.red.isFinite ? max(color.red, 0.0) : 0.0,
-      green: color.green.isFinite ? max(color.green, 0.0) : 0.0,
-      blue: color.blue.isFinite ? max(color.blue, 0.0) : 0.0,
+      red: color.red.isFinite ? min(max(color.red, 0.0), 65_504) : 0.0,
+      green: color.green.isFinite ? min(max(color.green, 0.0), 65_504) : 0.0,
+      blue: color.blue.isFinite ? min(max(color.blue, 0.0), 65_504) : 0.0,
       alpha: color.alpha.isFinite ? min(max(color.alpha, 0.0), 1.0) : 0.0
     )
   }

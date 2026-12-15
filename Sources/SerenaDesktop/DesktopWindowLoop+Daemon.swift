@@ -108,6 +108,7 @@ internal final class DesktopDaemonRuntime: Sendable {
   let panelController: PanelController
   let togglePanelAction: TogglePanelAction
   let shellServices: DesktopShellServicesRuntime
+  let announcements: AccessibilityAnnouncement.Mailbox?
   private let accessoryApplied = Mutex(false)
 
   var idleDaemonWakeHandle: any WindowWakeHandle {
@@ -122,6 +123,9 @@ internal final class DesktopDaemonRuntime: Sendable {
     existingShellServices: DesktopShellServicesRuntime? = nil
   ) {
     self.runsAsDaemon = catalog.runsAsDaemon
+    self.announcements =
+      options.enableAccessibility && !hasCustomWindowFactory
+      ? AccessibilityAnnouncement.Mailbox { activeWakeProxy.wake() } : nil
     let useLiveOS =
       options.videoDriverOverride == nil && !hasCustomWindowFactory
       && options.trayDriverFactory == nil && options.shortcutDriverFactory == nil
@@ -308,6 +312,11 @@ extension DesktopWindowLoop {
     _ = daemon.trayCenter.pollEvents()
     _ = daemon.shortcutCenter.pollEvents(now: session.elapsedSeconds())
     daemon.shellServices.pollEvents()
+    if let mailbox = daemon.announcements {
+      for item in mailbox.drain() {
+        Self.postAnnouncement(item, slots: slots)
+      }
+    }
     if !slots.isEmpty {
       let incomingURLs = daemon.shellServices.drainPendingOpenURLs()
       if !incomingURLs.isEmpty {

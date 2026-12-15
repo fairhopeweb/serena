@@ -65,11 +65,11 @@ extension SIMD4: KeyframeAnimatable where Scalar: BinaryFloatingPoint {
 extension Color: KeyframeAnimatable {
   public static var keyframeLaneCount: Int { 4 }
   public func encodeKeyframeLanes() -> [Double] {
-    let lab = OKLab(self)
+    let lab = OKLabColor(self)
     return [lab.l, lab.a, lab.b, lab.alpha]
   }
   public static func decodeKeyframeLanes(_ lanes: [Double]) -> Color {
-    OKLab(
+    OKLabColor(
       l: lanes.count > 0 ? lanes[0] : 0.0,
       a: lanes.count > 1 ? lanes[1] : 0.0,
       b: lanes.count > 2 ? lanes[2] : 0.0,

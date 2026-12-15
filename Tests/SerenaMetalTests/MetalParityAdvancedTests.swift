@@ -142,7 +142,7 @@ struct MetalParityAdvancedTests {
       ),
       GPUInstance.layerEnd(),
       GPUInstance.layerBegin(
-        rect: SIMD4(104, 24, 64, 64), opacity: 0.9, blurSigma: 4.0, isAdditive: true
+        rect: SIMD4(104, 24, 64, 64), opacity: 0.9, blurSigma: 4.0, blendMode: .plusLighter
       ),
       GPUInstance.roundedRect(
         rect: SIMD4(106, 28, 42, 42), radius: 6,

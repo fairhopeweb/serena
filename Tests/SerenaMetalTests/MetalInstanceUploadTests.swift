@@ -12,7 +12,7 @@ struct MetalInstanceUploadTests {
     let scene = [GPUInstance](repeating: .init(rect: .zero), count: 64)
     for _ in 0..<3 {
       let slot = try pool.uploadInstancesWithSlot(scene.span).slot
-      let command = try MetalCommandBuffer(context: renderer.context)
+      let command = try MetalCommandBuffer(queue: renderer.submissions)
       try command.commitAndWait()
       pool.markSlotInFlight(slot, commandBuffer: command)
     }
@@ -45,7 +45,7 @@ struct MetalInstanceUploadTests {
       #expect(pool.instanceBytesUploaded == stride * changed)
       let expected = scene.withUnsafeBytes { unsafe Array($0) }
       #expect(buffer.readBytes(count: expected.count) == expected)
-      let command = try MetalCommandBuffer(context: renderer.context)
+      let command = try MetalCommandBuffer(queue: renderer.submissions)
       try command.commitAndWait()
       pool.markSlotInFlight(slot, commandBuffer: command)
     }

@@ -159,8 +159,20 @@ extension SDL3WindowHost {
     #endif
   }
 
+  #if os(macOS)
+    package func scheduleWindowUpdate(
+      _ update: @escaping @Sendable (SDL3WindowHost) -> Void
+    ) {
+      MacThread0Trampoline.performOnMainThread { [weak self] in
+        if let self, self.windowState.isOpen { update(self) }
+      }
+    }
+  #endif
+
   /// Configures native behind-window blur / glass material behind the swapchain layer.
-  package func setBehindWindowMaterial(_ material: BehindWindowMaterial, cornerRadius: Float) {
+  package func setBehindWindowMaterial(
+    _ material: BehindWindowMaterial, cornerRadius: Float, mask: BackdropMask?, transparent: Bool
+  ) -> Bool {
     let safeR = cornerRadius.isFinite ? max(cornerRadius, 0.0) : 0.0
     let nsWindow = state.withLock { current -> NativeSurfaceHandle? in
       guard current.windowState.isOpen, !current.closeRequested else { return nil }
@@ -173,11 +185,13 @@ extension SDL3WindowHost {
     }
     #if os(macOS)
       if let nsWindow {
-        _ = MacOverlayPanel.setBehindWindowMaterial(material, cornerRadius: safeR, on: nsWindow)
+        return MacOverlayPanel.setBehindWindowMaterial(
+          material, cornerRadius: safeR, mask: mask, transparent: transparent, on: nsWindow)
       }
     #else
       _ = nsWindow
     #endif
+    return false
   }
 
   /// Returns the current logical window frame in top-left desktop coordinates.

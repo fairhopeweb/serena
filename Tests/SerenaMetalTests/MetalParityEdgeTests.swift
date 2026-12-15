@@ -214,21 +214,21 @@ struct MetalParityEdgeTests {
     let nullLayer = NativeSurfaceHandle(bitPattern: 0)
     #expect(throws: SerenaGPUError.self) {
       _ = try MetalSurface(
-        context: renderer.context, layerHandle: nullLayer, width: 64, height: 64)
+        renderer: renderer, layerHandle: nullLayer, width: 64, height: 64)
     }
     #expect(throws: SerenaGPUError.self) {
       _ = try MetalSurface(
-        context: renderer.context, layerHandle: nullLayer, width: 0, height: 0)
+        renderer: renderer, layerHandle: nullLayer, width: 0, height: 0)
     }
     let fakeLayer = NativeSurfaceHandle(bitPattern: 0x1000)
     let unconfigured = try MetalSurface(
-      context: renderer.context, layerHandle: fakeLayer, width: 0, height: 0)
+      renderer: renderer, layerHandle: fakeLayer, width: 0, height: 0)
     #expect(unconfigured.isConfigured == false)
     #expect(unconfigured.width == 0 && unconfigured.height == 0)
     for (badW, badH) in [(0, 64), (64, 0), (-1, 32), (maxDim + 1, 32), (32, maxDim + 1)] {
       #expect(throws: SerenaGPUError.self) {
         _ = try MetalSurface(
-          context: renderer.context, layerHandle: fakeLayer, width: badW, height: badH)
+          renderer: renderer, layerHandle: fakeLayer, width: badW, height: badH)
       }
     }
   }

@@ -135,10 +135,13 @@ public struct GeometryReader<Content: View>: PrimitiveView, ViewLowerable {
       safeAreaInsets: session.environment.safeAreaInsets,
       namedOrigins: namedOrigins
     )
+    let initialLayerCount = session.preferenceLayerCount
     let built = contentBuilder(proxy)
-    let children = session.withParentStackAxis(nil) { session in
-      session.withContainerDepth { session in
-        session.lowerView(built, path: nodePath.child(0), overlayPatch: nil)
+    let children = session.withBuilderInput(.geometry(proxy)) { session in
+      session.withParentStackAxis(nil) { session in
+        session.withContainerDepth { session in
+          session.lowerView(built, path: nodePath.child(0), overlayPatch: nil)
+        }
       }
     }
     var node = session.makeContainerNode(
@@ -147,10 +150,12 @@ public struct GeometryReader<Content: View>: PrimitiveView, ViewLowerable {
       provenance: provenance,
       children: children
     )
-    node.geometryReaderReport = GeometryReaderReport(
-      reportedRect: proxy.frame,
-      coordinateSpaces: reportedSpaces
-    )
+    let report = GeometryReaderReport(reportedRect: proxy.frame, coordinateSpaces: reportedSpaces)
+    node.geometryReaderReport = report
+    // A layer inside this reader can capture its proxy, even through a cached boundary.
+    if session.preferenceLayerCount != initialLayerCount {
+      session.preferenceGeometry[nodePath.nodeID] = report
+    }
     return [node]
   }
 }

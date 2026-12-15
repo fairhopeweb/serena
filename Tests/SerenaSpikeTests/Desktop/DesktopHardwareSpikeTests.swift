@@ -4,12 +4,18 @@ import SerenaUI
 import Testing
 
 #if os(macOS) && SerenaMetal
+  #if canImport(FoundationEssentials)
+    import FoundationEssentials
+  #else
+    import Foundation
+  #endif
   import SerenaCore
   import SerenaGPU
   import SerenaLayout
   import SerenaMacShell
   import SerenaMacWindow
   import SerenaRender
+  import Synchronization
 #endif
 
 @Suite("Desktop Overlay, Hotkey, Tray, & 120 Hz DisplayLink Hardware Spike")
@@ -95,7 +101,7 @@ struct DesktopHardwareSpikeTests {
             on: panel, expectBackdropBelowMetal: true, expectBecomesKeyOnlyIfNeeded: false
           )
           let glassMat = MacOverlayPanel.setBehindWindowMaterial(
-            .glass, cornerRadius: 14, on: panel
+            .glass(), cornerRadius: 14, on: panel
           )
           let glassOrderOk = MacOverlayPanel.verifyPanelLayoutState(
             on: panel, expectBackdropBelowMetal: true, expectBecomesKeyOnlyIfNeeded: false
@@ -135,7 +141,7 @@ struct DesktopHardwareSpikeTests {
       #expect(result.presented)
     }
 
-    @Test("Blocker 3 & 6: Native panel weak input monitor safety & windowless RunLoop wake")
+    @Test("Native panel weak input monitor safety and windowless RunLoop wake")
     func macPanelDestroyBeforeMonitorAndWindowlessRunLoopWake() async {
       let result = await MainActor.run {
         guard
@@ -181,13 +187,22 @@ struct DesktopHardwareSpikeTests {
           _ = MacOverlayPanel.waitAppEvents(timeoutMilliseconds: 5)
         }
 
-        // 2. In-flight wake: background task wakes quiet waitAppEvents(1000) well before timeout.
-        let waker = Task.detached {
-          try? await Task.sleep(for: .milliseconds(25))
+        // Drive the wake from a native thread so saturation of the cooperative task pool
+        // cannot postpone the timer while the main thread is measuring AppKit delivery.
+        let fired = Mutex(false)
+        let waker = Thread {
+          Thread.sleep(forTimeInterval: 0.025)
+          guard !Thread.current.isCancelled else { return }
+          fired.withLock { $0 = true }
           MacOverlayPanel.wakeAppRunLoop()
         }
+        waker.start()
         let liveStart = clock.now
-        let liveWoke = MacOverlayPanel.waitAppEvents(timeoutMilliseconds: 1000)
+        var liveWoke = false
+        repeat {
+          let received = MacOverlayPanel.waitAppEvents(timeoutMilliseconds: 1000)
+          liveWoke = received && fired.withLock { $0 }
+        } while !liveWoke && liveStart.duration(to: clock.now) < .seconds(1)
         let liveElapsed = liveStart.duration(to: clock.now)
         waker.cancel()
 

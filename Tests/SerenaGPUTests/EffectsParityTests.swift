@@ -11,9 +11,14 @@ struct EffectsParityTests {
     height: Int,
     clearColor: SIMD4<Float> = SIMD4(0.04, 0.05, 0.08, 1.0),
     instances: [GPUInstance],
-    payloads: [GPUEffectPayload],
+    payloads: [GPUEffectPayload], members: [SIMD4<Float>] = [],
     registry: EffectRegistry? = nil
   ) throws -> (gpu: RGBA8Framebuffer, ref: RGBA8Framebuffer, diff: PixelDiff) {
+    let frame = EffectFrame(payloads)
+    if !members.isEmpty {
+      let written = frame.writeUniforms(members.span, at: 0)
+      try #require(written)
+    }
     let globals = GlobalsUniform(viewport: SIMD2(Float(width), Float(height)))
     let gpu = try SerenaGPUBackend(
       width: width,
@@ -25,30 +30,10 @@ struct EffectsParityTests {
     gpu.effectRegistry = registry
     var ref = SerenaRefBackend(width: width, height: height, clearColor: clearColor)
     ref.effectRegistry = registry
-    try gpu.submit(globals: globals, instances: instances.span, effects: EffectFrame(payloads))
-    ref.submit(globals: globals, instances: instances.span, effects: EffectFrame(payloads))
+    try gpu.submit(globals: globals, instances: instances.span, effects: frame)
+    ref.submit(globals: globals, instances: instances.span, effects: frame)
     let diff = PixelDiff.compare(gpu.framebuffer, ref.framebuffer, channelTolerance: 2)
     return (gpu.framebuffer, ref.framebuffer, diff)
-  }
-
-  private func makeBackdropStripes() -> [GPUInstance] {
-    [
-      GPUInstance.roundedRect(
-        rect: SIMD4(0, 0, 64, 128), fill: Color.srgb(red: 0.92, green: 0.18, blue: 0.22, alpha: 1.0)
-      ),
-      GPUInstance.roundedRect(
-        rect: SIMD4(64, 0, 64, 128),
-        fill: Color.srgb(red: 0.14, green: 0.78, blue: 0.36, alpha: 1.0)
-      ),
-      GPUInstance.roundedRect(
-        rect: SIMD4(128, 0, 64, 128),
-        fill: Color.srgb(red: 0.16, green: 0.42, blue: 0.96, alpha: 1.0)
-      ),
-      GPUInstance.roundedRect(
-        rect: SIMD4(192, 0, 64, 128),
-        fill: Color.srgb(red: 0.95, green: 0.78, blue: 0.14, alpha: 1.0)
-      ),
-    ]
   }
 
   @Test("ShaderABIValidator verifies 256-byte GPUEffectPayload + 80-byte EffectPassUniform ABI")
@@ -157,7 +142,7 @@ struct EffectsParityTests {
     // Gap between pillA (ends x=116) and pillB (starts x=130) is 14px -> midpoint x=123.
     // Smooth union k=44 -> smin(7, 7, 44) = 7 - 11 = -4 < 0 -> smooth liquid glass bridge!
     let glassPayload = GPUEffectPayload(
-      rect: pillA,
+      rect: SIMD4(30, 32, 186, 64),
       radii: SIMD4(repeating: -28),
       kind: .liquidGlass,
       phase: .backdrop,
@@ -167,13 +152,12 @@ struct EffectsParityTests {
       opacity: 1.0,
       params: SIMD4(16.0, 44.0, 0.25, 0.35),
       color0: glassTint,
-      color1: Color.white.simd,
-      siblingRect: pillB,
-      siblingRadii: SIMD4(repeating: -28)
+      color1: Color.white.simd
     )
+    let members = [pillA, glassPayload.radii, glassTint, pillB, glassPayload.radii, glassTint]
     let instances = stripes + [GPUInstance.effect(payloadIndex: 0, payload: glassPayload)]
     let (gpuFB, _, diff) = try renderWebGPUAndRef(
-      width: 256, height: 128, instances: instances, payloads: [glassPayload]
+      width: 256, height: 128, instances: instances, payloads: [glassPayload], members: members
     )
     #expect(
       diff.maxChannelDelta <= 2,
@@ -197,7 +181,7 @@ struct EffectsParityTests {
     movedPayload.params.w = 0.75
     let movedInstances = stripes + [GPUInstance.effect(payloadIndex: 0, payload: movedPayload)]
     let (movedFB, _, movedDiff) = try renderWebGPUAndRef(
-      width: 256, height: 128, instances: movedInstances, payloads: [movedPayload]
+      width: 256, height: 128, instances: movedInstances, payloads: [movedPayload], members: members
     )
     #expect(movedDiff.maxChannelDelta <= 2)
     #expect(movedFB.bytes != gpuFB.bytes)
@@ -279,8 +263,7 @@ struct EffectsParityTests {
       kind: .liquidGlass, phase: .backdrop, intensity: 1.0, radius: 6.0,
       opacity: 1.0, params: SIMD4(10.0, .infinity, 0.5, 0.5),
       color0: Color.srgb(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.2).simd,
-      color1: Color.white.simd,
-      siblingRect: SIMD4(60, 8, 48, 36), siblingRadii: SIMD4(repeating: -14)
+      color1: Color.white.simd
     )
     let badRect = GPUEffectPayload(
       rect: SIMD4(Float.nan, 0, Float.infinity, 10), kind: .meshGradient, opacity: 1.0,
@@ -357,5 +340,27 @@ struct EffectsParityTests {
     let fb2 = gpu.framebuffer
     #expect(gpu.failedCustomEffectCount == 1)
     #expect(fb2.bytes == fb1.bytes)
+  }
+}
+
+extension EffectsParityTests {
+  private func makeBackdropStripes() -> [GPUInstance] {
+    [
+      GPUInstance.roundedRect(
+        rect: SIMD4(0, 0, 64, 128), fill: Color.srgb(red: 0.92, green: 0.18, blue: 0.22, alpha: 1.0)
+      ),
+      GPUInstance.roundedRect(
+        rect: SIMD4(64, 0, 64, 128),
+        fill: Color.srgb(red: 0.14, green: 0.78, blue: 0.36, alpha: 1.0)
+      ),
+      GPUInstance.roundedRect(
+        rect: SIMD4(128, 0, 64, 128),
+        fill: Color.srgb(red: 0.16, green: 0.42, blue: 0.96, alpha: 1.0)
+      ),
+      GPUInstance.roundedRect(
+        rect: SIMD4(192, 0, 64, 128),
+        fill: Color.srgb(red: 0.95, green: 0.78, blue: 0.14, alpha: 1.0)
+      ),
+    ]
   }
 }

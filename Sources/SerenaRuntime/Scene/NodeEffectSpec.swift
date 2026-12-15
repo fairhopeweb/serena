@@ -23,6 +23,7 @@ package struct NodeEffectSpec: Sendable, Equatable {
   package var liveBars: LiveBars?
   package var glassContainerID: NodeID?
   package var glassContainerSpacing: Float
+  package var metaballs: [SIMD4<Float>]
   package var isInteractiveGlass: Bool
   package var animated: Bool
 
@@ -47,6 +48,7 @@ package struct NodeEffectSpec: Sendable, Equatable {
     liveBars: LiveBars? = nil,
     glassContainerID: NodeID? = nil,
     glassContainerSpacing: Float = 0.0,
+    metaballs: [SIMD4<Float>] = [],
     isInteractiveGlass: Bool = false,
     animated: Bool = false
   ) {
@@ -69,6 +71,7 @@ package struct NodeEffectSpec: Sendable, Equatable {
     self.auxiliary1 = auxiliary1
     self.liveBars = liveBars
     self.glassContainerID = glassContainerID
+    self.metaballs = metaballs
     self.glassContainerSpacing =
       glassContainerSpacing.isFinite ? max(glassContainerSpacing, 0.0) : 0.0
     self.isInteractiveGlass = isInteractiveGlass
@@ -78,7 +81,7 @@ package struct NodeEffectSpec: Sendable, Equatable {
   /// Whether this effect draws behind the node's own background fill and children.
   package var drawsBeforeBackground: Bool {
     switch kind {
-    case .glow, .pulse, .liquidGlass, .meshGradient, .audioBars:
+    case .glow, .pulse, .liquidGlass, .meshGradient, .audioBars, .metaball:
       return true
     case .grain, .shimmer:
       return false
@@ -108,6 +111,7 @@ package struct NodeEffectSpec: Sendable, Equatable {
       && lhs.liveBars === rhs.liveBars
       && lhs.glassContainerID == rhs.glassContainerID
       && lhs.glassContainerSpacing == rhs.glassContainerSpacing
+      && lhs.metaballs == rhs.metaballs
       && lhs.isInteractiveGlass == rhs.isInteractiveGlass
       && lhs.animated == rhs.animated
   }

@@ -138,16 +138,68 @@ public struct Color: BitwiseCopyable, Sendable, Equatable, Hashable {
     )
   }
 
-  /// IEC 61966-2-1 sRGB transfer decode using pure floating-point math (no platform math libs).
-  @inlinable
+  /// IEC 61966-2-1 sRGB transfer decode for a straight encoded channel.
   public static func srgbToLinear(_ channel: Float) -> Float {
-    let c = min(max(channel, 0.0), 1.0)
-    if c <= 0.04045 {
-      return c / 12.92
+    guard channel.isFinite else { return 0 }
+    let c = min(max(channel, 0), 1)
+    if c <= 0.04045 { return c / 12.92 }
+    return SerenaMath.pow((c + 0.055) / 1.055, 2.4)
+  }
+}
+
+/// Interpolation space for premultiplied colors.
+@frozen
+public enum ColorMixingSpace: Sendable, Hashable, BitwiseCopyable {
+  case linearSRGB
+  case oklab
+}
+
+extension Color {
+  /// Blends premultiplied values, clamping the fraction to the interval from zero to one.
+  public func mix(with other: Color, by fraction: Double, in space: ColorMixingSpace = .oklab)
+    -> Color
+  {
+    let t = fraction.isFinite ? min(1, max(0, fraction)) : 0
+    if t == 0 { return bounded }
+    if t == 1 { return other.bounded }
+    switch space {
+    case .oklab:
+      return OKLabColor.lerp(OKLabColor(self), OKLabColor(other), t: t).toColor()
+    case .linearSRGB:
+      let value = bounded.simd * Float(1 - t) + other.bounded.simd * Float(t)
+      return Color(red: value.x, green: value.y, blue: value.z, alpha: value.w).bounded
     }
-    // Cubic approximation avoids a platform math library call to pow.
-    let t = (c + 0.055) / 1.055
-    let t2 = t * t
-    return t2 * (0.28 * t + 0.72 * t2.squareRoot())
+  }
+
+  /// WCAG relative luminance of the unpremultiplied linear sRGB channels.
+  public var relativeLuminance: Double {
+    let color = bounded
+    guard color.alpha > 0 else { return 0 }
+    return
+      (0.2126 * Double(color.red) + 0.7152 * Double(color.green)
+      + 0.0722 * Double(color.blue)) / Double(color.alpha)
+  }
+
+  /// WCAG contrast of this foreground composited over the given background. A translucent
+  /// background is composited over white first.
+  public func contrastRatio(against background: Color) -> Double {
+    let base = background.opaque(over: .white)
+    let x = opaque(over: base).relativeLuminance
+    let y = base.relativeLuminance
+    return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+  }
+
+  package func opaque(over background: Color) -> Color {
+    let fg = bounded
+    let bg = background.bounded
+    let backdrop = bg.simd + SIMD4<Float>(repeating: 1 - bg.alpha)
+    let rgb = fg.simd + backdrop * (1 - fg.alpha)
+    return Color(red: rgb.x, green: rgb.y, blue: rgb.z)
+  }
+
+  private var bounded: Color {
+    let alpha = alpha.isFinite ? min(1, max(0, alpha)) : 0
+    func clamp(_ v: Float) -> Float { v.isFinite ? min(alpha, max(0, v)) : 0 }
+    return Color(red: clamp(red), green: clamp(green), blue: clamp(blue), alpha: alpha)
   }
 }

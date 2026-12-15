@@ -156,7 +156,8 @@ internal struct StyleVisualBox: StyleBoxDefault {
   internal static let empty = StyleVisualBox()
   internal static let fields: StylePatchFields = [
     .background, .backgroundStyle, .gradient, .border, .cornerRadii, .shadow, .opacity,
-    .backdropBlur, .layerBlur, .clipToBounds, .clipFade, .layerIsolation, .liveBackground,
+    .brightness, .blendMode, .backdropBlur, .layerBlur, .clipToBounds, .clipFade, .layerIsolation,
+    .liveBackground,
     .liveOpacity, .liveOffset, .liveScale, .liveRotation, .liveCornerRadii, .liveBlur,
     .effectSpec, .zIndex, .stickyPin, .canvasPrimitives, .offset, .allowsHitTesting,
     .isVisuallyHidden, .contentShapeRect, .scaleEffect, .rotationEffect, .clipShapePrimitives,
@@ -193,6 +194,8 @@ internal struct StyleVisualBox: StyleBoxDefault {
     if f.contains(.layerBlur) { node.layerBlurSigma = o.node.layerBlurSigma }
     if f.contains(.clipToBounds) { node.clipToBounds = o.node.clipToBounds }
     if f.contains(.clipFade) { node.clipFade = o.node.clipFade }
+    if f.contains(.blendMode) { node.blendMode = o.node.blendMode }
+    if f.contains(.brightness) { node.brightness = o.node.brightness }
     if f.contains(.layerIsolation) { node.layerIsolation = o.node.layerIsolation }
     if f.contains(.liveBackground) { node.liveBackground = o.node.liveBackground }
     if f.contains(.liveOpacity) { node.liveOpacity = o.node.liveOpacity }
@@ -245,6 +248,8 @@ internal struct StyleVisualBox: StyleBoxDefault {
     if node.layerBlurSigma != d.layerBlurSigma { f.insert(.layerBlur) }
     if node.clipToBounds != d.clipToBounds { f.insert(.clipToBounds) }
     if node.clipFade != d.clipFade { f.insert(.clipFade) }
+    if node.blendMode != d.blendMode { f.insert(.blendMode) }
+    if node.brightness != d.brightness { f.insert(.brightness) }
     if node.layerIsolation != d.layerIsolation { f.insert(.layerIsolation) }
     if node.liveBackground != nil { f.insert(.liveBackground) }
     if node.liveOpacity != nil { f.insert(.liveOpacity) }

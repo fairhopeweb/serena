@@ -60,8 +60,8 @@ internal struct EffectArenaWorkload {
           }
         case .effect(let index, let payload):
           checksum &+= sample(payload, slot: index)
-        case .blur:
-          preconditionFailure("Unexpected blur")
+        case .blur, .layer:
+          preconditionFailure("Unexpected blur or isolated layer")
         }
       }
     } catch {

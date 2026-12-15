@@ -459,6 +459,7 @@ internal struct CachedSubtreeEntry {
   var containedNodeIDs: Set<NodeID>
   var registrations: SubtreeRegistrations
   var evaluationCount: Int
+  var inputs: [BuilderInput]
 }
 
 extension SubtreeCacheStore {
@@ -499,6 +500,8 @@ extension SubtreeCacheStore {
     slotIndex: Int,
     debugID: String?,
     previousCount: Int,
+    countEvaluation: Bool,
+    inputs: [BuilderInput],
     dependencies: [EnvironmentDependency],
     subtreeLayer: EnvironmentScopeLayer,
     loweredNodes: [LoweredNode],
@@ -520,8 +523,8 @@ extension SubtreeCacheStore {
     for overlay in registrations.overlays {
       LoweringSession.collectNodeIDs(overlay.node, into: &contained)
     }
-    let nextCount = previousCount + 1
-    totalSubtreeEvaluations += 1
+    let nextCount = previousCount + (countEvaluation ? 1 : 0)
+    if countEvaluation { totalSubtreeEvaluations += 1 }
     if let debugID { evaluationCountByDebugID[debugID] = nextCount }
     entriesByPath[slotPath] = CachedSubtreeEntry(
       slotIndex: slotIndex,
@@ -534,7 +537,7 @@ extension SubtreeCacheStore {
       containedStatePaths: statePaths,
       containedNodeIDs: contained,
       registrations: registrations,
-      evaluationCount: nextCount
+      evaluationCount: nextCount, inputs: inputs
     )
     return stampedNodes
   }

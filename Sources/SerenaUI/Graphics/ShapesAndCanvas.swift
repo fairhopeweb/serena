@@ -1,6 +1,7 @@
 private import SerenaA11y
 public import SerenaCore
-internal import SerenaLayout
+public import SerenaLayout
+internal import SerenaMotion
 public import SerenaRuntime
 
 // MARK: - RoundedCornerStyle, Shape, & InsettableShape
@@ -17,6 +18,9 @@ public enum RoundedCornerStyle:
 /// Declarative GPU-accelerated 2D vector shape emitting `CanvasPrimitive` records directly onto a
 /// single retained node without intermediate layout boxes or CPU rasterization.
 public protocol Shape: View {
+  /// Geometry in the supplied local bounds, used for trimming, dashes and clipping.
+  func path(in rect: LayoutRect) -> Path
+
   func canvasPrimitives(
     in size: SIMD2<Float>,
     fill: Color,
@@ -32,6 +36,27 @@ public protocol InsettableShape: Shape {
 }
 
 extension Shape {
+  public func canvasPrimitives(
+    in size: SIMD2<Float>, fill: Color, stroke: Color, lineWidth: Float
+  ) -> [CanvasPrimitive] {
+    let path = path(in: LayoutRect(x: 0, y: 0, width: size.x, height: size.y))
+    return path.canvasPrimitives(in: size, fill: fill, stroke: stroke, lineWidth: lineWidth)
+  }
+
+  public func trim(from start: Double = 0, to end: Double = 1) -> TrimmedShape<Self> {
+    TrimmedShape(content: self, start: start, end: end)
+  }
+
+  public func stroke<S: ShapeStyle>(_ content: S, style: StrokeStyle) -> StyledShapeView<Self> {
+    StyledShapeView(
+      shape: self, fill: Color.clear, stroke: content, lineWidth: style.lineWidth,
+      outline: style)
+  }
+
+  public func stroke(style: StrokeStyle) -> StyledShapeView<Self> {
+    stroke(HierarchicalShapeStyle.primary, style: style)
+  }
+
   @AppActor
   public var body: StyledShapeView<Self> {
     StyledShapeView(
@@ -85,6 +110,7 @@ public struct StyledShapeView<Content: Shape>: PrimitiveView, ViewLowerable, Pai
   private let shape: Content
   private let fillStyle: AnyShapeStyle
   private let strokeStyle: AnyShapeStyle
+  private let outline: StrokeStyle?
   private let lineWidth: Float
   private let provenance: SourceProvenance
 
@@ -93,6 +119,7 @@ public struct StyledShapeView<Content: Shape>: PrimitiveView, ViewLowerable, Pai
     fill: F,
     stroke: S,
     lineWidth: Float = 0,
+    outline: StrokeStyle? = nil,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
@@ -101,6 +128,7 @@ public struct StyledShapeView<Content: Shape>: PrimitiveView, ViewLowerable, Pai
     self.fillStyle = AnyShapeStyle(fill)
     self.strokeStyle = AnyShapeStyle(stroke)
     self.lineWidth = ShapeLayoutHelper.positive(lineWidth)
+    self.outline = outline
     self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
   }
 
@@ -109,12 +137,14 @@ public struct StyledShapeView<Content: Shape>: PrimitiveView, ViewLowerable, Pai
     fillStyle: AnyShapeStyle,
     strokeStyle: AnyShapeStyle,
     lineWidth: Float,
+    outline: StrokeStyle? = nil,
     provenance: SourceProvenance
   ) {
     self.shape = shape
     self.fillStyle = fillStyle
     self.strokeStyle = strokeStyle
     self.lineWidth = ShapeLayoutHelper.positive(lineWidth)
+    self.outline = outline
     self.provenance = provenance
   }
 
@@ -125,8 +155,15 @@ public struct StyledShapeView<Content: Shape>: PrimitiveView, ViewLowerable, Pai
       fillStyle: AnyShapeStyle(style),
       strokeStyle: strokeStyle,
       lineWidth: lineWidth,
+      outline: outline,
       provenance: provenance
     )
+  }
+
+  public func stroke<S: ShapeStyle>(_ content: S, style: StrokeStyle) -> Self {
+    Self(
+      shape: shape, fillStyle: fillStyle, strokeStyle: AnyShapeStyle(content),
+      lineWidth: style.lineWidth, outline: style, provenance: provenance)
   }
 
   /// Sets the stroke style and width while preserving any existing fill style on this shape.
@@ -156,14 +193,16 @@ public struct StyledShapeView<Content: Shape>: PrimitiveView, ViewLowerable, Pai
       session: session
     )
     if overlayPatch?.assigned.contains(.canvasPrimitives) != true {
-      let resolvedFill = fillStyle.resolve(in: session.environment)
-      let resolvedStroke = strokeStyle.resolve(in: session.environment).primaryColor
-      applyResolvedPaint(
-        fill: resolvedFill,
-        stroke: resolvedStroke,
-        size: resolved.size,
-        to: &merged
+      let paint = ShapePaint(
+        fill: fillStyle.resolve(in: session.environment),
+        stroke: strokeStyle.resolve(in: session.environment),
+        size: resolved.size, scale: session.scale, lineWidth: lineWidth, outline: outline,
+        animatesDashes: merged.loopSpecs.contains { $0.property == .lineDashPhase }
       )
+      paint.apply(shape, to: &merged.visual)
+      if let animated = shape as? any Shape & Animatable {
+        merged.visual.canvasAnimation = animated.animation(paint)
+      }
     }
     var node = session.makeLeafNode(
       path: nodePath,
@@ -179,43 +218,68 @@ public struct StyledShapeView<Content: Shape>: PrimitiveView, ViewLowerable, Pai
     }
     return [node]
   }
+}
 
-  private func applyResolvedPaint(
-    fill: ResolvedShapeStyle,
-    stroke: Color,
-    size: SIMD2<Float>,
-    to merged: inout StylePatch
-  ) {
+/// The target and all intermediate samples use identical fill, stroke and clipping paths.
+internal struct ShapePaint: Sendable {
+  let fill: ResolvedShapeStyle
+  let stroke: ResolvedShapeStyle
+  let size: SIMD2<Float>
+  let scale: Float
+  let lineWidth: Float
+  let outline: StrokeStyle?
+  let animatesDashes: Bool
+
+  func apply(_ shape: some Shape, to visual: inout NodeVisual) {
+    let gradientStroke: Bool = if case .gradient = stroke { true } else { false }
+    if outline != nil || gradientStroke || (shape is any PathBackedShape && lineWidth > 0) {
+      let path = shape.path(in: LayoutRect(x: 0, y: 0, width: size.x, height: size.y))
+      var ctx = GraphicsContext()
+      ctx.displayScale = scale
+      ctx.animatesDashes = animatesDashes
+      if case .material(let tint, let sigma) = fill {
+        visual.background = tint
+        visual.backdropBlurSigma = sigma
+        applyGradientClip(shape, stroke: .clear, to: &visual)
+      } else {
+        ctx.fill(path, with: .init(fill))
+      }
+      ctx.stroke(
+        path, with: .init(stroke), style: outline ?? StrokeStyle(lineWidth: lineWidth))
+      visual.canvasPrimitives = ctx.primitives
+      return
+    }
+    let strokeColor = stroke.primaryColor
     switch fill {
     case .color(let color):
-      merged.visual.canvasPrimitives = shape.canvasPrimitives(
+      visual.canvasPrimitives = shape.canvasPrimitives(
         in: size,
         fill: color,
-        stroke: stroke,
+        stroke: strokeColor,
         lineWidth: lineWidth
       )
     case .gradient(let gradient):
-      merged.visual.gradient = gradient
-      applyGradientClip(size: size, stroke: stroke, to: &merged)
+      visual.gradient = gradient
+      applyGradientClip(shape, stroke: strokeColor, to: &visual)
     case .material(let tint, let blurSigma):
-      merged.visual.background = tint
-      merged.visual.backdropBlurSigma = blurSigma
-      applyGradientClip(size: size, stroke: stroke, to: &merged)
+      visual.background = tint
+      visual.backdropBlurSigma = blurSigma
+      applyGradientClip(shape, stroke: strokeColor, to: &visual)
     }
   }
 
   private func applyGradientClip(
-    size: SIMD2<Float>,
+    _ shape: some Shape,
     stroke: Color,
-    to merged: inout StylePatch
+    to visual: inout NodeVisual
   ) {
     if let rounded = shape as? RoundedRectangle, rounded.insetAmount == 0 {
-      merged.visual.cornerRadii = rounded.signedRadii
-      merged.visual.clipToBounds = true
+      visual.cornerRadii = rounded.signedRadii
+      visual.clipToBounds = true
     } else if let rect = shape as? Rectangle, rect.insetAmount == 0 {
-      merged.visual.clipToBounds = true
+      visual.clipToBounds = true
     } else {
-      merged.visual.clipShapePrimitives = shape.canvasPrimitives(
+      visual.clipShapePrimitives = shape.canvasPrimitives(
         in: size,
         fill: .white,
         stroke: .clear,
@@ -223,7 +287,7 @@ public struct StyledShapeView<Content: Shape>: PrimitiveView, ViewLowerable, Pai
       )
     }
     if stroke.alpha > 0 && lineWidth > 0 {
-      merged.visual.canvasPrimitives = shape.canvasPrimitives(
+      visual.canvasPrimitives = shape.canvasPrimitives(
         in: size,
         fill: .clear,
         stroke: stroke,

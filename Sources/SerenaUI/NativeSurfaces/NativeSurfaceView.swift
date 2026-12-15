@@ -62,6 +62,12 @@ extension NativeSurfaceRepresentable {
 // MARK: - NativeSurfaceView
 
 internal enum NativeSurfaceSource {
+  /// Capture explicit snapshot textures while leaving live surfaces and controllers untouched.
+  var snapshotSource: Self {
+    if case .placeholder = self { return self }
+    return .placeholder(explicitID: nil, snapshot: nil)
+  }
+
   case placeholder(
     explicitID: NativeSurfaceID?,
     snapshot: NativeSurfaceSnapshot?
@@ -189,8 +195,8 @@ public struct NativeSurfaceView: PrimitiveView, ViewLowerable {
         )
       }
       let spec = syncAndDescribe(controller, &commitContext)
-      if let callbacks = commitContext?.postCommitCallbacks, !callbacks.isEmpty {
-        session.collectedPostCommitCallbacks.append(contentsOf: callbacks)
+      if let callbacks = commitContext?.postCommitCallbacks {
+        session.effects.recordNative(callbacks, at: statePath)
       }
       return spec
     }
@@ -287,7 +293,7 @@ extension NativeSurfaceView {
     in session: inout LoweringSession
   ) -> ResolvedSource {
     let defaultDiagnostic = semanticLabel.isEmpty ? "Native Surface Unavailable" : semanticLabel
-    switch source {
+    switch session.isSnapshot ? source.snapshotSource : source {
     case .placeholder(let explicitID, let snapshot):
       let id: NativeSurfaceID
       if let explicitID {

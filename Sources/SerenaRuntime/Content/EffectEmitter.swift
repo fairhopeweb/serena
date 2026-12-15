@@ -3,26 +3,23 @@ import SerenaLayout
 import SerenaMotion
 import SerenaRender
 
-internal struct PendingGlassPairSlot {
+internal struct PendingGlassGroup {
   let payloadIndex: Int
   let instanceIndex: Int
-  let rectPt: LayoutRect
-  let rectPx: SIMD4<Float>
   let clipPx: SIMD4<Float>
   let clipFade: SIMD4<UInt32>
   let opacity: Float
   let layerScopeID: UInt64
-  let isInteractive: Bool
+  var isInteractive: Bool
   let spacingPx: Float
-  var paired: Bool
 }
 
 /// `@RenderActor` leaf encoder owning `GPUEffectPayload` emission, interactive `LiquidGlass`
-/// pointer reflection, and sibling glass union pairing.
+/// pointer reflection, and smooth unions of glass siblings.
 @RenderActor
 internal final class EffectEmitter {
   internal let effects = EffectFrame()
-  private var pendingGlassByContainerScratch: [NodeID: PendingGlassPairSlot] = [:]
+  private var pendingGlassByContainerScratch: [NodeID: PendingGlassGroup] = [:]
   internal var activePointerPositionPt: SIMD2<Float>? = nil
   internal var hasAnimatedEffects: Bool = false
 
@@ -53,6 +50,7 @@ internal final class EffectEmitter {
     timestamp: Double,
     context: EmitContext,
     beforeBackground: Bool,
+    samplesParentBackdrop: Bool = false,
     into instances: inout UniqueArray<GPUInstance>
   ) {
     guard let spec = visual.effectSpec,
@@ -63,9 +61,12 @@ internal final class EffectEmitter {
     }
     if spec.animated { hasAnimatedEffects = true }
 
-    if spec.kind == .liquidGlass, let containerID = spec.glassContainerID,
-      tryPairWithPendingGlass(
-        containerID: containerID, spec: spec, rectPt: rect, rectPx: rectPx,
+    if samplesParentBackdrop, let id = spec.glassContainerID {
+      pendingGlassByContainerScratch.removeValue(forKey: id)
+    }
+    if !samplesParentBackdrop, spec.kind == .liquidGlass, let containerID = spec.glassContainerID,
+      mergeGlass(
+        containerID: containerID, spec: spec, presented: presented, rectPx: rectPx,
         radiiPx: radiiPx, clipPx: clipPx, clipFade: clipFade, opacity: opacity,
         scale: scale, context: context, instances: &instances
       )
@@ -80,28 +81,33 @@ internal final class EffectEmitter {
     )
     let payloadIndex = effects.append(
       payload, uniforms: spec.uniforms, auxiliary0: spec.auxiliary0, auxiliary1: spec.auxiliary1)
+    if spec.kind == .metaball {
+      writeMetaballs(spec, rect: rectPx, scale: scale, at: payloadIndex)
+    }
     let instanceIndex = instances.count
     instances.append(
-      GPUInstance.effect(payloadIndex: payloadIndex, payload: payload, fade: clipFade)
+      GPUInstance.effect(
+        payloadIndex: payloadIndex, payload: payload,
+        samplesParentBackdrop: samplesParentBackdrop, fade: clipFade)
     )
 
-    if spec.kind == .liquidGlass, let containerID = spec.glassContainerID {
+    if !samplesParentBackdrop, spec.kind == .liquidGlass, let containerID = spec.glassContainerID {
       let spacingPx = max(spec.glassContainerSpacing, 0.0) * scale
       if spacingPx > 0.0 {
-        pendingGlassByContainerScratch[containerID] = PendingGlassPairSlot(
+        pendingGlassByContainerScratch[containerID] = PendingGlassGroup(
           payloadIndex: payloadIndex, instanceIndex: instanceIndex,
-          rectPt: rect, rectPx: rectPx, clipPx: clipPx, clipFade: clipFade,
+          clipPx: clipPx, clipFade: clipFade,
           opacity: opacity, layerScopeID: context.layerScopeID,
-          isInteractive: spec.isInteractiveGlass, spacingPx: spacingPx, paired: false
+          isInteractive: spec.isInteractiveGlass, spacingPx: spacingPx
         )
       }
     }
   }
 
-  private func tryPairWithPendingGlass(
+  private func mergeGlass(
     containerID: NodeID,
     spec: NodeEffectSpec,
-    rectPt: LayoutRect,
+    presented: PresentedNode,
     rectPx: SIMD4<Float>,
     radiiPx: SIMD4<Float>,
     clipPx: SIMD4<Float>,
@@ -111,7 +117,7 @@ internal final class EffectEmitter {
     context: EmitContext,
     instances: inout UniqueArray<GPUInstance>
   ) -> Bool {
-    guard var prev = pendingGlassByContainerScratch[containerID], !prev.paired,
+    guard var prev = pendingGlassByContainerScratch[containerID],
       prev.layerScopeID == context.layerScopeID,
       prev.clipPx == clipPx && prev.clipFade == clipFade,
       abs(prev.opacity - opacity) < 1e-3
@@ -125,40 +131,63 @@ internal final class EffectEmitter {
     else {
       return false
     }
-    let dx = max(
-      max(prev.rectPx.x - (rectPx.x + rectPx.z), rectPx.x - (prev.rectPx.x + prev.rectPx.z)), 0.0
-    )
-    let dy = max(
-      max(prev.rectPx.y - (rectPx.y + rectPx.w), rectPx.y - (prev.rectPx.y + prev.rectPx.w)), 0.0
-    )
-    guard (dx * dx + dy * dy).squareRoot() <= spacingPx * 2.5 else { return false }
-
-    var merged = effects[prev.payloadIndex]
-    merged.siblingRect = rectPx
-    merged.siblingRadii = radiiPx
-    merged.params.y = spacingPx * 2.5
-    if spec.color0.alpha > 0.0 {
-      merged.color2 = spec.color0.scaledOpacity(by: opacity).simd
+    let slot = prev.payloadIndex
+    var merged = effects[slot]
+    // Each union uses a single optical pass. Keep different chrome choices independent.
+    guard merged.style == spec.style,
+      (merged.color1.w > 0) == (spec.color1.alpha > 0),
+      (merged.shadowColor.w > 0) == (presented.shadowColor.alpha > 0)
+    else { return false }
+    var count = Int(merged.arenaCount)
+    guard count <= 21, count % 3 == 0 else { return false }
+    var cells = InlineArray<24, SIMD4<Float>>(repeating: .zero)
+    if count == 0 {
+      cells[0] = merged.rect
+      cells[1] = merged.radii
+      cells[2] = merged.color0
+      count = 3
+    } else {
+      let start = Int(merged.arenaOffset)
+      for i in 0..<count { cells[i] = effects.arena[start + i] }
     }
-    if prev.isInteractive || spec.isInteractiveGlass {
-      let ux0 = min(prev.rectPt.x, rectPt.x)
-      let uy0 = min(prev.rectPt.y, rectPt.y)
-      let ux1 = max(prev.rectPt.x + prev.rectPt.width, rectPt.x + rectPt.width)
-      let uy1 = max(prev.rectPt.y + prev.rectPt.height, rectPt.y + rectPt.height)
-      let unionPt = LayoutRect(x: ux0, y: uy0, width: ux1 - ux0, height: uy1 - uy0)
+    cells[count] = rectPx
+    cells[count + 1] = radiiPx
+    cells[count + 2] = spec.color0.simd
+    guard effects.writeUniforms(cells.span.extracting(0..<(count + 3)), at: slot) else {
+      return false
+    }
+    let a = merged.rect
+    let x = min(a.x, rectPx.x)
+    let y = min(a.y, rectPx.y)
+    let width = max(a.x + a.z, rectPx.x + rectPx.z) - x
+    let height = max(a.y + a.w, rectPx.y + rectPx.w) - y
+    merged.rect = SIMD4(x, y, width, height)
+    merged.params.y = min(spacingPx * 2.5, 4096)
+    prev.isInteractive = prev.isInteractive || spec.isInteractiveGlass
+    if prev.isInteractive {
+      let unionPt = LayoutRect(
+        x: x / scale, y: y / scale, width: width / scale, height: height / scale)
       let uv = computeLocalPointerUV(in: unionPt, worldTransform: context.transform)
       merged.params.z = uv.x
       merged.params.w = uv.y
     }
-    effects.updateGlass(at: prev.payloadIndex, with: merged)
-
-    var inst = instances[prev.instanceIndex]
-    inst.rect = merged.drawBounds
-    instances[prev.instanceIndex] = inst
-
-    prev.paired = true
+    effects.updateGlass(at: slot, with: merged)
+    instances[prev.instanceIndex].rect = merged.drawBounds
     pendingGlassByContainerScratch[containerID] = prev
     return true
+  }
+
+  private func writeMetaballs(
+    _ spec: NodeEffectSpec, rect: SIMD4<Float>, scale: Float, at slot: Int
+  ) {
+    var cells = InlineArray<24, SIMD4<Float>>(repeating: .zero)
+    let count = min(8, spec.metaballs.count / 2)
+    for index in 0..<count {
+      cells[index * 3] = spec.metaballs[index * 2] * scale + SIMD4(rect.x, rect.y, 0, 0)
+      cells[index * 3 + 1] = spec.metaballs[index * 2 + 1] * scale
+      cells[index * 3 + 2] = spec.color0.simd
+    }
+    effects.writeUniforms(cells.span.extracting(0..<(count * 3)), at: slot)
   }
 
   private func computeLocalPointerUV(
@@ -218,7 +247,12 @@ internal final class EffectEmitter {
       params: resolved.params,
       color0: spec.color0.simd, color1: spec.color1.simd,
       color2: spec.color2.simd, color3: spec.color3.simd,
-      siblingRect: .zero, siblingRadii: .zero,
+      shadowColor: spec.kind == .liquidGlass ? presented.shadowColor.simd : .zero,
+      shadowParams: spec.kind == .liquidGlass
+        ? SIMD4(
+          Float(presented.shadowOffset.x) * scale, Float(presented.shadowOffset.y) * scale,
+          min(max(Float(presented.shadowSigma) * scale, 0), 256), 0
+        ) : .zero,
       bars0: bars0, bars1: bars1, bars2: bars2, bars3: bars3
     )
   }
@@ -246,7 +280,7 @@ internal final class EffectEmitter {
       case .meshGradient, .pulse, .shimmer: spec.speed
       default: spec.param0
       }
-    var p1 = spec.param1
+    var p1 = spec.kind == .metaball ? min(spec.param1 * scale, 4096) : spec.param1
     var ptrU: Float = -1.0
     var ptrV: Float = -1.0
     if spec.kind == .liquidGlass && spec.isInteractiveGlass {

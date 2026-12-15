@@ -148,9 +148,11 @@ extension MotionScene {
     var offsetY = readExtendedScalar(.offsetY, ext: ext, target: target, node: id)
     var blur = readCoreScalar(.blur, tracks: tracks, target: target, node: id)
 
+    var dashPhase = 0.0
     applyLoopsIfNeeded(
       record: record, opacity: &opacity, scaleX: &scaleX, scaleY: &scaleY,
-      rotation: &rotation, offsetX: &offsetX, offsetY: &offsetY, blur: &blur
+      rotation: &rotation, offsetX: &offsetX, offsetY: &offsetY, blur: &blur,
+      dashPhase: &dashPhase
     )
 
     let extVis = sampleExtendedVisuals(id: id, ext: ext, target: target)
@@ -158,11 +160,13 @@ extension MotionScene {
     let radii = resolveRadii(
       tracks: tracks, ext: ext, target: target, mask: record.cornerSquircleMask, id: id
     )
-    return composePresentedTransition(
+    var presentation = composePresentedTransition(
       record: record, ext: ext, baseRect: baseRect, presence: p, opacity: opacity,
       scale: SIMD2(scaleX, scaleY), rotation: rotation, offset: SIMD2(offsetX, offsetY),
       radii: radii, blur: blur, fill: fill, extVis: extVis
     )
+    presentation.lineDashPhase = dashPhase.isFinite ? dashPhase : 0
+    return presentation
   }
 
   private func composePresentedTransition(
@@ -243,7 +247,8 @@ extension MotionScene {
     rotation: inout Double,
     offsetX: inout Double,
     offsetY: inout Double,
-    blur: inout Double
+    blur: inout Double,
+    dashPhase: inout Double
   ) {
     guard record.hasLoops != 0, let loops = loopTracks[record.id] else { return }
     let now = store.time
@@ -260,6 +265,7 @@ extension MotionScene {
       case .offsetX: offsetX += val
       case .offsetY: offsetY += val
       case .blur: blur += val
+      case .lineDashPhase: dashPhase += val
       }
     }
   }
@@ -281,6 +287,9 @@ extension MotionScene {
         foregroundColor: target.foregroundColor
       )
     }
+    let progress = readTrack(
+      ext.contentTransition, property: .contentTransition, fallback: 1.0, node: id
+    )
     return SampledExtendedVisuals(
       borderColor: readTrackOKLab(ext[.border], fallback: target.borderColor),
       borderWidth: readExtendedScalar(.borderWidth, ext: ext, target: target, node: id),
@@ -291,13 +300,7 @@ extension MotionScene {
         readExtendedScalar(.shadowOffsetY, ext: ext, target: target, node: id)
       ),
       backdropBlur: readExtendedScalar(.backdropBlur, ext: ext, target: target, node: id),
-      contentProgress: min(
-        max(
-          readTrack(
-            ext.contentTransition, property: .contentTransition, fallback: 1.0, node: id
-          ), 0.0
-        ), 1.0
-      ),
+      contentProgress: target.isShapeTransition ? progress : min(max(progress, 0), 1),
       foregroundColor: readTrackOKLab(ext[.foreground], fallback: target.foregroundColor)
     )
   }
@@ -411,7 +414,7 @@ extension MotionScene {
     {
       return fallback
     }
-    return OKLab(
+    return OKLabColor(
       l: store.values[ri], a: store.values[gi], b: store.values[bi], alpha: store.values[ai]
     ).toColor()
   }

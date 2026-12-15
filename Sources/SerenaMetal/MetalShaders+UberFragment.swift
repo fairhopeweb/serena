@@ -70,6 +70,9 @@ extension MetalShaders {
           color = layer_load(image_tex, int2(floor(rel)), clamp_unit);
         }
         float mask = i.fill.a * clip_alpha_stops(screen, i.clip, i.fade, g.flags.zw);
+        if (i.fill.x != 0.0) {
+          color.rgb = clamp(color.rgb + i.fill.x * color.a, float3(0.0f), float3(color.a));
+        }
         return color * mask * hole_alpha(screen, i.radii);
       }
       float2 screen = i.pos.xy + projection.xy;
@@ -122,7 +125,7 @@ extension MetalShaders {
         float d = sd_rounded(screen - center, half_ext, i.radii);
         if (kind > 10.5f) {
           float soft_px = max(i.params.z, 0.5f);
-          float cov = clamp(0.5f - d / (soft_px * 2.0f), 0.0f, 1.0f);
+          float cov = i.params.z < 0.0f ? 1.0f : clamp(0.5f - d / (soft_px * 2.0f), 0.0f, 1.0f);
           float t0_raw = i.params.x;
           float t1_raw = i.params.w;
           bool lower_open = t0_raw >= 1.5f;
@@ -130,7 +133,18 @@ extension MetalShaders {
           float t0 = lower_open ? (t0_raw - 2.0f) : t0_raw;
           float t1 = upper_open ? (t1_raw - 2.0f) : t1_raw;
           float t;
-          if (i.uv.z > 0.0f) {
+          if (i.params.z < 0.0f) {
+            float2 p = screen - i.rect.xy;
+            float2 q = float2(dot(p, i.radii.xy), dot(p, i.radii.zw)) + i.uv.xy;
+            if (i.params.z < -2.5f) {
+              float angle = all(q == float2(0.0f)) ? 0.0f : atan2(q.y, q.x);
+              t = fract((angle - i.uv.z) * 0.159154943f) * i.uv.w;
+            } else if (i.params.z < -1.5f) {
+              t = (length(q) - i.uv.z) * i.uv.w;
+            } else {
+              t = dot(q, i.uv.zw);
+            }
+          } else if (i.uv.z > 0.0f) {
             t = length((screen - i.rect.xy - i.uv.xy) / i.uv.zw);
           } else if (i.uv.z < 0.0f) {
             float2 q = screen - i.rect.xy - i.uv.xy;
@@ -315,6 +329,8 @@ extension MetalShaders {
 
 extension MetalShaders {
   static let uberFragmentEntriesMSL = #"""
+    fragment float4 uber_fs_unit_clamp() { return float4(1.0f); }
+
     fragment float4 uber_fs(
       UberOut i [[stage_in]],
       constant GlobalsUniform &g [[buffer(0)]],

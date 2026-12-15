@@ -68,7 +68,6 @@ extension TiledRasterizer {
 
 internal struct BlameLayerScratch {
   var color: SIMD4<Float> = .zero
-  let additive: Bool
   var dirty = false
 }
 
@@ -276,17 +275,19 @@ internal struct PixelBlameEvaluator {
     }
   }
 
-  internal mutating func emitColor(_ color: SIMD4<Float>, stack: inout [BlameLayerScratch]) {
+  internal mutating func emitColor(
+    _ color: SIMD4<Float>, mode: LayerBlendMode = .normal, stack: inout [BlameLayerScratch]
+  ) {
     guard color.x.isFinite && color.y.isFinite && color.z.isFinite && color.w.isFinite else {
       return
     }
     if stack.isEmpty {
-      pixelFB.blendOver(x: 0, y: 0, source: color, srgbTarget: srgbTarget)
+      pixelFB.composite(x: 0, y: 0, source: color, mode: mode, srgb: srgbTarget)
       let alpha = UberSDF.clamp01(color.w)
-      finalLinear = color + finalLinear * (1.0 - alpha)
+      finalLinear = color + finalLinear * (mode == .plusLighter ? 1 : 1 - alpha)
     } else {
       let topIdx = stack.count - 1
-      if stack[topIdx].additive {
+      if mode == .plusLighter {
         stack[topIdx].color += color
       } else {
         let alpha = UberSDF.clamp01(color.w)

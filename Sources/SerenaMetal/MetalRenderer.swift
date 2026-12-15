@@ -19,6 +19,7 @@ internal struct MetalFrameContext {
 /// partial-damage scissor culling, unified-memory readback, and 120 Hz `CAMetalLayer` presentation.
 package final class MetalRenderer {
   package let context: MetalContext
+  internal let submissions: MetalSubmissionQueue
   internal let resources: MetalResourcePool
   package var validateSwapchainFrames = false
   package var effectRegistry: EffectRegistry?
@@ -36,11 +37,12 @@ package final class MetalRenderer {
 
   package init(context: MetalContext) throws(SerenaGPUError) {
     self.context = context
+    self.submissions = try MetalSubmissionQueue(context: context)
     self.resources = try MetalResourcePool(context: context)
   }
 
   package convenience init() throws(SerenaGPUError) {
-    try self.init(context: try MetalContext())
+    try self.init(context: try MetalContext.processContext())
   }
 
   /// Compiles and caches every Metal render pipeline specialization on the active GPU.
@@ -375,7 +377,7 @@ extension MetalRenderer {
         resources.clearSlotInFlight(frame.instanceSlot)
       }
     }
-    let cmd = try MetalCommandBuffer(context: context)
+    let cmd = try MetalCommandBuffer(queue: submissions)
     defer { resources.finishEncodingExternalImages(committed: cmd.committed) }
     try resources.prepareExternalImages(instances, effects: effects, cmd: cmd)
     try renderAllIsolatedLayers(cmd: cmd, frame: frame)
@@ -391,7 +393,7 @@ extension MetalRenderer {
         cmd: cmd, target: mainTarget, targetOrigin: .zero,
         targetSize: SIMD2(Float(width), Float(height)), range: 0..<instances.count,
         scissor: PixelRect(x0: 0, y0: 0, x1: width, y1: height), clearTarget: true,
-        clearColor: clearColor, additive: false, isMainTarget: true, frame: frame
+        clearColor: clearColor, isMainTarget: true, frame: frame
       )
     }
     try postMainPass(cmd, mainTarget)
@@ -476,7 +478,7 @@ extension MetalRenderer {
           enc: enc,
           range: subRange,
           projection: .zero,
-          additive: false,
+
           isMainTarget: true,
           frame: frame
         )

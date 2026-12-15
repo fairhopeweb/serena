@@ -33,6 +33,39 @@ struct AccessKitWindowLoopTests {
     }
   }
 
+  @Test("Announcements reach one live region and never replace app semantics")
+  func announcements() throws {
+    let host = MockDesktopWindowHost(config: WindowConfig(visible: true))
+    let driver = AccessKitLiveDriver(candidatePaths: [])
+    let bridge = DesktopAccessibilityBridge(
+      driver: driver, ownsDriver: true, wakeHandle: host.wakeHandle)
+    let stats = DesktopSessionStatsStore(windowsOpened: 1, videoDriver: "dummy")
+    defer { bridge.teardown(recording: stats) }
+    let mailbox = AccessibilityAnnouncement.Mailbox {}
+    let id = SemanticNodeID(UInt64.max)
+    let tree = SemanticTree(rootID: id, nodeList: [SemanticNode(id: id, role: .button)])
+    #expect(bridge.install(on: host, tree: tree))
+    AccessibilityAnnouncement.post("", priority: .low)
+    AccessibilityAnnouncement.post("Bad\0text")
+    AccessibilityAnnouncement.post("Ready", priority: .high)
+    let announcements = mailbox.drain()
+    #expect(announcements.count == 1)
+    let item = try #require(announcements.first)
+    for _ in 0..<2 {
+      let before = try #require(bridge.submittedSnapshot)
+      bridge.announce(item)
+      let after = try #require(bridge.submittedSnapshot)
+      #expect(after.sequence > before.sequence)
+      #expect(after.tree.nodes.count == 3)
+      #expect(after.tree.nodes[id]?.role == .button)
+      let live = try #require(after.tree.nodes.values.first { $0.liveRegion == .assertive })
+      #expect(live.label == "Ready")
+      #expect(after.tree.nodes[after.tree.rootID]?.children.contains(live.id) == true)
+    }
+    #expect(bridge.submit(tree))
+    #expect(bridge.submittedSnapshot?.tree.nodes.count == 2)
+  }
+
   @Test("Unix panels retire their mailbox on hide and accept actions again on reveal")
   func unixVisibility() {
     let host = MockDesktopWindowHost(config: WindowConfig(visible: true), videoDriverName: "x11")

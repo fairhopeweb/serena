@@ -13,6 +13,8 @@
 @_exported public import enum SerenaEdit.TextEditAction
 @_exported public import struct SerenaEdit.TextOffsetMapper
 @_exported public import struct SerenaEdit.TextSelection
+@_exported public import struct SerenaHostSPI.AccessibilityDisplayOptions
+@_exported public import struct SerenaHostSPI.BackdropMask
 @_exported public import enum SerenaHostSPI.BehindWindowMaterial
 @_exported public import enum SerenaHostSPI.ClipboardMIME
 @_exported public import struct SerenaHostSPI.ClipboardPayload
@@ -26,6 +28,7 @@
 @_exported public import struct SerenaHostSPI.FileDropEvent
 @_exported public import enum SerenaHostSPI.FileDropKind
 @_exported public import enum SerenaHostSPI.GestureInputPhase
+@_exported public import enum SerenaHostSPI.GlassBackdropStyle
 @_exported public import struct SerenaHostSPI.GlobalModifierTrigger
 @_exported public import enum SerenaHostSPI.GlobalModifierTriggerMode
 @_exported public import struct SerenaHostSPI.GlobalShortcut
@@ -66,6 +69,9 @@
 @_exported public import struct SerenaLayout.EdgeInsets
 @_exported public import struct SerenaLayout.LayoutRect
 @_exported public import enum SerenaLayout.RowHeightEstimate
+@_exported public import enum SerenaMotion.LoopProperty
+@_exported public import struct SerenaMotion.LoopSpec
+@_exported public import enum SerenaMotion.LoopWaveform
 @_exported public import typealias SerenaRender.CustomEffectCPUEvaluator
 @_exported public import enum SerenaRender.EffectPhase
 @_exported public import class SerenaRender.EffectRegistry
@@ -76,6 +82,7 @@
 @_exported public import typealias SerenaRender.ExternalTextureFallback
 @_exported public import struct SerenaRender.ExternalTextureID
 @_exported public import class SerenaRender.ExternalTextureRegistry
+@_exported public import enum SerenaRender.LayerBlendMode
 @_exported public import struct SerenaRender.RGBA8Framebuffer
 @_exported public import struct SerenaRender.RGBA8Pixel
 @_exported public import class SerenaRuntime.AppActor

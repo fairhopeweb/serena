@@ -212,6 +212,9 @@ package struct StylePatchFields: SetAlgebra, BitwiseCopyable, Sendable, Equatabl
   package static let liveBlur = Self(low: 0, high: 1 << 50)
   package static let effectSpec = Self(low: 0, high: 1 << 51)
 
+  package static let blendMode = Self(low: 0, high: 1 << 52)
+  package static let brightness = Self(low: 0, high: 1 << 53)
+
   // MARK: - Barrier Conflict Groups
 
   internal static let paddingGroup: Self = [.padding, .defaultPadding]
@@ -228,7 +231,8 @@ package struct StylePatchFields: SetAlgebra, BitwiseCopyable, Sendable, Equatabl
   ]
   internal static let opacityGroup: Self = [.opacity, .liveOpacity]
   internal static let effectGroup: Self = [
-    .shadow, .backdropBlur, .layerBlur, .liveBlur, .opacity, .liveOpacity, .effectSpec,
+    .blendMode, .brightness, .shadow, .backdropBlur, .layerBlur, .liveBlur, .opacity, .liveOpacity,
+    .effectSpec,
   ]
   internal static let offsetGroup: Self = [.offset, .liveOffset]
   internal static let transformGroup: Self = [

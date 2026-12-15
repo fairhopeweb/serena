@@ -10,6 +10,7 @@ extension SceneEncoder {
     rect: LayoutRect,
     rectPx: SIMD4<Float>,
     radiiPx: SIMD4<Float>,
+    shadow: NodeShadow,
     clipState: NodeClipState,
     openedLayer: Bool,
     opacity: Float,
@@ -21,10 +22,12 @@ extension SceneEncoder {
     let scale = state.scale
     let clipPx = clipState.clipPx
     let selfFade: SIMD4<UInt32> = openedLayer ? .zero : clipState.clipFade
-    emitNodeShadowIfNeeded(
-      presented: presented, rectPx: rectPx, radiiPx: radiiPx,
-      clipPx: clipPx, clipFade: selfFade, opacity: opacity, scale: scale
-    )
+    if case .analytic(let shadowRadii) = shadow {
+      emitNodeShadowIfNeeded(
+        presented: presented, rectPx: rectPx, radiiPx: shadowRadii,
+        clipPx: clipPx, clipFade: selfFade, opacity: opacity, scale: scale
+      )
+    }
     if visual.effectSpec?.phase != .backdrop && visual.effectSpec?.kind != .liquidGlass {
       effectEmitter.emitIfNeeded(
         visual: visual, presented: presented, rect: rect, rectPx: rectPx, radiiPx: radiiPx,
@@ -46,11 +49,11 @@ extension SceneEncoder {
       )
     }
     CanvasEmitter.emitPrimitives(
-      visual.canvasPrimitives,
-      textInstances: payload.canvasTextInstances,
+      visual.canvasPrimitives, textInstances: payload.canvasTextInstances,
       resolvedImages: payload.canvasResolvedImages,
       rect: rect, scale: scale, clipPx: clipState.contentClipPx,
-      clipFade: clipState.contentFade, opacity: opacity, into: &instanceBuffer
+      clipFade: clipState.contentFade, opacity: opacity, dashPhase: presented.lineDashPhase,
+      into: &instanceBuffer
     )
     if visual.effectSpec?.phase != .backdrop && visual.effectSpec?.kind != .liquidGlass {
       effectEmitter.emitIfNeeded(
@@ -177,7 +180,7 @@ extension SceneEncoder {
     if !frame.payload.visual.clipShapePrimitives.isEmpty {
       instanceBuffer.append(
         GPUInstance.layerBegin(
-          rect: rectPx, opacity: 1.0, isDstIn: true, clip: GPUInstance.noClip
+          rect: rectPx, opacity: 1.0, blendMode: .destinationIn, clip: GPUInstance.noClip
         )
       )
       CanvasEmitter.emitPrimitives(
@@ -191,7 +194,8 @@ extension SceneEncoder {
     }
     guard !frame.payload.maskChildIDs.isEmpty else { return }
     instanceBuffer.append(
-      GPUInstance.layerBegin(rect: rectPx, opacity: 1.0, isDstIn: true, clip: GPUInstance.noClip)
+      GPUInstance.layerBegin(
+        rect: rectPx, opacity: 1.0, blendMode: .destinationIn, clip: GPUInstance.noClip)
     )
     frame.openedMaskLayer = true
     let rawOffset = frame.parentContext.inheritedOffset + frame.ownOffset
@@ -217,45 +221,6 @@ extension SceneEncoder {
     if frame.openedMaskLayer { instanceBuffer.append(GPUInstance.layerEnd()) }
     if frame.openedLayer { instanceBuffer.append(GPUInstance.layerEnd()) }
     state.activePath.remove(frame.payload.nodeID)
-  }
-
-  internal func beginLayerIfNeeded(
-    payload: PresentedNodePayload,
-    presented: PresentedNode,
-    hasChildren: Bool,
-    needsClipLayer: Bool,
-    transformInfo: NodeTransformInfo,
-    rectPx: SIMD4<Float>,
-    clipPx: SIMD4<Float>,
-    clipFade: SIMD4<UInt32>,
-    opacity: Float,
-    scale: Float
-  ) -> Bool {
-    let visual = payload.visual
-    let effectiveBlur: Float =
-      if let liveBlur = visual.liveBlur?.value {
-        liveBlur.isFinite ? max(liveBlur, 0.0) : 0.0
-      } else {
-        max(Float(presented.blur), 0.0)
-      }
-    let hasMask = !visual.clipShapePrimitives.isEmpty || !payload.maskChildIDs.isEmpty
-    let needsGroupOpacityLayer =
-      opacity < 0.999
-      && (hasChildren
-        || CanvasEmitter.hasMultipleSelfVisualLayers(payload: payload, presented: presented))
-    let needsLayer =
-      visual.layerIsolation || effectiveBlur > 0.05 || transformInfo.hasTransform || hasMask
-      || needsGroupOpacityLayer || needsClipLayer
-    guard needsLayer else { return false }
-    instanceBuffer.append(
-      GPUInstance.layerBegin(
-        rect: rectPx, opacity: opacity, blurSigma: effectiveBlur * scale, isAdditive: false,
-        rotation: transformInfo.rotation, pivot: transformInfo.rotationPivotPt * scale,
-        scale: transformInfo.scale, scalePivot: transformInfo.scalePivotPt * scale,
-        clip: clipPx, fade: clipFade
-      )
-    )
-    return true
   }
 
   internal func emitBackdropBlurIfNeeded(
@@ -312,39 +277,6 @@ extension SceneEncoder {
         )
       )
     }
-  }
-
-  private func emitNodeShadowIfNeeded(
-    presented: PresentedNode,
-    rectPx: SIMD4<Float>,
-    radiiPx: SIMD4<Float>,
-    clipPx: SIMD4<Float>,
-    clipFade: SIMD4<UInt32>,
-    opacity: Float,
-    scale: Float
-  ) {
-    let shadowColor = presented.shadowColor
-    let shadowSigma = Float(max(presented.shadowSigma, 0.0))
-    let shadowOffset = SIMD2<Float>(
-      presented.shadowOffset.x.isFinite ? Float(presented.shadowOffset.x) : 0.0,
-      presented.shadowOffset.y.isFinite ? Float(presented.shadowOffset.y) : 0.0
-    )
-    guard rectPx.z > 0 && rectPx.w > 0 && shadowColor.alpha > 0,
-      shadowSigma > 0 || shadowOffset != .zero
-    else {
-      return
-    }
-    let shadowRect = SIMD4<Float>(
-      rectPx.x + shadowOffset.x * scale, rectPx.y + shadowOffset.y * scale, rectPx.z, rectPx.w
-    )
-    instanceBuffer.append(
-      GPUInstance(
-        rect: shadowRect, radii: radiiPx, fill: shadowColor.scaledOpacity(by: opacity).simd,
-        border: .zero,
-        params: SIMD4(0, PrimitiveKind.shadow.shaderValue, max(shadowSigma * scale, 0.01), 1.0),
-        uv: .zero, clip: clipPx, fade: clipFade
-      )
-    )
   }
 
   private func emitNodeFocusRingIfNeeded(

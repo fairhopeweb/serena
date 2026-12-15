@@ -149,7 +149,6 @@ extension ShadersWGSL {
     @group(0) @binding(1) var linear: sampler;
     @group(0) @binding(2) var<uniform> u: Uniforms;
     override MODE: u32 = 0u;
-    override ADDITIVE: bool = false;
 
     @vertex
     fn vs(@builtin(vertex_index) v: u32) -> @builtin(position) vec4<f32> {
@@ -162,21 +161,10 @@ extension ShadersWGSL {
       if (any(p < vec2<i32>(0)) || any(p >= vec2<i32>(u.config.xy))) {
         return vec4<f32>(0.0);
       }
-      let color = textureLoad(source, p, 0);
-      return select(color, clamp(color, vec4<f32>(0.0), vec4<f32>(1.0)), ADDITIVE);
+      return textureLoad(source, p, 0);
     }
 
     fn sample_zero(p: vec2<f32>) -> vec4<f32> {
-      if (ADDITIVE) {
-        let q = p - 0.5;
-        let base = vec2<i32>(floor(q));
-        let frac = fract(q);
-        let a = bounded_load(base);
-        let b = bounded_load(base + vec2<i32>(1, 0));
-        let c = bounded_load(base + vec2<i32>(0, 1));
-        let d = bounded_load(base + vec2<i32>(1, 1));
-        return mix(mix(a, b, frac.x), mix(c, d, frac.x), frac.y);
-      }
       let lo = clamp(p + 0.5, vec2<f32>(0.0), vec2<f32>(1.0));
       let hi = clamp(u.config.xy + 0.5 - p, vec2<f32>(0.0), vec2<f32>(1.0));
       let edge = lo * hi;
@@ -200,7 +188,7 @@ extension ShadersWGSL {
         return sum / (u.mapping.x * u.mapping.y);
       }
       if (MODE == 3u) {
-        return sample_zero(p.xy * u.mapping.xy);
+        return u.taps[0] * sample_zero(p.xy * u.mapping.xy + u.mapping.zw).a;
       }
       let axis = select(vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0), u.config.z > 0.5);
       var color = sample_zero(p.xy) * u.taps[0].y;

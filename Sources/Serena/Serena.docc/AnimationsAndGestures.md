@@ -19,6 +19,33 @@ Button(isExpanded ? "Collapse" : "Expand") {
 
 `AnimationCompletionCriteria` supports `.logicallyComplete` (fires as soon as a spring settles within visual tolerance) and `.removed` (fires when the track is fully removed). Attach `.animation(_:value:)` to a view subtree for value-driven implicit animations. Respect `@Environment(\.reducedMotion)` automatically or adjust non-essential motion when reduced motion is enabled.
 
+## Animate custom shapes and capture a view
+
+Give a value-type shape an `animatableData` property and conform it to `Animatable`.
+Use the data and the supplied bounds to compute a path. Each display sample can then
+update the leaf without laying out siblings. Keep path generation independent of
+application state. Prefer a transform when only the position or size changes.
+
+```swift
+struct ProgressFill: Shape, Animatable {
+  var animatableData: Float
+
+  func path(in rect: LayoutRect) -> Path {
+    Path(LayoutRect(x: rect.x, y: rect.y, width: rect.width * animatableData, height: rect.height))
+  }
+}
+```
+
+Use `withTransaction(AnimationTransaction(disablesAnimations: true)) { ... }`
+to jump directly to a target. The enclosing transaction resumes when the closure exits.
+
+To crossfade a card during a transition, capture it before removing it from the view tree.
+Call `SnapshotRenderer.capture(view:size:scale:environment:)` on the app actor.
+Pass the logical size in points and the environment that supplies your text styles
+and colors. The returned image has RGBA8 pixels on a transparent background.
+Each scaled dimension must be between 1 and 8,192 pixels, and fractional pixels round down.
+An offscreen capture does not run appearance callbacks or mount live native views.
+
 ## Transitions and @Namespace matched geometry
 
 Attach `.transition(_:)` with composable ``AnyTransition`` (`.opacity`, `.scale`, `.slide`, `.move(edge:)`, `.combined(with:)`) so mounting and unmounting views animate smoothly while `MotionScene` tracks exiting nodes until completion.

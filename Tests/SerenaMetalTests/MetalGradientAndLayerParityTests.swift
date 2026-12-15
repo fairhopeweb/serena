@@ -139,7 +139,8 @@ struct MetalGradientAndLayerParityTests {
         params: SIMD4(0, PrimitiveKind.verticalGradient.shaderValue, 0.5, 1.0),
         uv: blue
       ),
-      GPUInstance.layerBegin(rect: SIMD4(16, 16, 100, 100), opacity: 1.0, isDstIn: true),
+      GPUInstance.layerBegin(
+        rect: SIMD4(16, 16, 100, 100), opacity: 1.0, blendMode: .destinationIn),
       GPUInstance(
         rect: SIMD4(24, 24, 84, 42),
         radii: SIMD4(66, 24, 108, 66),
@@ -165,7 +166,7 @@ struct MetalGradientAndLayerParityTests {
       GPUInstance.layerBegin(
         rect: SIMD4(136, 36, 36, 36),
         opacity: 1.0,
-        isDstIn: true,
+        blendMode: .destinationIn,
         rotation: Float.pi * 0.25,
         pivot: SIMD2(154, 54)
       ),

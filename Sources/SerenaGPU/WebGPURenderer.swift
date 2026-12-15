@@ -451,7 +451,7 @@ extension WebGPURenderer {
         encoder: encoder, target: mainTarget, targetOrigin: .zero,
         targetSize: SIMD2(Float(width), Float(height)), range: 0..<instances.count,
         scissor: PixelRect(x0: 0, y0: 0, x1: width, y1: height), clearTarget: true,
-        clearColor: clearColor, additive: false, isMainTarget: true, frame: frame,
+        clearColor: clearColor, isMainTarget: true, frame: frame,
         ephemeralTextures: &ephemeralTextures, ephemeralBindGroups: &ephemeralBindGroups
       )
     }
@@ -527,7 +527,7 @@ extension WebGPURenderer {
       activeDrawCallCount &+= 1
       for subRange in ranges {
         try drawRangeInsideActivePass(
-          pass: pass, range: subRange, projectionSlice: projSlice, additive: false,
+          pass: pass, range: subRange, projectionSlice: projSlice,
           isMainTarget: true, frame: frame, ephemeralBindGroups: &ephemeralBindGroups
         )
       }

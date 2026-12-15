@@ -39,6 +39,9 @@ package enum MetalBlendMode: UInt32, BitwiseCopyable, Sendable, Equatable, Hasha
   case dualSourceLCD = 2
   case none = 3
   case dstIn = 4
+  case dstOut = 5
+  case dstOver = 6
+  case unitClamp = 7
 }
 
 /// Swapchain presentation color space applied to a host `CAMetalLayer`.

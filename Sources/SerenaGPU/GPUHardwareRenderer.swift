@@ -5,6 +5,15 @@ internal import SerenaRender
   internal import SerenaMetal
 #endif
 
+extension SerenaGPUBackend {
+  package var metalPipelineCacheID: ObjectIdentifier? {
+    #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
+      if case .metal(let renderer) = hardwareRenderer { return renderer.context.pipelineCacheID }
+    #endif
+    return nil
+  }
+}
+
 extension WebGPURenderer: GPUHardwareRenderer {
   package var adapterInfo: WebGPUAdapterInfo { context.adapterInfo }
 

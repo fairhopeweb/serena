@@ -4,7 +4,8 @@ package import SerenaRender
 /// Native Apple `CAMetalLayer` presentation surface driving non-blocking 120 Hz Metal swapchain
 /// frames.
 package final class MetalSurface: GPUSurfaceHandle {
-  package let context: MetalContext
+  internal let submissions: MetalSubmissionQueue
+  package var context: MetalContext { submissions.context }
   package let layerHandle: NativeSurfaceHandle
   package var lifecycle = SurfaceLifecycleMachine.State.unconfigured
   package var width: Int { lifecycle.width }
@@ -47,7 +48,7 @@ package final class MetalSurface: GPUSurfaceHandle {
   }
 
   package init(
-    context: MetalContext,
+    renderer: MetalRenderer,
     layerHandle: NativeSurfaceHandle,
     width: Int,
     height: Int,
@@ -60,7 +61,7 @@ package final class MetalSurface: GPUSurfaceHandle {
     guard !layerHandle.isNull else {
       throw .surfaceError("Cannot create MetalSurface from a null CAMetalLayer handle")
     }
-    self.context = context
+    self.submissions = renderer.submissions
     self.layerHandle = layerHandle
     self.transparent = transparent
     self.colorSpace = colorSpace
@@ -150,7 +151,7 @@ package final class MetalSurface: GPUSurfaceHandle {
   }
 
   /// Updates `CAMetalLayer.isOpaque` live inside a disabled-action `CATransaction`.
-  package func setTransparent(_ enabled: Bool) {
+  package func setTransparent(_ enabled: Bool, presentMode _: SurfacePresentMode = .fifo) {
     guard transparent != enabled else { return }
     transparent = enabled
     lifecycle.send(.invalidate)
@@ -216,7 +217,10 @@ package final class MetalSurface: GPUSurfaceHandle {
     pinnedEnabled: Bool = true,
     effects: EffectFrame = []
   ) throws(SerenaGPUError) -> SurfaceFrameStatus {
-    try withPresentation(renderer: renderer) { () throws(SerenaGPUError) in
+    guard renderer.submissions === submissions else {
+      throw .surfaceError("The Metal surface belongs to another renderer")
+    }
+    return try withPresentation(renderer: renderer) { () throws(SerenaGPUError) in
       guard let drawable = MetalLayerBridge.nextDrawable(from: layerHandle) else {
         return .skippedOccluded
       }

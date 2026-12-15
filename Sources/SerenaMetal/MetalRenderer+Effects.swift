@@ -8,6 +8,7 @@ extension MetalRenderer {
     target: MetalOwnedTexture,
     targetOrigin: SIMD2<Float>,
     targetSize: SIMD2<Float>,
+    parentBackdrop: GPUBackdropSource<MetalOwnedTexture>?,
     scissor: PixelRect,
     effectIndex: Int,
     payload: GPUEffectPayload,
@@ -17,14 +18,20 @@ extension MetalRenderer {
     guard payload.isDrawable else { return }
     let maxW = clampedInt(targetSize.x, min: 0, max: target.width)
     let maxH = clampedInt(targetSize.y, min: 0, max: target.height)
+    let source =
+      parentBackdrop
+      ?? GPUBackdropSource(
+        texture: target, origin: targetOrigin, size: targetSize)
     let cap = payload.backdropCaptureRegion(
-      targetOrigin: targetOrigin, targetWidth: maxW, targetHeight: maxH
+      targetOrigin: source.origin,
+      targetWidth: clampedInt(source.size.x, min: 0, max: source.texture.width),
+      targetHeight: clampedInt(source.size.y, min: 0, max: source.texture.height)
     )
     guard cap.width > 0 && cap.height > 0 else { return }
 
     let backdropTex = try resources.makeScratchLinearTarget(width: cap.width, height: cap.height)
     try cmd.blitCopyTexture(
-      src: target, srcX: cap.x0, srcY: cap.y0, dst: backdropTex,
+      src: source.texture, srcX: cap.x0, srcY: cap.y0, dst: backdropTex,
       width: cap.width, height: cap.height
     )
     let blurredTex: MetalOwnedTexture =
@@ -34,7 +41,7 @@ extension MetalRenderer {
         backdropTex
       }
     let place = SIMD4<Float>(
-      targetOrigin.x + Float(cap.x0), targetOrigin.y + Float(cap.y0),
+      source.origin.x + Float(cap.x0), source.origin.y + Float(cap.y0),
       Float(cap.width), Float(cap.height)
     )
     let enc = try cmd.beginRenderPass(target: target, loadClear: false)

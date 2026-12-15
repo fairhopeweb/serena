@@ -11,6 +11,29 @@ import Testing
 
 @Suite("SerenaMetal Core Regressions")
 struct MetalCoreRegressionTests {
+  @Test(
+    "Matching pipeline caches do not order independent renderer submissions",
+    .enabled(if: MetalTestEnv.isMetalAvailableOrRequired)
+  )
+  func independentQueues() throws {
+    let a = try MetalRenderer()
+    let b = try MetalRenderer()
+    let surface = try MetalSurface(
+      renderer: a, layerHandle: NativeSurfaceHandle(bitPattern: 0x1000), width: 0, height: 0)
+    #expect(a.acceptsSurface(surface))
+    #expect(!b.acceptsSurface(surface))
+    #expect(throws: SerenaGPUError.self) {
+      _ = try surface.presentFrame(
+        renderer: b, clearColor: .zero, globals: GlobalsUniform(viewport: SIMD2(8, 8)),
+        instances: Span<GPUInstance>())
+    }
+    #expect(a.context === b.context)
+    #expect(a.context.pipelineCacheID == b.context.pipelineCacheID)
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      #expect(a.submissions.raw !== b.submissions.raw)
+    #endif
+  }
+
   @Test("Scissor intersection handles negative origins, offscreen rects, and Int overflow")
   func scissorIntersectionMath() {
     let negOrigin = MetalRenderEncoder.intersectScissor(
@@ -69,7 +92,7 @@ struct MetalCoreRegressionTests {
     }
     #expect(counts.count == 8)
     for count in counts {
-      #expect(count == 19)
+      #expect(count == 20)
     }
   }
 
@@ -87,7 +110,7 @@ struct MetalCoreRegressionTests {
       context: ctx, width: 8, height: 8, format: .rgba8Unorm,
       usage: [.renderTarget, .shaderRead], shared: false
     )
-    let cmd = try MetalCommandBuffer(context: ctx)
+    let cmd = try MetalCommandBuffer(queue: MetalSubmissionQueue(context: ctx))
     let enc = try cmd.beginRenderPass(target: privateTex, loadClear: true)
     enc.setPipeline(p1)
     enc.setViewport(width: 8, height: 8)
@@ -116,7 +139,7 @@ struct MetalCoreRegressionTests {
         context: ctx, width: 4, height: 4, format: .rgba8Unorm,
         usage: [.renderTarget], shared: false
       )
-      let cmd = try MetalCommandBuffer(context: ctx)
+      let cmd = try MetalCommandBuffer(queue: MetalSubmissionQueue(context: ctx))
       return try cmd.beginRenderPass(target: tex, loadClear: true)
     }
 
@@ -212,7 +235,7 @@ struct MetalCoreRegressionTests {
       usage: [.shaderRead], shared: false
     )
 
-    let cmd = try MetalCommandBuffer(context: ctx)
+    let cmd = try MetalCommandBuffer(queue: MetalSubmissionQueue(context: ctx))
     #expect(throws: SerenaGPUError.self) {
       try cmd.blitCopyTexture(src: srcRGBA, srcX: -1, srcY: 0, dst: dstRGBA, width: 2, height: 2)
     }
@@ -248,7 +271,7 @@ struct MetalCoreRegressionTests {
     )
     let clearPipe = try ctx.pipelines.clearColor(pixelFormat: .rgba8Unorm)
 
-    let cmd = try MetalCommandBuffer(context: ctx)
+    let cmd = try MetalCommandBuffer(queue: MetalSubmissionQueue(context: ctx))
     let enc = try cmd.beginRenderPass(
       target: target, loadClear: true, clearColor: SIMD4(0, 0, 0, 1))
     enc.setPipeline(clearPipe)
@@ -341,12 +364,14 @@ extension MetalCoreRegressionTests {
       let rawPtr = unsafe Unmanaged.passUnretained(caLayer).toOpaque()
       let layerHandle = NativeSurfaceHandle(bitPattern: UInt(bitPattern: rawPtr))
       let surface = try MetalSurface(
-        context: renderer.context,
+        renderer: renderer,
         layerHandle: layerHandle,
         width: 64,
         height: 64,
         presentMode: .fifo
       )
+      let secondRenderer = try MetalRenderer()
+      secondRenderer.setPresentsWithTransaction(true, on: surface)
       #expect(!surface.presentsWithTransaction)
       #expect(!caLayer.presentsWithTransaction)
 

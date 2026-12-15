@@ -343,6 +343,7 @@ extension AccessKitLiveDriverTests {
   ) -> AccessKitLiveSymbolTable {
     AccessKitLiveSymbolTable(
       hasNodeNew: true,
+      hasNodeSetLive: true,
       hasNodeSetLabel: true,
       hasNodePushChild: true,
       hasNodeSetBounds: hasNodeSetBounds,

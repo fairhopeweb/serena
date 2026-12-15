@@ -40,11 +40,26 @@ extension SerenaAppHost {
     updated.viewportSize = savedViewport
     guard updated != previous else { return }
     environment = updated
-    session.clearColor = isTransparent ? .clear : updated.theme.palette.canvas
+    session.clearColor = windowClearColor
     if updated.fontResolutionPolicy != previous.fontResolutionPolicy {
       session.fontResolutionPolicy =
         updated.fontResolutionPolicy ?? defaultFontResolutionPolicy
     }
+    subtreeCache.tracker.markRootDirty()
+  }
+
+  internal var windowClearColor: Color {
+    guard !isTransparent else { return .clear }
+    let canvas = environment.theme.palette.canvas
+    guard let opaqueBackdropTint else { return canvas }
+    return opaqueBackdropTint.opaque(over: canvas)
+  }
+
+  package func setWindowSurface(transparent: Bool, tint: Color?) {
+    guard isTransparent != transparent || opaqueBackdropTint != tint else { return }
+    isTransparent = transparent
+    opaqueBackdropTint = tint
+    session.clearColor = windowClearColor
     subtreeCache.tracker.markRootDirty()
   }
 

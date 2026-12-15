@@ -69,10 +69,7 @@ let stageHarfBuzz = Context.environment["SERENA_BUNDLED_HARFBUZZ"] == "1"
 let package = Package(
   name: "Serena",
   // The Darwin deployment floors provide the Swift 6.4 ownership and observation APIs.
-  platforms: [
-    .macOS("27.0"),
-    .iOS("27.0"),
-  ],
+  platforms: [.macOS("27.0"), .iOS("27.0")],
   products: libraryNames.map { .library(name: $0, targets: [$0]) } + [
     .executable(name: "serena-cli", targets: ["serena-cli"]),
     .executable(name: "serena-metallib", targets: ["serena-metallib"]),
@@ -232,7 +229,11 @@ let package = Package(
       ]
     ),
     module("SerenaEdit", ["SerenaCore", "SerenaText"]),
-    .target(name: "CSDL3", publicHeadersPath: "include"),
+    .target(
+      name: "CSDL3", publicHeadersPath: "include",
+      linkerSettings: libraries(["user32", "advapi32"], on: .windows)
+        + libraries(["dl", "pthread"], on: .linux)
+    ),
     .target(
       name: "CSerenaSDL3Bridge",
       dependencies: [
@@ -521,11 +522,12 @@ let package = Package(
     tests(
       "SerenaSpikeTests",
       [
-        "CAccessKit", "SerenaEdit", "SerenaCore", "SerenaUI", "SerenaDesktop", "SerenaWebView",
-        "SerenaLayout",
+        "CAccessKit", "SerenaEdit", "SerenaCore", "SerenaPerf", "SerenaUI", "SerenaDesktop",
+        "SerenaWebView", "SerenaLayout",
         "SerenaA11y", "SerenaMotion", "SerenaRender", "SerenaGPU", "SerenaRuntime",
         "SerenaEndurance", "SerenaText", "SerenaImage", "SerenaHost", "SerenaHostSPI",
-        "SerenaTesting", "CSDL3", macOS("SerenaMacWebView"), macOS("SerenaMacWindow"),
+        "SerenaTesting", "SerenaRef", "CSDL3", macOS("SerenaMetal"), macOS("SerenaMacWebView"),
+        macOS("SerenaMacWindow"),
         macOS("SerenaMacShell"), macOS("SerenaMetalInterop"), nioCore, nioPosix,
       ]
     ),

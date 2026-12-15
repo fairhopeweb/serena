@@ -65,6 +65,19 @@ internal final class GeometryPreferenceStore {
     }
   }
 
+  internal func matches(
+    _ report: GeometryReaderReport, nodeID: NodeID, session: AppSession
+  ) -> Bool {
+    let actual = GeometryProxy(frame: visualRect(nodeID, session: session) ?? .zero).frame
+    guard Self.matchesReport(actual, report) else { return false }
+    return report.coordinateSpaces.allSatisfy { entry in
+      let origin = visualRect(entry.nodeID, session: session).map {
+        SIMD2<Float>($0.x.isFinite ? $0.x : 0, $0.y.isFinite ? $0.y : 0)
+      }
+      return Self.optionalPointsApproximatelyEqual(origin, entry.reportedOrigin)
+    }
+  }
+
   private func reconcileGeometryReaders(
     liveNodeIDs: Set<NodeID>,
     session: AppSession,
@@ -77,21 +90,7 @@ internal final class GeometryPreferenceStore {
       geometryReaderRetriesByNodeID.removeValue(forKey: key)
     }
     for (nodeID, report) in geometryReaderReportsByNodeID {
-      let actualRect = GeometryProxy(frame: visualRect(nodeID, session: session) ?? .zero).frame
-      var matches = Self.matchesReport(actualRect, report)
-      if matches {
-        for entry in report.coordinateSpaces {
-          let actualSpace = visualRect(entry.nodeID, session: session)
-          let actualOrigin = actualSpace.map {
-            SIMD2<Float>($0.x.isFinite ? $0.x : 0, $0.y.isFinite ? $0.y : 0)
-          }
-          if !Self.optionalPointsApproximatelyEqual(actualOrigin, entry.reportedOrigin) {
-            matches = false
-            break
-          }
-        }
-      }
-      if matches {
+      if matches(report, nodeID: nodeID, session: session) {
         geometryReaderRetriesByNodeID[nodeID] = 0
       } else {
         let retries = geometryReaderRetriesByNodeID[nodeID, default: 0]

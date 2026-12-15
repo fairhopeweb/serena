@@ -17,6 +17,7 @@ internal enum MetalLibraryLoader {
     "uber_vs",
     "uber_fs",
     "uber_fs_lcd",
+    "uber_fs_unit_clamp",
     "backdrop_blur_vs",
     "backdrop_blur_fs_down",
     "backdrop_blur_fs_up",

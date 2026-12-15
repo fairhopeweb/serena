@@ -88,7 +88,7 @@ struct SerenaGPUHardwareEdgeTests {
     let cacheKey = LayerCacheKey(nodeID: 77, signature: 1_001)
     let scene: [GPUInstance] = [
       // Additive layer summing red + green -> yellow, saturated at 1.0.
-      GPUInstance.layerBegin(rect: SIMD4(10, 10, 64, 52), opacity: 0.9, isAdditive: true),
+      GPUInstance.layerBegin(rect: SIMD4(10, 10, 64, 52), opacity: 0.9, blendMode: .plusLighter),
       GPUInstance.roundedRect(
         rect: SIMD4(10, 10, 44, 44), radius: 6,
         fill: Color(red: 0.8, green: 0.0, blue: 0.0, alpha: 1)

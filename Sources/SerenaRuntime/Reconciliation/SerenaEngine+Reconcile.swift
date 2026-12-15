@@ -164,9 +164,9 @@ extension AppSession {
     }
   }
 
-  /// Measure a provisional list window without mounting views, producing GPU payloads,
+  /// Measure a provisional tree without mounting views, producing GPU payloads,
   /// advancing the commit ID or changing the pipeline's retained subtree tokens.
-  package func measureScrollLayout(root: NodeDescriptor, viewport: SIMD2<Float>) {
+  package func measureProvisionalLayout(root: NodeDescriptor, viewport: SIMD2<Float>) {
     let scratch = SubtreeReconcileCache()
     let result = scratch.reconcileCommitTree(
       root, commitID: commitCount &+ 1, allowSkip: false,
@@ -351,7 +351,9 @@ extension AppSession {
       borderWidth: Double(visual.borderWidth), shadowColor: visual.shadowColor,
       shadowSigma: Double(visual.shadowSigma),
       shadowOffset: SIMD2(Double(visual.shadowOffset.x), Double(visual.shadowOffset.y)),
-      foregroundColor: fgColor, contentTransitionGeneration: textTransitionGen,
+      foregroundColor: fgColor,
+      contentTransitionGeneration: visual.canvasAnimation?.generation ?? textTransitionGen,
+      isShapeTransition: visual.canvasAnimation != nil,
       travelMode: node.travelMode, transition: node.transition ?? .identity,
       animation: node.motionSpec ?? .instant
     )

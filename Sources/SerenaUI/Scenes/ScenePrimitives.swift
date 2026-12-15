@@ -77,6 +77,9 @@ public struct Window<Content: View>: PrimitiveScene, SceneLowerable {
       titlebarStyle: context.resolvedTitlebarStyle,
       decorations: context.decorations ?? true,
       transparent: context.transparent ?? false,
+      behindWindowMaterial: context.behindWindowMaterial ?? .none,
+      backdropMask: context.backdropMask,
+      themeResolver: context.themeResolver,
       autoOpenOnLaunch: context.autoOpenOnLaunch ?? autoOpen,
       isGroup: false,
       presentMode: context.presentMode ?? .fifo,
@@ -222,6 +225,9 @@ public struct WindowGroup<Content: View>: PrimitiveScene, SceneLowerable {
       titlebarStyle: context.resolvedTitlebarStyle,
       decorations: context.decorations ?? true,
       transparent: context.transparent ?? false,
+      behindWindowMaterial: context.behindWindowMaterial ?? .none,
+      backdropMask: context.backdropMask,
+      themeResolver: context.themeResolver,
       autoOpenOnLaunch: effectiveAutoOpen,
       isGroup: true,
       presentMode: context.presentMode ?? .fifo,
@@ -268,6 +274,7 @@ public struct NamedScene<Content: View>: PrimitiveScene, SceneLowerable {
     let builder = content
     let descriptor = NamedSceneDescriptor(
       name: name,
+      themeResolver: context.themeResolver,
       description: description,
       width: context.defaultWidth,
       height: context.defaultHeight,

@@ -256,7 +256,7 @@ struct SerenaGPUHardwareReviewTests {
         rect: SIMD4(8, 8, 36, 36), radius: 6, fill: Color(red: 0.9, green: 0.2, blue: 0.2, alpha: 1)
       ),
       GPUInstance.layerEnd(),
-      GPUInstance.layerBegin(rect: SIMD4(68, 8, 50, 40), opacity: 0.8, isAdditive: true),
+      GPUInstance.layerBegin(rect: SIMD4(68, 8, 50, 40), opacity: 0.8, blendMode: .plusLighter),
       GPUInstance.roundedRect(
         rect: SIMD4(68, 8, 36, 36), radius: 6,
         fill: Color(red: 0.2, green: 0.8, blue: 0.3, alpha: 1)

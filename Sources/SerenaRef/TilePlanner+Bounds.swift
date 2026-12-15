@@ -8,10 +8,6 @@ extension TilePlanner {
     return PrimitiveKind(rawValue: UInt8(raw)) ?? .effect
   }
 
-  static func isDstInLayer(_ inst: GPUInstance) -> Bool {
-    inst.params.x == 2.0
-  }
-
   static func decodeLayerScale(
     _ inst: GPUInstance
   ) -> (pivot: SIMD2<Float>, scale: SIMD2<Float>)? {
@@ -73,7 +69,8 @@ extension TilePlanner {
       if kind == .layer {
         let endIdx = matchingLayerEnd(in: children, startingAt: idx)
         let nested = Array(children[(idx + 1)..<endIdx])
-        if !isDstInLayer(child), child.fill.w.isFinite && child.fill.w > 0.0 && !nested.isEmpty,
+        if child.layerBlendMode != .destinationIn,
+          child.fill.w.isFinite && child.fill.w > 0.0 && !nested.isEmpty,
           let wb = layerWorldBounds(begin: child, children: nested)
         {
           minX = min(minX, wb.x)
@@ -106,12 +103,11 @@ extension TilePlanner {
     else {
       return nil
     }
-    let sigma = (begin.params.z.isFinite && begin.params.z > 0.0) ? min(begin.params.z, 256.0) : 0.0
     let angle = begin.border.y.isFinite ? begin.border.y : 0.0
     let scaleInfo = decodeLayerScale(begin)
     let world: SIMD4<Float>
-    if sigma > 0.05 || angle != 0.0 || scaleInfo != nil {
-      let pad = sigma > 0.05 ? (sigma * 3.0).rounded(.up) + 1.0 : 1.0
+    if begin.layerPadding > 0 || angle != 0.0 || scaleInfo != nil {
+      let pad = max(begin.layerPadding, 1)
       let ox = (u.x - pad).rounded(.down)
       let oy = (u.y - pad).rounded(.down)
       let x1 = (u.z + pad).rounded(.up)

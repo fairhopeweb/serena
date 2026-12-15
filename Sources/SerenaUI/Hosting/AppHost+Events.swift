@@ -117,6 +117,19 @@ extension SerenaAppHost {
     isCloseRequested = true
   }
 
+  private func resolveAppearance(_ scheme: ColorScheme) {
+    let current = environment.theme
+    if let themeResolver {
+      setTheme(themeResolver(scheme, environment.increaseContrast))
+    } else if current == .preset(for: current.colorScheme) {
+      setTheme(.preset(for: scheme))
+    } else {
+      var custom = current
+      custom.colorScheme = scheme
+      setTheme(custom)
+    }
+  }
+
   private func dispatchWindowOrEnvironmentEvent(_ event: HostEvent) {
     switch event {
     case .resize(let width, let height):
@@ -134,7 +147,14 @@ extension SerenaAppHost {
       markWindowClosed()
       notifyWakeNeeded()
     case .themeChange(let hostTheme):
-      setTheme(.preset(for: ColorScheme(hostTheme)))
+      resolveAppearance(ColorScheme(hostTheme))
+    case .accessibilityDisplayChange(let incoming):
+      let options = displayOverrides.effective(incoming, in: environment)
+      let contrastChanged = environment.increaseContrast != options.increaseContrast
+      let transparencyChanged = environment.reduceTransparency != options.reduceTransparency
+      applySceneEnvironment { $0.applyDisplayOptions(options) }
+      if contrastChanged { resolveAppearance(environment.colorScheme) }
+      if transparencyChanged { onReduceTransparency?(options.reduceTransparency) }
     case .safeAreaChange(let insets):
       let sanitized = EnvironmentValues.sanitizeInsets(insets)
       if environment.safeAreaInsets != sanitized {

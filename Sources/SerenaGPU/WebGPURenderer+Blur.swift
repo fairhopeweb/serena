@@ -29,7 +29,6 @@ extension WebGPURenderer {
     width: Int,
     height: Int,
     sigma: Float,
-    isAdditive: Bool,
     ephemeralTextures: inout [OwnedGPUTexture],
     ephemeralBindGroups: inout [OwnedBindGroup]
   ) throws(SerenaGPUError) {
@@ -52,17 +51,51 @@ extension WebGPURenderer {
     ephemeralBindGroups.append(horizBG)
     ephemeralBindGroups.append(vertBG)
 
-    let horizPipe = try pipelines.layerBlur(additive: isAdditive)
-    let vertPipe = try pipelines.layerBlur(additive: false)
+    let pipeline = try pipelines.layerBlur()
 
     try runFullscreenBlurPass(
       encoder: encoder, targetView: scratch.view, width: width, height: height,
-      pipeline: horizPipe, bindGroup: horizBG.bindGroup
+      pipeline: pipeline, bindGroup: horizBG.bindGroup
     )
     try runFullscreenBlurPass(
       encoder: encoder, targetView: target.view, width: width, height: height,
-      pipeline: vertPipe, bindGroup: vertBG.bindGroup
+      pipeline: pipeline, bindGroup: vertBG.bindGroup
     )
+  }
+
+  func encodeLayerShadow(
+    encoder: CommandEncoderHandle, target: OwnedGPUTexture, width: Int, height: Int,
+    shadow: LayerShadow, ephemeralTextures: inout [OwnedGPUTexture],
+    ephemeralBindGroups: inout [OwnedBindGroup]
+  ) throws(SerenaGPUError) {
+    let step = shadow.stride
+    let w = (width + step - 1) / step
+    let h = (height + step - 1) / step
+    let mask = try resources.makeScratchLinearTarget(
+      label: "serena.tex.shadowMask", width: w, height: h)
+    ephemeralTextures.append(mask)
+    var taps = [SIMD4<Float>](repeating: .zero, count: 128)
+    taps[0] = shadow.color
+    let down = Self.packLayerBlurUniforms(
+      width: width, height: height, vertical: false, tapCount: 0, taps: taps,
+      mapping: SIMD4(Float(step), Float(step), 0, 0))
+    let downBG = try pipelines.makeLayerBlurBindGroup(
+      sourceView: target.view, uniformSlice: uniformArena.writeBytes(down))
+    ephemeralBindGroups.append(downBG)
+    try runFullscreenBlurPass(
+      encoder: encoder, targetView: mask.view, width: w, height: h,
+      pipeline: pipelines.layerBlur(mode: 2), bindGroup: downBG.bindGroup)
+    try encodeLayerGaussianBlur(
+      encoder: encoder, target: mask, width: w, height: h, sigma: shadow.sigma / Float(step),
+      ephemeralTextures: &ephemeralTextures, ephemeralBindGroups: &ephemeralBindGroups)
+    let up = Self.packLayerBlurUniforms(
+      width: w, height: h, vertical: false, tapCount: 0, taps: taps, mapping: shadow.mapping)
+    let upBG = try pipelines.makeLayerBlurBindGroup(
+      sourceView: mask.view, uniformSlice: uniformArena.writeBytes(up))
+    ephemeralBindGroups.append(upBG)
+    try runFullscreenBlurPass(
+      encoder: encoder, targetView: target.view, width: width, height: height,
+      pipeline: pipelines.layerBlur(mode: 3), bindGroup: upBG.bindGroup, preserve: true)
   }
 
   private func runFullscreenBlurPass(
@@ -71,11 +104,12 @@ extension WebGPURenderer {
     width: Int,
     height: Int,
     pipeline: RenderPipelineHandle,
-    bindGroup: BindGroupHandle
+    bindGroup: BindGroupHandle, preserve: Bool = false
   ) throws(SerenaGPUError) {
     guard
       let pass = beginRenderPass(
-        encoder: encoder, view: targetView, loadOp: WGPULoadOp_Clear, clearColor: .zero)
+        encoder: encoder, view: targetView, loadOp: preserve ? WGPULoadOp_Load : WGPULoadOp_Clear,
+        clearColor: .zero)
     else {
       throw .deviceError("Failed to begin fullscreen blur pass")
     }
@@ -313,12 +347,12 @@ extension WebGPURenderer {
     height: Int,
     vertical: Bool,
     tapCount: Int,
-    taps: [SIMD4<Float>]
+    taps: [SIMD4<Float>], mapping: SIMD4<Float> = SIMD4(1, 1, 0, 0)
   ) -> [UInt8] {
     var vectors: [SIMD4<Float>] = []
     vectors.reserveCapacity(130)
     vectors.append(SIMD4(Float(width), Float(height), vertical ? 1.0 : 0.0, Float(tapCount)))
-    vectors.append(SIMD4(1.0, 1.0, 0.0, 0.0))
+    vectors.append(mapping)
     vectors.append(contentsOf: taps)
     var out = [UInt8](repeating: 0, count: vectors.count * 16)
     vectors.withUnsafeBytes { raw in

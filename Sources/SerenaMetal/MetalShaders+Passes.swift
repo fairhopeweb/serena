@@ -142,8 +142,7 @@ extension MetalShaders {
       if (any(p < int2(0)) || any(p >= int2(u.config.xy))) {
         return float4(0.0f);
       }
-      float4 color = safe_read_f(source, p);
-      return BLUR_ADDITIVE ? clamp(color, float4(0.0f), float4(1.0f)) : color;
+      return safe_read_f(source, p);
     }
 
     inline float4 layer_blur_sample_zero(
@@ -152,16 +151,6 @@ extension MetalShaders {
       constant LayerBlurUniforms &u,
       float2 p
     ) {
-      if (BLUR_ADDITIVE) {
-        float2 q = p - 0.5f;
-        int2 base = int2(floor(q));
-        float2 frac = fract(q);
-        float4 a = layer_blur_bounded(source, u, base);
-        float4 b = layer_blur_bounded(source, u, base + int2(1, 0));
-        float4 c = layer_blur_bounded(source, u, base + int2(0, 1));
-        float4 d = layer_blur_bounded(source, u, base + int2(1, 1));
-        return mix(mix(a, b, frac.x), mix(c, d, frac.x), frac.y);
-      }
       float2 lo = clamp(p + 0.5f, float2(0.0f), float2(1.0f));
       float2 hi = clamp(u.config.xy + 0.5f - p, float2(0.0f), float2(1.0f));
       float2 edge_fade = lo * hi;
@@ -191,7 +180,8 @@ extension MetalShaders {
         return sum / (u.mapping.x * u.mapping.y);
       }
       if (BLUR_MODE == 3u) {
-        return layer_blur_sample_zero(source, linear_smp, u, p.xy * u.mapping.xy);
+        float2 q = p.xy * u.mapping.xy + u.mapping.zw;
+        return u.taps[0] * layer_blur_sample_zero(source, linear_smp, u, q).a;
       }
       float2 axis = (u.config.z > 0.5f) ? float2(0.0f, 1.0f) : float2(1.0f, 0.0f);
       float4 color = layer_blur_sample_zero(source, linear_smp, u, p.xy) * u.taps[0].y;

@@ -118,7 +118,7 @@ extension AnimationStore {
   /// Sets `node`'s fill color immediately, storing premultiplied `OKLab` lanes across
   /// `.fillR` (`L·α`), `.fillG` (`a·α`), `.fillB` (`b·α`), and `.fillA` (`α`).
   package mutating func setColor(node: MotionNodeID, color: Color, at timestamp: Double? = nil) {
-    let lab = OKLab(color)
+    let lab = OKLabColor(color)
     set(node: node, property: .fillR, value: lab.l, at: timestamp)
     set(node: node, property: .fillG, value: lab.a, at: timestamp)
     set(node: node, property: .fillB, value: lab.b, at: timestamp)
@@ -145,7 +145,7 @@ extension AnimationStore {
     spec: MotionAnimationSpec,
     at timestamp: Double? = nil
   ) {
-    let lab = OKLab(color)
+    let lab = OKLabColor(color)
     _ = animate(node: node, property: .fillR, to: lab.l, spec: spec, at: timestamp)
     _ = animate(node: node, property: .fillG, to: lab.a, spec: spec, at: timestamp)
     _ = animate(node: node, property: .fillB, to: lab.b, spec: spec, at: timestamp)
@@ -162,6 +162,6 @@ extension AnimationStore {
     else {
       return nil
     }
-    return OKLab(l: l, a: a, b: b, alpha: alpha).toColor()
+    return OKLabColor(l: l, a: a, b: b, alpha: alpha).toColor()
   }
 }

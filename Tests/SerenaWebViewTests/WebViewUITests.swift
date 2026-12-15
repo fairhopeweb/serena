@@ -253,3 +253,68 @@ struct WebViewUITests {
     #expect(!hiddenByOpacity.isEffectivelyVisible)
   }
 }
+
+extension WebViewUITests {
+  private enum BrowserWidth: PreferenceKey {
+    static let defaultValue: Float = 0
+    static func reduce(value: inout Float, nextValue: () -> Float) { value = nextValue() }
+  }
+
+  @Test("A geometry retry preserves consumed browser messages and navigation callbacks once")
+  @AppActor
+  func preferenceRetry() async throws {
+    let spy = SpyWebViewDriver()
+    var messages: [String] = []
+    var navigation: [WebViewNavigationState] = []
+    var width: Float = 60
+    func content() -> some View {
+      VStack(alignment: .leading, spacing: 0) {
+        WebView(
+          html: "<p>capture</p>", configuration: .init(scriptMessageNames: ["bridge"]),
+          onNavigationChange: { navigation.append($0) },
+          onScriptMessage: { messages.append($0.body) }
+        ).frame(width: 60, height: 24)
+        GeometryReader { proxy in
+          Box().preference(key: BrowserWidth.self, value: proxy.size.x)
+        }
+        .frame(width: width, height: 20)
+        .overlayPreferenceValue(BrowserWidth.self) { value in
+          Box().frame(width: value, height: 4).id("indicator")
+        }
+      }
+      .webViewDriver(spy)
+    }
+    let host = await SerenaAppHost.start(root: content(), width: 200, height: 70)
+    _ = await host.commit()
+    let handle = try #require(spy.inner.activeHandles().first)
+    #expect(navigation.count == 1)
+    #expect(spy.inner.simulateScriptMessage(name: "bridge", body: "event", for: handle))
+    width = 90
+    host.root = content()
+    _ = await host.commit()
+    #expect(host.layoutRect(forKey: "indicator")?.width == 90)
+    #expect(messages == ["event"])
+    _ = await host.commit()
+    #expect(messages == ["event"])
+    #expect(navigation.count == 1)
+  }
+
+  @Test("Snapshotting a mounted controller leaves its live page and driver untouched")
+  @AppActor
+  func captureExternalController() async throws {
+    let active = SpyWebViewDriver()
+    let ignored = SpyWebViewDriver()
+    let controller = WebViewController()
+    defer { controller.close() }
+    let browser = WebView(controller: controller).frame(width: 32, height: 24)
+    let host = await SerenaAppHost.start(root: browser.webViewDriver(active), width: 32, height: 24)
+    _ = await host.commit()
+    let handle = try #require(active.inner.activeHandles().first)
+    _ = try await SnapshotRenderer.capture(
+      view: browser.webViewDriver(ignored), size: SIMD2(32, 24))
+    #expect(active.inner.activeHandles() == [handle])
+    #expect(active.destroyCount == 0)
+    #expect(ignored.createdParentWindows.isEmpty)
+    #expect(controller.handle == handle)
+  }
+}

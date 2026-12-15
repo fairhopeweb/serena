@@ -9,6 +9,8 @@ internal import SerenaRuntime
 internal struct SubtreeRegistrations {
   var coordinateSpaces: [CoordinateSpace: NodeID] = [:]
   var preferences = PreferenceValues()
+  var preferenceLayerCount = 0
+  var preferenceGeometry: [NodeID: GeometryReaderReport] = [:]
   var observers: [CollectedPreferenceObserver] = []
   var overlays: [PresentationOverlayEntry] = []
   var openURLHandlers: [CollectedOpenURLHandler] = []
@@ -23,6 +25,8 @@ internal struct SubtreeRegistrations {
   mutating func exchange(with session: inout LoweringSession) {
     swap(&coordinateSpaces, &session.collectedCoordinateSpaces)
     swap(&preferences, &session.collectedPreferences)
+    swap(&preferenceLayerCount, &session.preferenceLayerCount)
+    swap(&preferenceGeometry, &session.preferenceGeometry)
     swap(&observers, &session.collectedPreferenceObservers)
     swap(&overlays, &session.collectedPresentationOverlays)
     swap(&openURLHandlers, &session.collectedOpenURLHandlers)
@@ -50,6 +54,10 @@ extension LoweringSession {
   internal mutating func publish(_ batch: SubtreeRegistrations) {
     collectedCoordinateSpaces.merge(batch.coordinateSpaces) { _, last in last }
     collectedPreferences.merge(batch.preferences)
+    preferenceLayerCount += batch.preferenceLayerCount
+    if !batch.preferenceGeometry.isEmpty {
+      preferenceGeometry.merge(batch.preferenceGeometry) { _, latest in latest }
+    }
     collectedPresentationOverlays.append(contentsOf: batch.overlays)
     collectedOpenURLHandlers.append(contentsOf: batch.openURLHandlers)
     for (key, owner) in batch.matchedSourceOwners where collectedMatchedSourceOwners[key] == nil {

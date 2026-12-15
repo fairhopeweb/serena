@@ -58,7 +58,11 @@ package protocol LiveWindowHost: PlatformHost {
   func setVisible(_ visible: Bool)
   func setInputRegions(_ regions: [LayoutRect])
   func setOverlaySpec(_ spec: OverlaySpec)
-  func setBehindWindowMaterial(_ material: BehindWindowMaterial, cornerRadius: Float)
+  /// Returns whether the native material was installed. Hosts without backdrop support
+  /// decline the request so the renderer can supply an opaque tint instead.
+  func setBehindWindowMaterial(
+    _ material: BehindWindowMaterial, cornerRadius: Float, mask: BackdropMask?, transparent: Bool
+  ) -> Bool
   func windowFrame() -> LayoutRect
   func setFrameAutosaveName(_ name: String)
   func toggleFullScreen()
@@ -81,7 +85,9 @@ extension LiveWindowHost {
   package func setVisible(_: Bool) {}
   package func setInputRegions(_: [LayoutRect]) {}
   package func setOverlaySpec(_: OverlaySpec) {}
-  package func setBehindWindowMaterial(_: BehindWindowMaterial, cornerRadius _: Float) {}
+  package func setBehindWindowMaterial(
+    _: BehindWindowMaterial, cornerRadius _: Float, mask _: BackdropMask?, transparent _: Bool
+  ) -> Bool { false }
   package func windowFrame() -> LayoutRect {
     windowState.frame
   }

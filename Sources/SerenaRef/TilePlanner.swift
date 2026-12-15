@@ -5,8 +5,7 @@ struct PrerenderedLayer: Sendable {
   let dstRect: SIMD4<Float>
   let buffer: LinearFramebuffer
   let begin: GPUInstance
-  let additive: Bool
-  let isDstIn: Bool
+  let blendMode: LayerBlendMode
   let hasScale: Bool
   let flipX: Bool
   let flipY: Bool
@@ -18,7 +17,27 @@ struct PreparedBackdrop: Sendable {
   let instance: GPUInstance
 }
 
+/// A layer whose first effect samples its parent at this point in paint order.
+struct BackdropLayer: Sendable {
+  let index: Int
+  let children: [GPUInstance]
+  let viewport: PixelRect
+  let origin: SIMD2<Float>
+
+  func render(
+    into layers: inout [PrerenderedLayer], backdrop: PreparedEffectBackdrop,
+    globals: GlobalsUniform, resources: AtlasResources
+  ) {
+    layers[index] =
+      TilePlanner.prerenderLayer(
+        begin: layers[index].begin, children: children, parentOrigin: origin,
+        viewportRect: viewport, globals: globals, resources: resources, parentBackdrop: backdrop
+      ).0
+  }
+}
+
 enum PhaseBackdropCapture: Sendable {
+  case layer(BackdropLayer, GPUEffectPayload)
   case blur(GPUInstance)
   case effect(GPUEffectPayload)
 }
@@ -26,9 +45,9 @@ enum PhaseBackdropCapture: Sendable {
 enum TileOp: Sendable {
   case primitive(instance: GPUInstance, kind: PrimitiveKind, clip: ClipEvaluator, bounds: PixelRect)
   case openLocalLayer(
-    begin: GPUInstance, clip: ClipEvaluator, additive: Bool, isDstIn: Bool, bounds: PixelRect)
+    begin: GPUInstance, clip: ClipEvaluator, blendMode: LayerBlendMode, bounds: PixelRect)
   case closeLocalLayer(
-    begin: GPUInstance, clip: ClipEvaluator, additive: Bool, isDstIn: Bool, bounds: PixelRect)
+    begin: GPUInstance, clip: ClipEvaluator, blendMode: LayerBlendMode, bounds: PixelRect)
   case compositeLayer(layerIndex: Int, clip: ClipEvaluator, bounds: PixelRect)
   case compositeBackdrop(blurIndex: Int, clip: ClipEvaluator, bounds: PixelRect)
   case compositeEffect(
@@ -37,8 +56,8 @@ enum TileOp: Sendable {
   var bounds: PixelRect {
     switch self {
     case .primitive(_, _, _, let b): return b
-    case .openLocalLayer(_, _, _, _, let b): return b
-    case .closeLocalLayer(_, _, _, _, let b): return b
+    case .openLocalLayer(_, _, _, let b): return b
+    case .closeLocalLayer(_, _, _, let b): return b
     case .compositeLayer(_, _, let b): return b
     case .compositeBackdrop(_, _, let b): return b
     case .compositeEffect(_, _, _, let b): return b
@@ -88,6 +107,22 @@ enum TilePlanner {
           idx += 1
           continue
         }
+        if let first = children.first, first.samplesParentBackdrop,
+          let payload = decodeEffectPayload(first, in: resources.effectPayloads),
+          payload.needsBackdrop
+        {
+          let deferred = BackdropLayer(
+            index: prerendered.count, children: children, viewport: viewportRect, origin: origin)
+          phases.append(
+            binPhase(
+              width: width, height: height, ops: currentOps,
+              backdropAfter: .layer(deferred, payload)))
+          currentOps.removeAll(keepingCapacity: true)
+          appendDeferredLayer(
+            deferred, begin: inst, fadeStops: fadeStops, into: &currentOps, layers: &prerendered)
+          idx = endIdx + 1
+          continue
+        }
         planLayerOp(
           begin: inst, children: children, origin: origin, viewportRect: viewportRect,
           fadeStops: fadeStops, globals: globals, resources: resources,
@@ -133,6 +168,25 @@ enum TilePlanner {
 }
 
 extension TilePlanner {
+  private static func appendDeferredLayer(
+    _ layer: BackdropLayer, begin: GPUInstance, fadeStops: SIMD2<Float>,
+    into ops: inout [TileOp], layers: inout [PrerenderedLayer]
+  ) {
+    let clip = ClipEvaluator(clip: begin.clip, fade: begin.fade, fadeStops: fadeStops)
+    var bounds = layer.viewport
+    if begin.layerBlendMode != .destinationIn,
+      let world = layerWorldBounds(begin: begin, children: layer.children)
+    {
+      bounds = clipAndConvert(
+        world: world, clip: begin.clip, origin: layer.origin, viewport: layer.viewport)
+    }
+    layers.append(
+      PrerenderedLayer(
+        origin: .zero, dstRect: .zero, buffer: LinearFramebuffer(width: 0, height: 0),
+        begin: begin, blendMode: begin.layerBlendMode, hasScale: false, flipX: false, flipY: false))
+    ops.append(.compositeLayer(layerIndex: layer.index, clip: clip, bounds: bounds))
+  }
+
   private static func planBackdropBlurOp(
     inst: GPUInstance,
     width: Int,
@@ -200,9 +254,9 @@ extension TilePlanner {
   }
 
   internal static func canInlineLayer(_ begin: GPUInstance, children: [GPUInstance]) -> Bool {
-    guard !isDstInLayer(begin),
+    guard !begin.forcesIsolation,
       begin.fill.w >= 0.999,
-      begin.params.x == 0.0,
+      begin.layerBlendMode == .normal,
       begin.params.z <= 0.05,
       !(begin.border.y.isFinite && begin.border.y != 0.0),
       decodeLayerScale(begin) == nil,
@@ -212,7 +266,7 @@ extension TilePlanner {
     else {
       return false
     }
-    return !children.contains { decodeKind($0) == .layer && isDstInLayer($0) }
+    return !children.contains { decodeKind($0) == .layer && $0.layerBlendMode == .destinationIn }
   }
 
   internal static func planLayerOp(
@@ -226,14 +280,15 @@ extension TilePlanner {
     into ops: inout [TileOp],
     prerendered: inout [PrerenderedLayer]
   ) {
-    let isDstIn = isDstInLayer(begin)
-    if !isDstIn && !(begin.fill.w.isFinite && begin.fill.w > 0.0 && !children.isEmpty) {
+    let mode = begin.layerBlendMode
+    if mode != .destinationIn && !(begin.fill.w.isFinite && begin.fill.w > 0.0 && !children.isEmpty)
+    {
       return
     }
     let hasScale = decodeLayerScale(begin) != nil
     let hasAngle = begin.border.y.isFinite && begin.border.y != 0.0
     let needsPrerender =
-      begin.params.z > 0.05 || hasAngle || hasScale
+      begin.layerPadding > 0 || hasAngle || hasScale
       || children.contains { child in
         let childKind = decodeKind(child)
         if childKind == .backdropBlur { return true }
@@ -250,7 +305,7 @@ extension TilePlanner {
         begin: begin, children: children, parentOrigin: origin,
         viewportRect: viewportRect, globals: globals, resources: resources
       )
-      let effectiveBounds = isDstIn ? viewportRect : destBounds
+      let effectiveBounds = mode == .destinationIn ? viewportRect : destBounds
       if !effectiveBounds.isEmpty {
         let id = prerendered.count
         prerendered.append(layerObj)
@@ -277,18 +332,17 @@ extension TilePlanner {
     into ops: inout [TileOp],
     prerendered: inout [PrerenderedLayer]
   ) {
-    let isDstIn = isDstInLayer(begin)
+    let mode = begin.layerBlendMode
     let layerBounds =
-      isDstIn
+      mode == .destinationIn
       ? viewportRect
       : computeLayerBounds(
         begin: begin, children: children, origin: origin, viewportRect: viewportRect)
     guard !layerBounds.isEmpty else { return }
     let clip = ClipEvaluator(clip: begin.clip, fade: begin.fade, fadeStops: fadeStops)
-    let additive = !isDstIn && begin.params.x == 1.0
     ops.append(
       .openLocalLayer(
-        begin: begin, clip: clip, additive: additive, isDstIn: isDstIn, bounds: layerBounds))
+        begin: begin, clip: clip, blendMode: mode, bounds: layerBounds))
 
     var idx = 0
     while idx < children.count {
@@ -332,7 +386,7 @@ extension TilePlanner {
     }
     ops.append(
       .closeLocalLayer(
-        begin: begin, clip: clip, additive: additive, isDstIn: isDstIn, bounds: layerBounds))
+        begin: begin, clip: clip, blendMode: mode, bounds: layerBounds))
   }
 
   internal static func prerenderLayer(
@@ -341,18 +395,19 @@ extension TilePlanner {
     parentOrigin: SIMD2<Float>,
     viewportRect: PixelRect,
     globals: GlobalsUniform,
-    resources: AtlasResources
+    resources: AtlasResources,
+    parentBackdrop: PreparedEffectBackdrop? = nil
   ) -> (PrerenderedLayer, PixelRect) {
-    let isDstIn = isDstInLayer(begin)
+    let mode = begin.layerBlendMode
     let union = unionWorldBounds(begin: begin, children: children)
     let sigma = (begin.params.z.isFinite && begin.params.z > 0.0) ? min(begin.params.z, 256.0) : 0.0
-    let pad = sigma > 0.05 ? (sigma * 3.0).rounded(.up) + 1.0 : 1.0
+    let pad = max(begin.layerPadding, 1)
     if !union.x.isFinite || !union.y.isFinite || !union.z.isFinite || !union.w.isFinite
       || union.z <= union.x || union.w <= union.y || children.isEmpty
     {
       let empty = PrerenderedLayer(
         origin: .zero, dstRect: .zero, buffer: LinearFramebuffer(width: 0, height: 0),
-        begin: begin, additive: false, isDstIn: isDstIn, hasScale: false,
+        begin: begin, blendMode: mode, hasScale: false,
         flipX: false, flipY: false
       )
       return (empty, PixelRect(x0: 0, y0: 0, x1: 0, y1: 0))
@@ -363,16 +418,16 @@ extension TilePlanner {
     let targetW = UberSDF.clampedInt((union.z + pad).rounded(.up) - ox, min: 0, max: 4096)
     let targetH = UberSDF.clampedInt((union.w + pad).rounded(.up) - oy, min: 0, max: 4096)
     let layerOrigin = SIMD2(ox, oy)
-    let additive = !isDstIn && begin.params.x == 1.0
 
     var buffer = TiledRasterizer.renderLinear(
-      width: targetW, height: targetH, origin: layerOrigin, additiveTarget: additive,
-      globals: globals, instances: children, resources: resources
+      width: targetW, height: targetH, origin: layerOrigin,
+      globals: globals, instances: children, resources: resources, parentBackdrop: parentBackdrop
     )
     if sigma > 0.05 {
-      buffer = buffer.gaussianBlur(sigma: sigma, saturateSource: additive)
+      buffer = buffer.gaussianBlur(sigma: sigma)
     }
 
+    if let shadow = begin.alphaShadow { buffer.applyShadow(shadow) }
     let srcRect = SIMD4<Float>(ox, oy, Float(targetW), Float(targetH))
     let dstRect: SIMD4<Float>
     let hasScale: Bool
@@ -406,7 +461,7 @@ extension TilePlanner {
     )
     let obj = PrerenderedLayer(
       origin: layerOrigin, dstRect: dstRect, buffer: buffer, begin: begin,
-      additive: additive, isDstIn: isDstIn, hasScale: hasScale, flipX: flipX, flipY: flipY
+      blendMode: mode, hasScale: hasScale, flipX: flipX, flipY: flipY
     )
     return (obj, destRect)
   }

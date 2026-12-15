@@ -35,7 +35,7 @@ public struct OKLCHColor: BitwiseCopyable, Sendable, Equatable, Hashable {
     let r = color.red.isFinite ? min(max(Double(color.red) * invA, 0.0), 1.0) : 0.0
     let g = color.green.isFinite ? min(max(Double(color.green) * invA, 0.0), 1.0) : 0.0
     let b = color.blue.isFinite ? min(max(Double(color.blue) * invA, 0.0), 1.0) : 0.0
-    let (capL, okA, okB) = OKLab.linearToOKLab(r: r, g: g, b: b)
+    let (capL, okA, okB) = OKLabColor.linearToOKLab(r: r, g: g, b: b)
     let c = Self.hypot(okA, okB)
     let h = c > 1e-6 ? Self.wrapHue(SerenaMath.atan2(okB, okA) * 180.0 / Double.pi) : 0.0
     self.init(lightness: capL, chroma: c, hue: h, alpha: clampedAlpha)
@@ -64,7 +64,7 @@ public struct OKLCHColor: BitwiseCopyable, Sendable, Equatable, Hashable {
     let rad = Self.wrapHue(hue) * Double.pi / 180.0
     let cosH = SerenaMath.cos(rad)
     let sinH = SerenaMath.sin(rad)
-    let direct = OKLab.oklabToLinear(l: l, a: c * cosH, b: c * sinH)
+    let direct = OKLabColor.oklabToLinear(l: l, a: c * cosH, b: c * sinH)
     let rgb: (r: Double, g: Double, b: Double)
     if Self.isInSRGBGamut(direct) {
       rgb = direct
@@ -73,14 +73,14 @@ public struct OKLCHColor: BitwiseCopyable, Sendable, Equatable, Hashable {
       var hi = c
       for _ in 0..<18 {
         let mid = (lo + hi) * 0.5
-        let candidate = OKLab.oklabToLinear(l: l, a: mid * cosH, b: mid * sinH)
+        let candidate = OKLabColor.oklabToLinear(l: l, a: mid * cosH, b: mid * sinH)
         if Self.isInSRGBGamut(candidate) {
           lo = mid
         } else {
           hi = mid
         }
       }
-      rgb = OKLab.oklabToLinear(l: l, a: lo * cosH, b: lo * sinH)
+      rgb = OKLabColor.oklabToLinear(l: l, a: lo * cosH, b: lo * sinH)
     }
     let cr = min(max(rgb.r, 0.0), 1.0) * a
     let cg = min(max(rgb.g, 0.0), 1.0) * a

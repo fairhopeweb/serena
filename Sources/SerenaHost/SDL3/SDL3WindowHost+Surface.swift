@@ -360,6 +360,8 @@ extension SDL3WindowHost {
       windowState.needsRedraw = true
     case .focusChange(let focused):
       windowState.isFocused = focused
+    case .accessibilityDisplayChange:
+      windowState.needsRedraw = true
     case .themeChange(let theme):
       windowState.theme = theme
       windowState.needsRedraw = true

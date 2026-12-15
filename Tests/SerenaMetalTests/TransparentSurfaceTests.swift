@@ -42,7 +42,7 @@ struct TransparentSurfaceTests {
       let layerHandle = NativeSurfaceHandle(bitPattern: UInt(bitPattern: rawPtr))
 
       let surface = try MetalSurface(
-        context: renderer.context,
+        renderer: renderer,
         layerHandle: layerHandle,
         width: 64,
         height: 64,

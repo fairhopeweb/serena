@@ -103,7 +103,9 @@ package final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
       SDL3MacWindowChrome.applyTitlebarStyle(config.titlebarStyle, to: nsWindow)
       #if os(macOS)
         if let overlaySpec {
-          _ = MacOverlayPanel.configureOverlay(overlaySpec, on: nsWindow)
+          var chrome = overlaySpec
+          chrome.behindWindowMaterial = .none
+          _ = MacOverlayPanel.configureOverlay(chrome, on: nsWindow)
         }
       #endif
     }

@@ -94,6 +94,7 @@ internal struct AccessKitNativeProcs: Sendable {
 
   let text: AccessKitTextProcs
   let nodeNew: NodeNewFn
+  let nodeSetLive: @convention(c) (UnsafeMutableRawPointer, UInt8) -> Void
   let nodeSetLabel: NodeSetStringFn
   let nodePushChild: NodePushChildFn
   let nodeSetBounds: NodeSetBoundsFn
@@ -347,6 +348,7 @@ extension AccessKitLibraryLoader {
   private struct RawSymbolPointers {
     let text: AccessKitTextProcs?
     let nodeNew: UnsafeMutableRawPointer?
+    let nodeSetLive: UnsafeMutableRawPointer?
     let nodeSetLabel: UnsafeMutableRawPointer?
     let nodePushChild: UnsafeMutableRawPointer?
     let nodeSetBounds: UnsafeMutableRawPointer?
@@ -370,6 +372,7 @@ extension AccessKitLibraryLoader {
     var table: AccessKitLiveSymbolTable {
       AccessKitLiveSymbolTable(
         hasNodeNew: unsafe nodeNew != nil,
+        hasNodeSetLive: unsafe nodeSetLive != nil,
         hasNodeSetLabel: unsafe nodeSetLabel != nil,
         hasNodePushChild: unsafe nodePushChild != nil,
         hasNodeSetBounds: unsafe nodeSetBounds != nil,
@@ -408,6 +411,7 @@ extension AccessKitLibraryLoader {
     return unsafe RawSymbolPointers(
       text: AccessKitTextProcs(box),
       nodeNew: box.resolveRawSymbol("accesskit_node_new"),
+      nodeSetLive: box.resolveRawSymbol("accesskit_node_set_live"),
       nodeSetLabel: box.resolveRawSymbol("accesskit_node_set_label"),
       nodePushChild: box.resolveRawSymbol("accesskit_node_push_child"),
       nodeSetBounds: box.resolveRawSymbol("accesskit_node_set_bounds"),
@@ -435,6 +439,7 @@ extension AccessKitLibraryLoader {
   private static func buildProcs(from raw: RawSymbolPointers) -> AccessKitNativeProcs? {
     guard let text = raw.text,
       let nodeNew = unsafe raw.nodeNew,
+      let nodeSetLive = unsafe raw.nodeSetLive,
       let nodeSetLabel = unsafe raw.nodeSetLabel,
       let nodePushChild = unsafe raw.nodePushChild,
       let nodeSetBounds = unsafe raw.nodeSetBounds,
@@ -464,6 +469,7 @@ extension AccessKitLibraryLoader {
     return unsafe AccessKitNativeProcs(
       text: text,
       nodeNew: bind(nodeNew),
+      nodeSetLive: bind(nodeSetLive),
       nodeSetLabel: bind(nodeSetLabel),
       nodePushChild: bind(nodePushChild),
       nodeSetBounds: bind(nodeSetBounds),

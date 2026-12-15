@@ -34,7 +34,7 @@ struct MetalParityRegressionTests {
     let scope1 = PlannedLayerScope(
       index: 0, beginIndex: 0, endIndex: 2, parentIndex: nil, depth: 0,
       disposition: .render(rect: SIMD4(0, 0, 48, 48), targetID: targetID, cache: nil),
-      blurSigma: 0, isAdditive: false, isTurned: false
+      blurSigma: 0, blendMode: .normal, isTurned: false
     )
     let plan1 = LayerFramePlan(scopes: [scope1], hasIsolatedLayers: true)
     let g1 = GlobalsUniform(viewport: SIMD2(48, 48))
@@ -53,7 +53,7 @@ struct MetalParityRegressionTests {
     let scope2 = PlannedLayerScope(
       index: 0, beginIndex: 0, endIndex: 2, parentIndex: nil, depth: 0,
       disposition: .cached(rect: SIMD4(0, 0, 60, 48), targetID: targetID, cache: nil),
-      blurSigma: 0, isAdditive: false, isTurned: false
+      blurSigma: 0, blendMode: .normal, isTurned: false
     )
     let plan2 = LayerFramePlan(scopes: [scope2], hasIsolatedLayers: true)
     let g2 = GlobalsUniform(viewport: SIMD2(60, 48))
@@ -122,7 +122,7 @@ struct MetalParityRegressionTests {
       ]
       let slot = try renderer.resources.uploadInstancesWithSlot(inst.span).slot
       seenSlots.append(slot)
-      let cmd = try MetalCommandBuffer(context: renderer.context)
+      let cmd = try MetalCommandBuffer(queue: renderer.submissions)
       let enc = try cmd.beginRenderPass(target: dummyTarget, loadClear: true, clearColor: .zero)
       enc.end()
       try cmd.commitAndWait()

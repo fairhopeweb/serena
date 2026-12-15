@@ -271,26 +271,6 @@ extension MotionScene {
     pendingUnmounts.removeAll()
   }
 
-  internal mutating func finalizeCommitCompletions(tokens: [UInt64], preCount: Int) {
-    guard !tokens.isEmpty else { return }
-    let postCount = store.completionEventCount
-    for token in tokens where token != 0 {
-      if store.hasActiveCompletion(token: token) { continue }
-      var alreadyEmitted = false
-      var idx = preCount
-      while idx < postCount {
-        if store.completionEvent(at: idx).token == token {
-          alreadyEmitted = true
-          break
-        }
-        idx &+= 1
-      }
-      if !alreadyEmitted {
-        store.appendCompletionEvent(MotionCompletionEvent(token: token, finished: true))
-      }
-    }
-  }
-
   internal mutating func unmount(slot: Int) {
     if records[slot].alive == 0 { return }
     let id = records[slot].id

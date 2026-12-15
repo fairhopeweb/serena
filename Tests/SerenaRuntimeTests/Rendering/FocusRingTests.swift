@@ -174,7 +174,8 @@ struct FocusRingTests {
     #expect(visibleInside.b > 200 && visibleInside.r < 80)
   }
 
-  @Test("Blocker 2: Transformed maskChildIDs node closes isDstIn mask before outset focus halo")
+  @Test(
+    "Blocker 2: Transformed maskChildIDs node closes destination-in mask before outset focus halo")
   func transformedMaskedNodeFocusRingParity() async throws {
     let focusColor = Color(red: 0.02, green: 0.65, blue: 1.0, alpha: 1.0)
     let fillColor = Color(red: 0.95, green: 0.2, blue: 0.2, alpha: 1.0)

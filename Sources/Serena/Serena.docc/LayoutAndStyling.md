@@ -141,6 +141,18 @@ struct FlowRowLayout: Layout {
 
 Use ``AnyLayout`` (`VStackLayout`, `HStackLayout`, `ZStackLayout`, or custom ``Layout`` types) to transition container geometry dynamically while preserving child view identity.
 
+## Build a layer from child geometry
+
+Use `.backgroundPreferenceValue` to draw behind a group of measured children, or
+`.overlayPreferenceValue` to draw above them. For a background connecting several
+chat bubbles, give the parent a named coordinate space. Each child can report its
+`GeometryReader` frame in that space through a `PreferenceKey`. Reduce the frames
+in paint order, then build the connecting shape in the background closure.
+
+Layers take the bounds of the content they decorate. Their size does not expand the
+parent. Geometry-dependent builders can run during measurement and final layout,
+so put side effects in lifecycle callbacks.
+
 ## Semantic Theme and live tokens.json overrides
 
 Read active design tokens from `@Environment(\.theme)` (``Theme``) so views adapt automatically to light and dark modes (`theme.palette`, `theme.typography`, `theme.spacing`, `theme.radii`, `theme.elevation`).

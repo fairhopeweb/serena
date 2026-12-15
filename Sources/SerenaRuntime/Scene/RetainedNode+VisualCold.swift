@@ -1,5 +1,6 @@
 package import SerenaCore
 package import SerenaLayout
+package import SerenaRender
 
 /// 4-byte aligned 4-float tuple avoiding 16-byte SIMD alignment padding in `NodeVisual`.
 internal struct PackedFloat4: BitwiseCopyable, Sendable, Equatable {
@@ -40,6 +41,7 @@ internal struct VisualFlags: OptionSet, BitwiseCopyable, Sendable, Equatable {
 package struct VisualContent: Sendable, Equatable {
   internal var gradient: NodeGradient?
   internal var image: NodeImage?
+  internal var canvasAnimation: CanvasAnimation?
   internal var canvasPrimitives: [CanvasPrimitive]
   internal var selectionHighlightRects: [LayoutRect]
   internal var selectionHighlightColor: Color
@@ -75,6 +77,8 @@ package struct VisualShadowStyle: BitwiseCopyable, Sendable, Equatable {
 }
 
 package struct VisualLayerStyle: Sendable, Equatable {
+  internal var blendMode = LayerBlendMode.normal
+  internal var brightness: Float = 0
   internal var backdropBlurSigma: Float
   internal var blurSigma: Float
   internal var clipFade: SIMD4<Float>
@@ -313,6 +317,18 @@ extension NodeVisual {
     set { setCold(\.layer.backdropBlurSigma, to: Self.sanitizeNonNegative(newValue), default: 0) }
   }
 
+  package var blendMode: LayerBlendMode {
+    get { cold.value?.layer.blendMode ?? .normal }
+    set { setCold(\.layer.blendMode, to: newValue, default: .normal) }
+  }
+
+  package var brightness: Float {
+    get { cold.value?.layer.brightness ?? 0 }
+    set {
+      setCold(\.layer.brightness, to: min(max(Self.sanitizeFinite(newValue), -1), 1), default: 0)
+    }
+  }
+
   package var layerBlurSigma: Float {
     get { cold.value?.layer.blurSigma ?? 0 }
     set { setCold(\.layer.blurSigma, to: Self.sanitizeNonNegative(newValue), default: 0) }
@@ -362,6 +378,11 @@ extension NodeVisual {
   package var effectSpec: NodeEffectSpec? {
     get { cold.value?.effectSpec }
     set { setCold(\.effectSpec, to: newValue, default: nil) }
+  }
+
+  package var canvasAnimation: CanvasAnimation? {
+    get { cold.value?.content.canvasAnimation }
+    set { setColdRef(\.content.canvasAnimation, to: newValue) }
   }
 
   package var canvasPrimitives: [CanvasPrimitive] {

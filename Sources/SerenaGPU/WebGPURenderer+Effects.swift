@@ -9,6 +9,7 @@ extension WebGPURenderer {
     target: OwnedGPUTexture,
     targetOrigin: SIMD2<Float>,
     targetSize: SIMD2<Float>,
+    parentBackdrop: GPUBackdropSource<OwnedGPUTexture>?,
     scissor: PixelRect,
     effectIndex: Int,
     payload: GPUEffectPayload,
@@ -20,8 +21,14 @@ extension WebGPURenderer {
     guard payload.isDrawable else { return }
     let maxW = clampedInt(targetSize.x, min: 0, max: target.width)
     let maxH = clampedInt(targetSize.y, min: 0, max: target.height)
+    let source =
+      parentBackdrop
+      ?? GPUBackdropSource(
+        texture: target, origin: targetOrigin, size: targetSize)
     let cap = payload.backdropCaptureRegion(
-      targetOrigin: targetOrigin, targetWidth: maxW, targetHeight: maxH
+      targetOrigin: source.origin,
+      targetWidth: clampedInt(source.size.x, min: 0, max: source.texture.width),
+      targetHeight: clampedInt(source.size.y, min: 0, max: source.texture.height)
     )
     guard cap.width > 0 && cap.height > 0 else { return }
 
@@ -31,7 +38,7 @@ extension WebGPURenderer {
     ephemeralTextures.append(backdropTex)
     copyTextureRegion(
       encoder: encoder,
-      src: target.texture,
+      src: source.texture.texture,
       srcX: cap.x0,
       srcY: cap.y0,
       dst: backdropTex.texture,
@@ -48,7 +55,7 @@ extension WebGPURenderer {
         backdropTex
       }
     let place = SIMD4<Float>(
-      targetOrigin.x + Float(cap.x0), targetOrigin.y + Float(cap.y0),
+      source.origin.x + Float(cap.x0), source.origin.y + Float(cap.y0),
       Float(cap.width), Float(cap.height)
     )
     guard

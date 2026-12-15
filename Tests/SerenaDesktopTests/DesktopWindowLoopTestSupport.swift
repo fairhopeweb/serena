@@ -68,6 +68,7 @@ internal final class MockDesktopWindowHost: LiveWindowHost, Sendable {
   private let memoryClipboard = MemoryClipboard()
   private let sharedWake: SharedMockQueueWake?
   private let onBeforeClose: (@Sendable () -> Void)?
+  let installMaterial = Mutex<(@Sendable (BehindWindowMaterial) -> Bool)?>(nil)
 
   init(
     config: WindowConfig,
@@ -180,6 +181,13 @@ internal final class MockDesktopWindowHost: LiveWindowHost, Sendable {
 
   func extractNativeSurface() throws -> NativeSurfaceDescriptor {
     throw SDL3HostError.unsupportedVideoDriver(videoDriverName)
+  }
+
+  func setBehindWindowMaterial(
+    _ material: BehindWindowMaterial, cornerRadius _: Float, mask _: BackdropMask?,
+    transparent _: Bool
+  ) -> Bool {
+    installMaterial.withLock { $0 }?(material) ?? false
   }
 
   func setCursor(_ style: CursorStyle) {

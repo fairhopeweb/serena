@@ -376,12 +376,6 @@ package struct AnimationStore: ~Copyable, Sendable {
     return false
   }
 
-  /// Whether any active track is currently registered against `token`.
-  internal func hasActiveCompletion(token: UInt64) -> Bool {
-    guard token != 0 else { return false }
-    return (completionCounters[token]?.activeCount ?? 0) > 0
-  }
-
   /// Drains and returns all accumulated settled events while preserving internal buffer capacity.
   package mutating func drainSettledEvents() -> [SettledEvent] {
     guard !settledBuffer.isEmpty else { return [] }
@@ -423,11 +417,6 @@ package struct AnimationStore: ~Copyable, Sendable {
   /// Clears accumulated completion events while preserving capacity.
   package mutating func clearCompletionEvents() {
     completionBuffer.removeAll()
-  }
-
-  /// Appends an immediate completion event directly (used for zero-track transactions).
-  internal mutating func appendCompletionEvent(_ event: MotionCompletionEvent) {
-    completionBuffer.append(event)
   }
 
   /// Removes all tracks belonging to `node` and recycles their SoA slots.

@@ -266,6 +266,7 @@ public enum HostEvent: Sendable, Equatable, Hashable {
   case nativeSurfaceShortcut(KeyEvent)
   case closeRequested
   case themeChange(HostTheme)
+  case accessibilityDisplayChange(AccessibilityDisplayOptions)
   case fileDragHover(FileDragEvent)
   case fileDragLeave
   case fileDrop(FileDropEvent)

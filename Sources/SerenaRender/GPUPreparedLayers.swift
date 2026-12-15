@@ -6,6 +6,7 @@ package struct GPUPreparedLayers<Texture> {
   private var layerTextures: [Int: Texture] = [:]
   private var layerRects: [Int: SIMD4<Float>] = [:]
   private var freshLayerScopes: Set<Int> = []
+  private var parentDependentScopes: Set<Int> = []
   private let layerPlan: LayerFramePlan
 
   package init(
@@ -29,15 +30,20 @@ package struct GPUPreparedLayers<Texture> {
       switch scope.disposition {
       case .render(let plannedRect, let targetID, _), .cached(let plannedRect, let targetID, _):
         let rect = LayerPlanner.layerPixelRect(
-          plannedRect, begin: scope.beginIndex, end: scope.endIndex,
-          sigma: scope.effectiveBlurSigma, transformed: scope.isTurned || scope.isScaled,
-          instances: instances, maxDim: maxDim
+          plannedRect, transformed: scope.isTurned || scope.isScaled,
+          padded: instances[scope.beginIndex].layerPadding > 0, maxDim: maxDim
         )
         let texW = clampedInt(rect.z, min: 1, max: maxDim)
         let texH = clampedInt(rect.w, min: 1, max: maxDim)
         let (texture, isFresh) = try acquire(targetID, texW, texH)
         if isFresh { freshLayerScopes.insert(scope.index) }
+        if scope.beginIndex + 1 < scope.endIndex,
+          instances[scope.beginIndex + 1].samplesParentBackdrop
+        {
+          parentDependentScopes.insert(scope.index)
+        }
         var comp = instances[scope.beginIndex]
+        comp.radii = comp.layerHole
         if scope.isScaled, let scaleInfo = LayerPlanner.decodeLayerScale(comp) {
           let scaled = LayerPlanner.scaledLayerRect(
             src: rect, pivot: scaleInfo.pivot, scale: scaleInfo.scale)
@@ -76,7 +82,8 @@ package struct GPUPreparedLayers<Texture> {
     }
     for index in ordered {
       let scope = layerPlan.scopes[index]
-      guard let targetID = scope.disposition.targetID,
+      guard !parentDependentScopes.contains(scope.index),
+        let targetID = scope.disposition.targetID,
         let target = layerTextures[scope.index], let rect = layerRects[scope.index],
         scopeByBegin[scope.beginIndex] == index
       else { continue }
@@ -95,53 +102,15 @@ package struct GPUPreparedLayers<Texture> {
 extension LayerPlanner {
   /// Cache lookup and texture acquisition must cover the same pixels, including fractional edges.
   static func layerPixelRect(
-    _ plannedRect: SIMD4<Float>, begin: Int, end: Int, sigma: Float, transformed: Bool,
-    instances: Span<GPUInstance>, maxDim: Int
+    _ plannedRect: SIMD4<Float>, transformed: Bool, padded: Bool, maxDim: Int
   ) -> SIMD4<Float> {
-    if sigma > 0.05 || transformed {
-      let childStart = min(begin + 1, end)
-      var edges = Self.initialEdges(for: instances[begin])
-      if sigma <= 0.05 && plannedRect.z > 0.0 && plannedRect.w > 0.0 {
-        edges = Self.unionEdges(
-          edges,
-          SIMD4(
-            plannedRect.x, plannedRect.y,
-            plannedRect.x + plannedRect.z, plannedRect.y + plannedRect.w)
-        )
-      }
-      var dstInSkipDepth = 0
-      for idx in childStart..<end {
-        let child = instances[idx]
-        guard let kind = PinnedSpanPlanner.decodeKind(child) else { continue }
-        if kind == .layer {
-          if dstInSkipDepth > 0 || child.params.x == 2.0 {
-            dstInSkipDepth += 1
-            continue
-          }
-        } else if kind == .layerEnd {
-          if dstInSkipDepth > 0 { dstInSkipDepth -= 1 }
-          continue
-        }
-        if dstInSkipDepth > 0 { continue }
-        if let b = LayerPlanner.primitiveEdges(child, kind: kind) {
-          edges = LayerPlanner.unionEdges(edges, b)
-        }
-      }
-      let pad: Float = sigma > 0.05 ? (sigma * 3.0).rounded(.up) + 1.0 : 1.0
-      if edges.z > edges.x && edges.w > edges.y {
-        let ox = (edges.x - pad).rounded(.down)
-        let oy = (edges.y - pad).rounded(.down)
-        let w = Float(clampedInt((edges.z + pad).rounded(.up) - ox, min: 1, max: maxDim))
-        let h = Float(clampedInt((edges.w + pad).rounded(.up) - oy, min: 1, max: maxDim))
-        return SIMD4(ox, oy, w, h)
-      }
-    }
-    let ox = plannedRect.x.rounded(.down)
-    let oy = plannedRect.y.rounded(.down)
-    // LayerPlanner clips transient targets. Retained layers and their children must cover the
-    // entire planned rect so a translation can expose pixels outside the current viewport.
-    let x1 = (plannedRect.x + plannedRect.z).rounded(.up)
-    let y1 = (plannedRect.y + plannedRect.w).rounded(.up)
+    // Parsed bounds include nested blur and shadow padding, transforms, and mask exclusion.
+    // Only an unpadded transformed surface needs another pixel for bilinear filtering.
+    let pad: Float = transformed && !padded ? 1 : 0
+    let ox = (plannedRect.x - pad).rounded(.down)
+    let oy = (plannedRect.y - pad).rounded(.down)
+    let x1 = (plannedRect.x + plannedRect.z + pad).rounded(.up)
+    let y1 = (plannedRect.y + plannedRect.w + pad).rounded(.up)
     let w = Float(clampedInt(max(x1 - ox, 1.0), min: 1, max: maxDim))
     let h = Float(clampedInt(max(y1 - oy, 1.0), min: 1, max: maxDim))
     return SIMD4(ox, oy, w, h)
@@ -164,8 +133,22 @@ extension LayerFramePlan {
   }
 }
 
+/// Capture source in world device pixels. A child can have its own origin and viewport.
+package struct GPUBackdropSource<Texture> {
+  package let texture: Texture
+  package let origin: SIMD2<Float>
+  package let size: SIMD2<Float>
+
+  package init(texture: Texture, origin: SIMD2<Float>, size: SIMD2<Float>) {
+    self.texture = texture
+    self.origin = origin
+    self.size = size
+  }
+}
+
 /// The input must be closed before sampling a backdrop. Ordinary effects stay in the draw pass.
-package enum GPUTargetStep {
+package enum GPUTargetStep<Texture> {
+  case layer(PlannedLayerScope, UInt64, Texture, SIMD4<Float>, Range<Int>)
   case draw(Range<Int>, clear: Bool)
   case blur(Int)
   case effect(Int, GPUEffectPayload)
@@ -177,7 +160,7 @@ extension GPUPreparedLayers {
     clear: Bool,
     instances: borrowing [GPUInstance],
     effects: EffectFrame,
-    encode: (GPUTargetStep) throws(SerenaGPUError) -> Void
+    encode: (GPUTargetStep<Texture>) throws(SerenaGPUError) -> Void
   ) throws(SerenaGPUError) {
     let bounds = range.clamped(to: 0..<instances.count)
     var needClear = clear
@@ -186,11 +169,24 @@ extension GPUPreparedLayers {
     while cursor < bounds.upperBound {
       if let index = scopeByBegin[cursor] {
         let scope = layerPlan.scopes[index]
+        // A leading glass effect reads its parent's pixels at this exact draw position.
+        // Flush the prefix, prepare the child, then include its composite in the next draw.
+        if parentDependentScopes.contains(scope.index),
+          let id = scope.disposition.targetID, let texture = layerTextures[scope.index],
+          let rect = layerRects[scope.index]
+        {
+          if start < cursor || needClear {
+            try encode(.draw(start..<cursor, clear: needClear))
+            needClear = false
+          }
+          try encode(.layer(scope, id, texture, rect, (cursor + 1)..<scope.endIndex))
+          start = cursor
+        }
         cursor =
           scope.disposition == .inline ? cursor + 1 : min(scope.endIndex + 1, bounds.upperBound)
         continue
       }
-      let step: GPUTargetStep
+      let step: GPUTargetStep<Texture>
       let instance = instances[cursor]
       switch PinnedSpanPlanner.decodeKind(instance) {
       case .backdropBlur:
@@ -289,7 +285,7 @@ package enum GPUFramePasses {
 package enum GPUActiveDraw<Texture> {
   case primitives(Range<Int>, glyphPage: Int, imagePage: Int)
   case external(Int, ExternalTextureID)
-  case composite(Int, Texture, isDstIn: Bool)
+  case composite(Int, Texture, blendMode: LayerBlendMode)
   case effect(Int, slot: Int)
 }
 
@@ -331,7 +327,7 @@ extension GPUPreparedLayers {
         case .render, .cached:
           if let composite = compositeIndices[scope.index], let texture = layerTextures[scope.index]
           {
-            try encode(.composite(composite, texture, isDstIn: scope.isDstIn))
+            try encode(.composite(composite, texture, blendMode: scope.blendMode))
           }
           cursor = min(scope.endIndex + 1, bounds.upperBound)
         }

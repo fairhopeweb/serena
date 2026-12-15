@@ -15,6 +15,7 @@ extension ShadersWGSL {
     const EFFECT_LIQUID_GLASS: u32 = 5u;
     const EFFECT_AUDIO_BARS: u32 = 6u;
     const EFFECT_CUSTOM: u32 = 7u;
+    const EFFECT_METABALL: u32 = 8u;
 
     struct EffectPassUniform {
       viewport_time: vec4<f32>,
@@ -35,8 +36,8 @@ extension ShadersWGSL {
       color1: vec4<f32>,
       color2: vec4<f32>,
       color3: vec4<f32>,
-      sibling_rect: vec4<f32>,
-      sibling_radii: vec4<f32>,
+      shadow_color: vec4<f32>,
+      shadow_params: vec4<f32>,
       bars0: vec4<f32>,
       bars1: vec4<f32>,
       bars2: vec4<f32>,
@@ -87,11 +88,6 @@ extension ShadersWGSL {
         && r.z > 0.0 && r.z < 1e20 && r.w > 0.0 && r.w < 1e20;
     }
 
-    fn eff_valid_sibling() -> bool {
-      return eff_valid_rect(payload.sibling_rect)
-        && payload.params.y > 0.0 && payload.params.y < 1e20;
-    }
-
     fn eff_draw_bounds() -> vec4<f32> {
       let r = payload.rect;
       if (!eff_valid_rect(r)) { return vec4<f32>(0.0); }
@@ -99,14 +95,17 @@ extension ShadersWGSL {
       var min_y = r.y;
       var max_x = r.x + r.z;
       var max_y = r.y + r.w;
-      if (payload.header.x == EFFECT_LIQUID_GLASS && eff_valid_sibling()) {
-        min_x = min(min_x, payload.sibling_rect.x);
-        min_y = min(min_y, payload.sibling_rect.y);
-        max_x = max(max_x, payload.sibling_rect.x + payload.sibling_rect.z);
-        max_y = max(max_y, payload.sibling_rect.y + payload.sibling_rect.w);
-      }
       let rad = clamp(payload.timing.z, 0.0, 256.0);
       var pad = 1.5;
+      if (payload.header.x == EFFECT_LIQUID_GLASS) {
+        if (payload.params.y > 0.0 && payload.params.y < 1e20) {
+          pad += min(payload.params.y, 4096.0);
+        }
+        if (payload.shadow_color.a > 0.0) {
+          let u = payload.shadow_params;
+          pad += 3.0 * u.z + max(abs(u.x), abs(u.y));
+        }
+      }
       if (payload.header.x == EFFECT_GLOW) {
         pad = rad * 3.0 + 2.0;
       } else if (payload.header.x == EFFECT_PULSE) {
@@ -134,19 +133,35 @@ extension ShadersWGSL {
       return o;
     }
 
-    fn eff_glass_sdf(pt: vec2<f32>) -> vec2<f32> {
-      let h1 = payload.rect.zw * 0.5;
-      let d1 = sd_rounded(pt - (payload.rect.xy + h1), h1, payload.radii);
-      if (eff_valid_sibling()) {
-        let h2 = payload.sibling_rect.zw * 0.5;
-        let d2 = sd_rounded(
-          pt - (payload.sibling_rect.xy + h2), h2, payload.sibling_radii);
-        let k = min(payload.params.y, 4096.0);
-        let h = clamp(0.5 + 0.5 * (d2 - d1) / k, 0.0, 1.0);
-        let d = mix(d2, d1, h) - k * h * (1.0 - h);
-        return vec2<f32>(d, h);
+    struct GlassSurface {
+      d: f32,
+      tint: vec4<f32>,
+    };
+
+    fn eff_glass_sdf(pt: vec2<f32>) -> GlassSurface {
+      let count = min(bitcast<u32>(payload.bars3.y) / 3u, 8u);
+      if (count == 0u) {
+        let h = payload.rect.zw * 0.5;
+        let d = sd_rounded(pt - (payload.rect.xy + h), h, payload.radii);
+        return GlassSurface(d, payload.color0);
       }
-      return vec2<f32>(d1, 1.0);
+      let k = select(0.0, min(payload.params.y, 4096.0),
+        payload.params.y > 0.0 && payload.params.y < 1e20);
+      var surface = GlassSurface(0.0, payload.color0);
+      for (var i = 0u; i < count; i++) {
+        let r = effect_uniform(3u * i);
+        let half_ext = r.zw * 0.5;
+        let d = sd_rounded(pt - (r.xy + half_ext), half_ext, effect_uniform(3u * i + 1u));
+        let tint = effect_uniform(3u * i + 2u);
+        if (i == 0u || k == 0.0) {
+          if (i == 0u || d < surface.d) { surface = GlassSurface(d, tint); }
+        } else {
+          let h = clamp(0.5 + 0.5 * (d - surface.d) / k, 0.0, 1.0);
+          surface.d = d + (surface.d - d) * h - k * h * (1.0 - h);
+          surface.tint = mix(tint, surface.tint, h);
+        }
+      }
+      return surface;
     }
 
     fn eff_sample_place(tex: texture_2d<f32>, place: vec4<f32>, world_pt: vec2<f32>) -> vec4<f32> {
@@ -285,15 +300,21 @@ extension ShadersWGSL {
 extension ShadersWGSL {
   private static let effectGlassAndBarsWGSL = #"""
     fn eff_liquid_glass(p: vec2<f32>, opacity: f32, place: vec4<f32>) -> vec4<f32> {
-      let sdf_h = eff_glass_sdf(p);
-      let d = sdf_h.x;
-      let blend_h = sdf_h.y;
+      let surface = eff_glass_sdf(p);
+      let d = surface.d;
       let cov = clamp(0.5 - d, 0.0, 1.0);
-      if (cov <= 0.0) { return vec4<f32>(0.0); }
+      var shadow = vec4<f32>(0.0);
+      if (payload.shadow_color.a > 0.0 && cov < 1.0) {
+        let u = payload.shadow_params;
+        let sd = eff_glass_sdf(p - u.xy).d;
+        let extent = max(2.0 * u.z, 0.5);
+        shadow = payload.shadow_color * (smoothstep(-extent, extent, -sd) * (1.0 - cov));
+      }
+      if (cov <= 0.0) { return shadow * opacity; }
 
       let eps = 0.75;
-      let gx = eff_glass_sdf(p + vec2<f32>(eps, 0.0)).x - eff_glass_sdf(p - vec2<f32>(eps, 0.0)).x;
-      let gy = eff_glass_sdf(p + vec2<f32>(0.0, eps)).x - eff_glass_sdf(p - vec2<f32>(0.0, eps)).x;
+      let gx = eff_glass_sdf(p + vec2<f32>(eps, 0.0)).d - eff_glass_sdf(p - vec2<f32>(eps, 0.0)).d;
+      let gy = eff_glass_sdf(p + vec2<f32>(0.0, eps)).d - eff_glass_sdf(p - vec2<f32>(0.0, eps)).d;
       let glen = sqrt(gx * gx + gy * gy);
       let n = select(vec2<f32>(0.0, -1.0), vec2<f32>(gx / glen, gy / glen), glen > 1e-4);
 
@@ -321,8 +342,7 @@ extension ShadersWGSL {
         clamp(mix(sharp_g.a, blur_g.a, frost), 0.0, 1.0)
       );
 
-      let has_sib_tint = eff_valid_sibling() && payload.color2.a > 0.001;
-      let tint = select(payload.color0, mix(payload.color2, payload.color0, blend_h), has_sib_tint);
+      let tint = surface.tint;
       let base_rgb = tint.rgb + refracted.rgb * (1.0 - tint.a);
       let base_a = clamp(tint.a + refracted.a * (1.0 - tint.a), 0.0, 1.0);
 
@@ -331,7 +351,7 @@ extension ShadersWGSL {
       let v3 = vec3<f32>(0.0, 0.0, 1.0);
       let ndotv = clamp(n3.z, 0.0, 1.0);
       let fresnel = 0.04 + 0.96 * eff_safe_pow(1.0 - ndotv, 4.0);
-      let rim_band = exp(-abs(d + 0.75) * 0.9);
+      let rim_band = select(0.0, exp(-abs(d + 0.75) * 0.9), payload.color1.a > 0.0);
       let dir_light = normalize(vec3<f32>(-0.45, -0.75, 0.48));
       let dir_half = normalize(dir_light + v3);
       let dir_spec = eff_safe_pow(max(dot(n3, dir_half), 0.0), 28.0) * (0.28 + 0.52 * slope);
@@ -342,13 +362,6 @@ extension ShadersWGSL {
         && payload.params.w >= 0.0 && payload.params.w < 1e20)
       {
         var ptr_box = payload.rect;
-        if (eff_valid_sibling()) {
-          let ux0 = min(ptr_box.x, payload.sibling_rect.x);
-          let uy0 = min(ptr_box.y, payload.sibling_rect.y);
-          let ux1 = max(ptr_box.x + ptr_box.z, payload.sibling_rect.x + payload.sibling_rect.z);
-          let uy1 = max(ptr_box.y + ptr_box.w, payload.sibling_rect.y + payload.sibling_rect.w);
-          ptr_box = vec4<f32>(ux0, uy0, ux1 - ux0, uy1 - uy0);
-        }
         let ptr_uv = vec2<f32>(payload.params.z, payload.params.w);
         let ptr_px = ptr_box.xy + ptr_uv * ptr_box.zw;
         let to_ptr = ptr_px - p;
@@ -368,7 +381,7 @@ extension ShadersWGSL {
       let out_a = clamp(max(base_a, spec), 0.0, 1.0);
       let rgb = clamp(
         base_rgb + rim_col * spec * (1.0 - base_rgb * 0.35), vec3<f32>(0.0), vec3<f32>(out_a));
-      return vec4<f32>(rgb, out_a) * (cov * opacity);
+      return (vec4<f32>(rgb, out_a) * cov + shadow) * opacity;
     }
 
     fn eff_fetch_bar(idx: i32) -> f32 {
@@ -444,6 +457,9 @@ extension ShadersWGSL {
         col = eff_shimmer(uv, shape_cov, opacity);
       } else if (kind == EFFECT_LIQUID_GLASS) {
         col = eff_liquid_glass(p, opacity, pass_u.backdrop_place);
+      } else if (kind == EFFECT_METABALL && bitcast<u32>(payload.bars3.y) >= 3u) {
+        let surface = eff_glass_sdf(p);
+        col = surface.tint * (shape_cov * opacity * clamp(0.5 - surface.d, 0.0, 1.0));
       } else if (kind == EFFECT_AUDIO_BARS) {
         col = eff_audio_bars(p, shape_cov, opacity);
       } else if (shape_cov > 0.0) {

@@ -94,7 +94,7 @@ extension LayerPlanner {
       if case .render = d { hasIsolated = true }
       if case .cached = d { hasIsolated = true }
       if p.isTurned { hasTurned = true }
-      if p.blurSigma > 0.05 { hasBlurOrEffect = true }
+      if p.blurSigma > 0.05 || p.beginInstance.alphaShadow != nil { hasBlurOrEffect = true }
       outScopes.append(
         PlannedLayerScope(
           index: idx,
@@ -104,8 +104,7 @@ extension LayerPlanner {
           depth: p.depth,
           disposition: d,
           blurSigma: p.blurSigma,
-          isAdditive: p.isAdditive,
-          isDstIn: p.isDstIn,
+          blendMode: p.blendMode,
           isTurned: p.isTurned,
           isScaled: p.isScaled
         )
@@ -184,7 +183,6 @@ extension LayerPlanner {
   ) -> ParsedLayerScope {
     let cacheKey: LayerCacheKey? = inst.params.w == 1.0 ? Self.decodeCacheKey(inst.uv) : nil
     let sigma = (inst.params.z.isFinite && inst.params.z > 0.0) ? min(inst.params.z, 256.0) : 0.0
-    let isDstIn = inst.params.x == 2.0
     let isScaled = cacheKey == nil && Self.decodeLayerScale(inst) != nil
     return ParsedLayerScope(
       beginIndex: index,
@@ -195,12 +193,11 @@ extension LayerPlanner {
       clip: inst.clip,
       fade: inst.fade,
       opacity: inst.fill.w.isFinite ? min(max(inst.fill.w, 0.0), 1.0) : 0.0,
-      isAdditive: !isDstIn && inst.params.x == 1.0,
-      isDstIn: isDstIn,
+      blendMode: inst.layerBlendMode,
       blurSigma: sigma,
       isTurned: inst.border.y.isFinite && inst.border.y != 0.0,
       isScaled: isScaled,
-      hasHole: cacheKey == nil && inst.radii.w.isFinite && inst.radii.w > 0.0,
+      hasHole: cacheKey == nil && inst.layerHole.w.isFinite && inst.layerHole.w > 0.0,
       hasDstInChild: false,
       beginInstance: inst,
       cacheKey: cacheKey,
@@ -213,13 +210,12 @@ extension LayerPlanner {
   ) {
     scopes[closedIdx].endIndex = index
     let scope = scopes[closedIdx]
-    let sigma = scope.blurSigma
-    let pad = sigma > 0.05 ? (sigma * 3.0).rounded(.up) + 1.0 : 0.0
+    let pad = scope.beginInstance.layerPadding
     if pad > 0.0 && scopes[closedIdx].edges.z > scopes[closedIdx].edges.x {
       scopes[closedIdx].edges += SIMD4(-pad, -pad, pad, pad)
     }
     if let parentIdx = scope.parentIndex {
-      if scope.isDstIn {
+      if scope.blendMode == .destinationIn {
         scopes[parentIdx].hasDstInChild = true
       } else {
         let propagated = Self.propagatedEdges(

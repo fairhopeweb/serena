@@ -85,7 +85,7 @@ internal final class AppImageManager {
           nearest: nodeImage.nearest
         )
         stripped[idx] = .image(lightweight, rect: rect)
-      case .rect, .circle, .capsule, .line, .triangle:
+      case .rect, .circle, .capsule, .line, .triangle, .drawing:
         break
       }
     }

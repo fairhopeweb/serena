@@ -13,9 +13,9 @@ private func hasTriangle(_ primitives: [CanvasPrimitive]) -> Bool {
   }
 }
 
-private func hasLine(_ primitives: [CanvasPrimitive]) -> Bool {
+private func hasWhiteStroke(_ primitives: [CanvasPrimitive]) -> Bool {
   primitives.contains {
-    if case .line = $0 { return true }
+    if case .triangle(_, _, _, .white, _, _) = $0 { return true }
     return false
   }
 }
@@ -234,7 +234,7 @@ struct ShapesAndEffectsTests {
 
     let ellipsePrims = findNode(desc, key: "p25-ellipse")?.visual.canvasPrimitives ?? []
     #expect(hasTriangle(ellipsePrims))
-    #expect(hasLine(ellipsePrims))
+    #expect(hasWhiteStroke(ellipsePrims))
 
     if case .rect(let origin, let size, _, _, let bw, let radii) = findNode(
       desc, key: "p25-strokeborder"
@@ -255,7 +255,7 @@ struct ShapesAndEffectsTests {
 
     let canvasPrims = findNode(desc, key: "p25-canvas")?.visual.canvasPrimitives ?? []
     #expect(hasTriangle(canvasPrims))
-    #expect(hasLine(canvasPrims))
+    #expect(hasWhiteStroke(canvasPrims))
     #expect(hasText("Hi", in: canvasPrims))
     #expect(imagePrimitiveCount(canvasPrims) == 2)
   }
@@ -328,7 +328,7 @@ struct ShapesAndEffectsTests {
       in: SIMD2(100, 100), fill: .blue, stroke: .white, lineWidth: 2
     )
     #expect(hasTriangle(fillPrims))
-    #expect(hasLine(fillPrims))
+    #expect(hasWhiteStroke(fillPrims))
 
     var arcPath = Path()
     arcPath.addArc(
@@ -383,7 +383,8 @@ struct ShapesAndEffectsTests {
     #expect(matView.visual.backdropBlurSigma == 24)
 
     let container = try #require(findNode(lightDesc, key: "glass-container"))
-    #expect(container.visual.layerIsolation && container.style.rowGap == 12)
+    // Glass samples the parent backdrop. An empty offscreen target would hide it.
+    #expect(!container.visual.layerIsolation && container.style.rowGap == 12)
 
     let pill = try #require(findNode(lightDesc, key: "glass-pill"))
     #expect(pill.visual.backdropBlurSigma == 18 && pill.visual.borderWidth == 1.0)
@@ -395,5 +396,17 @@ struct ShapesAndEffectsTests {
 
     let ident = try #require(findNode(lightDesc, key: "glass-identity"))
     #expect(ident.visual.backdropBlurSigma == 0)
+
+    try await lightHost.dispatch(.accessibilityDisplayChange(.init(reduceTransparency: true)))
+    _ = await lightHost.commit()
+    let flat = lightHost.lowerDescriptor()
+    for key in ["mat-bg", "mat-view", "glass-pill", "glass-rrect"] {
+      let node = try #require(findNode(flat, key: key))
+      #expect(node.visual.backdropBlurSigma == 0 && node.visual.effectSpec == nil)
+      #expect(node.visual.background.alpha == 1)
+    }
+    #expect(findNode(flat, key: "glass-pill")?.visual.background == .blue)
+    try await lightHost.dispatch(.accessibilityDisplayChange(.init()))
+    #expect(findNode(lightHost.lowerDescriptor(), key: "glass-pill")?.visual.effectSpec != nil)
   }
 }

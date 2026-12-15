@@ -25,7 +25,11 @@ public final class SerenaAppHost<Root: View> {
   public let clock: VirtualClock
   public internal(set) var environment: EnvironmentValues
   public internal(set) var scale: Float
-  public var isTransparent: Bool = false
+  public internal(set) var isTransparent: Bool = false
+  package var displayOverrides = SceneDisplayOverrides()
+  package var themeResolver: (@Sendable (ColorScheme, Bool) -> Theme)?
+  package var onReduceTransparency: (@Sendable (Bool) -> Void)?
+  internal var opaqueBackdropTint: Color?
   public internal(set) var semanticTree: SemanticTree {
     get { tables.semanticTree(session: session, subtreeCache: subtreeCache) }
     set {
@@ -215,7 +219,7 @@ public final class SerenaAppHost<Root: View> {
 
   public func setTheme(_ theme: Theme) {
     environment.theme = theme
-    session.clearColor = isTransparent ? .clear : theme.palette.canvas
+    session.clearColor = windowClearColor
     subtreeCache.tracker.markRootDirty()
   }
 }
@@ -308,6 +312,8 @@ extension SerenaAppHost {
       liveNodeIDs: liveNodeIDs, loweredRoot: loweredRoot, loweredResult: loweredResult,
       matchedEntries: matchedEntries, matchedFollowerLinks: matchedFollowerLinks
     )
+    sceneCommit.surfaceTransparent = isTransparent
+    sceneCommit.reducedMotion = environment.reducedMotion
     sceneCommit.hasNativeChildren = nativeSurfacePlacements.contains { $0.isEffectivelyVisible }
     if forPipeline { resyncRoot = loweredRoot }
     return sceneCommit
@@ -381,7 +387,7 @@ extension SerenaAppHost {
     commitCompletionTokens: [UInt64],
     matchedGeometryLinks: [NodeID: MatchedGeometryFollowerLink]
   ) -> SceneCommit {
-    let effectiveClearColor = isTransparent ? Color.clear : environment.theme.palette.canvas
+    let effectiveClearColor = windowClearColor
     if forPipeline {
       let cache = subtreeCache
       return session.buildCommitForPipeline(
@@ -426,6 +432,8 @@ extension SerenaAppHost {
     let fullRoot =
       loweredRoot?.materializeDescriptor(canSkipSubtree: nil) ?? NodeDescriptor(id: NodeID(1))
     var fullCommit = session.buildFullResyncCommit(root: fullRoot)
+    fullCommit.surfaceTransparent = isTransparent
+    fullCommit.reducedMotion = environment.reducedMotion
     fullCommit.hasNativeChildren = nativeSurfacePlacements.contains { $0.isEffectivelyVisible }
     let fullID = fullCommit.commitID
     lastCommitKind = fullCommit.kind

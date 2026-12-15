@@ -322,7 +322,7 @@ struct ColdStartArchiveTests {
         group.addTask {
           let ctx = try MetalContext(archiveDirectory: tempDir.path)
           let validated = try ctx.validateAllShaders()
-          #expect(validated.count == 19)
+          #expect(validated.count == 20)
           _ = ctx.flushBinaryArchive()
         }
       }
@@ -332,7 +332,7 @@ struct ColdStartArchiveTests {
     let finalCtx = try MetalContext(archiveDirectory: tempDir.path)
     #expect(finalCtx.startupMetrics.binaryArchiveLoaded)
     let validated = try finalCtx.validateAllShaders()
-    #expect(validated.count == 19)
+    #expect(validated.count == 20)
     let contents = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
     #expect(contents.filter { $0.contains(".tmp-") }.isEmpty)
   }
@@ -375,15 +375,13 @@ extension ColdStartArchiveTests {
     }
   #endif
 
-  @Test("Required .metallib entry points cover all 16 MetalPipelineCache shader functions")
+  @Test("Required .metallib entry points cover the MetalPipelineCache shader functions")
   func requiredEntryPointsCompleteness() {
-    #expect(MetalLibraryLoader.requiredEntryPoints.count == 16)
+    #expect(MetalLibraryLoader.requiredEntryPoints.count == 17)
     let set = Set(MetalLibraryLoader.requiredEntryPoints)
-    #expect(set.count == 16)
+    #expect(set.count == 17)
     let required = [
-      "uber_vs",
-      "uber_fs",
-      "uber_fs_lcd",
+      "uber_vs", "uber_fs", "uber_fs_lcd", "uber_fs_unit_clamp",
       "backdrop_blur_fs_down",
       "layer_blur_fs",
       "clear_color_fs",
@@ -415,6 +413,7 @@ extension ColdStartArchiveTests {
           _ = try sharedCtx.pipelines.uberPipeline(variant: .windfoil, blendMode: .sourceOver)
           _ = sharedCtx.flushBinaryArchive()
           _ = try sharedCtx.pipelines.uberPipeline(variant: .windfoil, blendMode: .additive)
+          _ = try sharedCtx.pipelines.uberPipeline(variant: .windfoil, blendMode: .unitClamp)
           _ = try sharedCtx.pipelines.uberPipeline(
             variant: .lcdDualSource, blendMode: .dualSourceLCD
           )
@@ -428,10 +427,10 @@ extension ColdStartArchiveTests {
           _ = try sharedCtx.pipelines.backdropDown()
           _ = try sharedCtx.pipelines.backdropUp()
           _ = try sharedCtx.pipelines.backdropComposite()
-          _ = try sharedCtx.pipelines.layerBlur(mode: 0, additive: false)
-          _ = try sharedCtx.pipelines.layerBlur(mode: 0, additive: true)
-          _ = try sharedCtx.pipelines.layerBlur(mode: 2, additive: false)
-          _ = try sharedCtx.pipelines.layerBlur(mode: 3, additive: false)
+          _ = try sharedCtx.pipelines.layerBlur(mode: 0)
+          _ = try sharedCtx.pipelines.uberPipeline(variant: .windfoil, blendMode: .dstOut)
+          _ = try sharedCtx.pipelines.layerBlur(mode: 2)
+          _ = try sharedCtx.pipelines.layerBlur(mode: 3)
           _ = try sharedCtx.pipelines.clearColor()
           _ = try sharedCtx.pipelines.effectPipeline()
           for fmt in [MetalPixelFormat.rgba8Unorm, .bgra8Unorm, .bgra8UnormSRGB] {
@@ -453,9 +452,9 @@ extension ColdStartArchiveTests {
       let warmCtx = try MetalContext(archiveDirectory: tempDir.path)
       #expect(warmCtx.startupMetrics.binaryArchiveLoaded)
       let validated = try warmCtx.validateAllShaders()
-      #expect(validated.count == 19)
+      #expect(validated.count == 20)
       let warmStats = try #require(warmCtx.binaryArchive?.stats)
-      #expect(warmStats.hitCount == 19)
+      #expect(warmStats.hitCount == 20)
       #expect(warmStats.missCount == 0)
       let contents = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
       #expect(contents.filter { $0.contains(".tmp-") }.isEmpty)

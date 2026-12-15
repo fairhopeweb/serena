@@ -107,7 +107,7 @@ public struct Palette: BitwiseCopyable, Sendable, Equatable, Hashable {
   /// coordinates for consistent contrast across light and dark schemes.
   public static func oklab(l: Double, a: Double, b: Double, alpha: Double = 1.0) -> Color {
     let clampedAlpha = min(max(alpha, 0.0), 1.0)
-    return OKLab(
+    return OKLabColor(
       l: l * clampedAlpha,
       a: a * clampedAlpha,
       b: b * clampedAlpha,

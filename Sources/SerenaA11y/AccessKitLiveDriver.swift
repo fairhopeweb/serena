@@ -41,6 +41,7 @@ package enum AccessKitCActionCode: UInt32, BitwiseCopyable, Sendable, Equatable,
 /// Detailed `accesskit-c` builder and platform-adapter symbol presence inventory.
 package struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
   package let hasNodeNew: Bool
+  package let hasNodeSetLive: Bool
   package let hasNodeSetLabel: Bool
   package let hasNodePushChild: Bool
   package let hasNodeSetBounds: Bool
@@ -64,6 +65,7 @@ package struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
 
   package static let empty = Self(
     hasNodeNew: false,
+    hasNodeSetLive: false,
     hasNodeSetLabel: false,
     hasNodePushChild: false,
     hasNodeSetBounds: false,
@@ -88,7 +90,8 @@ package struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
 
   /// True only when all required text, node and tree builder C symbols are resolved.
   package var hasAllBuilderSymbols: Bool {
-    hasNodeNew && hasNodeSetLabel && hasNodePushChild && hasNodeSetBounds && hasNodeAddAction
+    hasNodeNew && hasNodeSetLive && hasNodeSetLabel && hasNodePushChild && hasNodeSetBounds
+      && hasNodeAddAction
       && hasNodeSetValue && hasNodeSetDisabled && hasNodeSetSelected && hasTreeNew
       && hasTreeUpdateWithCapacityAndFocus && hasTreeUpdatePushNode && hasTreeUpdateSetTree
       && hasTreeUpdateFree && hasTextRunSymbols
@@ -110,6 +113,7 @@ package struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
 
   package init(
     hasNodeNew: Bool,
+    hasNodeSetLive: Bool,
     hasNodeSetLabel: Bool,
     hasNodePushChild: Bool,
     hasNodeSetBounds: Bool,
@@ -132,6 +136,7 @@ package struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
     requiresPlatformQueuedEventsRaise: Bool = false
   ) {
     self.hasNodeNew = hasNodeNew
+    self.hasNodeSetLive = hasNodeSetLive
     self.hasNodeSetLabel = hasNodeSetLabel
     self.hasNodePushChild = hasNodePushChild
     self.hasNodeSetBounds = hasNodeSetBounds

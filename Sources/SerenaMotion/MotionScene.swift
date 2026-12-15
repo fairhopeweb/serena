@@ -41,6 +41,7 @@ package struct SceneTargetNode: BitwiseCopyable, Sendable, Equatable {
   package var shadowOffset: SIMD2<Double>
   package var foregroundColor: Color
   package var contentTransitionGeneration: UInt64
+  package var isShapeTransition: Bool
   package var travelMode: MatchedGeometryTravelMode
   package var transition: Transition
   package var animation: MotionAnimationSpec
@@ -64,6 +65,7 @@ package struct SceneTargetNode: BitwiseCopyable, Sendable, Equatable {
     shadowOffset: SIMD2<Double> = .zero,
     foregroundColor: Color = .clear,
     contentTransitionGeneration: UInt64 = 0,
+    isShapeTransition: Bool = false,
     travelMode: MatchedGeometryTravelMode = .local,
     transition: Transition = .fade,
     animation: MotionAnimationSpec = .spring(.snappy)
@@ -99,6 +101,7 @@ package struct SceneTargetNode: BitwiseCopyable, Sendable, Equatable {
     )
     self.foregroundColor = foregroundColor
     self.contentTransitionGeneration = contentTransitionGeneration
+    self.isShapeTransition = isShapeTransition
     self.travelMode = travelMode
     self.transition = transition
     self.animation = animation
@@ -174,6 +177,7 @@ package struct SceneTargetNode: BitwiseCopyable, Sendable, Equatable {
 /// Resolved per-frame presentation output ready for rendering or motion tracing.
 @frozen
 package struct PresentedNode: BitwiseCopyable, Sendable, Equatable {
+  package var lineDashPhase: Double = 0
   package var id: MotionNodeID
   package var rect: LayoutRect
   package var opacity: Double
@@ -322,7 +326,14 @@ internal struct SceneNodeRecord: BitwiseCopyable, Sendable {
 /// preserves exact C¹ continuity across mid-flight retargets and exit revivals.
 package struct MotionScene: ~Copyable, Sendable {
   package internal(set) var store: AnimationStore
-  package var reducedMotion: Bool
+  package var reducedMotion: Bool {
+    didSet {
+      if reducedMotion && !oldValue {
+        store.settleActiveTracks()
+        reconcileSettledPresence()
+      }
+    }
+  }
   package var reducedFadeDuration: Double
 
   internal var records: UniqueArray<SceneNodeRecord>
@@ -376,7 +387,7 @@ package struct MotionScene: ~Copyable, Sendable {
     completionTokens: [UInt64] = []
   ) {
     guard time.isFinite else { return }
-    let preCompletionCount = store.completionEventCount
+    store.beginCommit(tokens: completionTokens)
     commitEpoch &+= 1
     let epoch = commitEpoch
 
@@ -390,7 +401,7 @@ package struct MotionScene: ~Copyable, Sendable {
 
     scheduleMissingExits(epoch: epoch, at: time, exitAnimation: exitAnimation)
     reconcileSettledPresence()
-    finalizeCommitCompletions(tokens: completionTokens, preCount: preCompletionCount)
+    store.endCommit(tokens: completionTokens)
   }
 
   /// Incrementally reconciles only `updatedTargets` and explicitly `removedIDs` at `time`,
@@ -404,7 +415,7 @@ package struct MotionScene: ~Copyable, Sendable {
     completionTokens: [UInt64] = []
   ) {
     guard time.isFinite else { return }
-    let preCompletionCount = store.completionEventCount
+    store.beginCommit(tokens: completionTokens)
     commitEpoch &+= 1
     let epoch = commitEpoch
 
@@ -420,7 +431,7 @@ package struct MotionScene: ~Copyable, Sendable {
       removedIDs: removedIDs, epoch: epoch, at: time, exitAnimation: exitAnimation
     )
     reconcileSettledPresence()
-    finalizeCommitCompletions(tokens: completionTokens, preCount: preCompletionCount)
+    store.endCommit(tokens: completionTokens)
   }
 
   /// Installs or clears render-thread `LoopSpec`s for a mounted node.

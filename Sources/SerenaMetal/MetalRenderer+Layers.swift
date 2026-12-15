@@ -7,35 +7,46 @@ extension MetalRenderer {
   ) throws(SerenaGPUError) {
     try frame.layers.renderIsolated(isRendered: isLayerTargetRendered) {
       scope, targetID, target, rect, childRange throws(SerenaGPUError) in
-      let targetW = clampedInt(rect.z, min: 1, max: target.width)
-      let targetH = clampedInt(rect.w, min: 1, max: target.height)
-      activeLayerPassCount &+= 1
-      try encodeTargetRange(
+      try renderLayer(
+        cmd: cmd, scope: scope, targetID: targetID, target: target, rect: rect,
+        childRange: childRange, parentBackdrop: nil, frame: frame)
+    }
+  }
+
+  private func renderLayer(
+    cmd: MetalCommandBuffer, scope: PlannedLayerScope, targetID: UInt64, target: MetalOwnedTexture,
+    rect: SIMD4<Float>, childRange: Range<Int>,
+    parentBackdrop: GPUBackdropSource<MetalOwnedTexture>?, frame: MetalFrameContext
+  ) throws(SerenaGPUError) {
+    let targetW = clampedInt(rect.z, min: 1, max: target.width)
+    let targetH = clampedInt(rect.w, min: 1, max: target.height)
+    activeLayerPassCount &+= 1
+    try encodeTargetRange(
+      cmd: cmd,
+      target: target,
+      targetOrigin: SIMD2(rect.x, rect.y),
+      targetSize: SIMD2(Float(targetW), Float(targetH)),
+      range: childRange, parentBackdrop: parentBackdrop,
+      scissor: PixelRect(x0: 0, y0: 0, x1: targetW, y1: targetH),
+      clearTarget: true,
+      clearColor: .zero,
+      isMainTarget: false,
+      frame: frame
+    )
+    let sigma = scope.effectiveBlurSigma
+    if sigma > 0.05 {
+      try encodeLayerGaussianBlur(
         cmd: cmd,
         target: target,
-        targetOrigin: SIMD2(rect.x, rect.y),
-        targetSize: SIMD2(Float(targetW), Float(targetH)),
-        range: childRange,
-        scissor: PixelRect(x0: 0, y0: 0, x1: targetW, y1: targetH),
-        clearTarget: true,
-        clearColor: .zero,
-        additive: scope.isAdditive,
-        isMainTarget: false,
-        frame: frame
-      )
-      let sigma = scope.effectiveBlurSigma
-      if sigma > 0.05 {
-        try encodeLayerGaussianBlur(
-          cmd: cmd,
-          target: target,
-          width: targetW,
-          height: targetH,
-          sigma: sigma,
-          isAdditive: scope.isAdditive
-        )
-      }
-      markLayerTargetRendered(targetID, size: SIMD2(targetW, targetH))
+        width: targetW,
+        height: targetH,
+        sigma: sigma)
     }
+    if let shadow = frame.instances[scope.beginIndex].alphaShadow {
+      try encodeLayerShadow(
+        cmd: cmd, target: target, width: targetW, height: targetH, shadow: shadow)
+    }
+    markLayerTargetRendered(targetID, size: SIMD2(targetW, targetH))
   }
 }
 
@@ -48,10 +59,10 @@ extension MetalRenderer {
     targetOrigin: SIMD2<Float>,
     targetSize: SIMD2<Float>,
     range: Range<Int>,
+    parentBackdrop: GPUBackdropSource<MetalOwnedTexture>? = nil,
     scissor: PixelRect,
     clearTarget: Bool,
     clearColor: SIMD4<Float>,
-    additive: Bool,
     isMainTarget: Bool,
     frame: MetalFrameContext
   ) throws(SerenaGPUError) {
@@ -64,11 +75,18 @@ extension MetalRenderer {
       effects: frame.effects
     ) { step throws(SerenaGPUError) in
       switch step {
+      case .layer(let scope, let id, let texture, let rect, let children):
+        try renderLayer(
+          cmd: cmd, scope: scope, targetID: id, target: texture, rect: rect,
+          childRange: children,
+          parentBackdrop: GPUBackdropSource(
+            texture: target, origin: targetOrigin, size: targetSize),
+          frame: frame)
       case .draw(let subRange, let clear):
         try runTargetSubPass(
           cmd: cmd, target: target, targetSize: targetSize, scissor: scissor,
           subRange: subRange, clear: clear, clearColor: clearColor,
-          projection: projection, additive: additive, isMainTarget: isMainTarget, frame: frame
+          projection: projection, isMainTarget: isMainTarget, frame: frame
         )
       case .blur(let cursor):
         try encodeBackdropBlurAndComposite(
@@ -78,6 +96,7 @@ extension MetalRenderer {
       case .effect(let cursor, let payload):
         try encodeEffectWithBackdrop(
           cmd: cmd, target: target, targetOrigin: targetOrigin, targetSize: targetSize,
+          parentBackdrop: cursor == range.lowerBound ? parentBackdrop : nil,
           scissor: scissor, effectIndex: cursor, payload: payload,
           projection: projection, frame: frame
         )
@@ -94,7 +113,6 @@ extension MetalRenderer {
     clear: Bool,
     clearColor: SIMD4<Float>,
     projection: SIMD4<Float>,
-    additive: Bool,
     isMainTarget: Bool,
     frame: MetalFrameContext
   ) throws(SerenaGPUError) {
@@ -110,7 +128,7 @@ extension MetalRenderer {
     )
     if !subRange.isEmpty {
       try encodeInstanceRange(
-        enc: enc, range: subRange, projection: projection, additive: additive,
+        enc: enc, range: subRange, projection: projection,
         isMainTarget: isMainTarget, frame: frame
       )
     }
@@ -120,7 +138,6 @@ extension MetalRenderer {
     enc: MetalRenderEncoder,
     range: Range<Int>,
     projection: SIMD4<Float>,
-    additive: Bool,
     isMainTarget: Bool,
     frame: MetalFrameContext
   ) throws(SerenaGPUError) {
@@ -132,17 +149,17 @@ extension MetalRenderer {
         guard let texture = resources.external[id]?.active else { return }
         try drawPrimitiveRun(
           enc: enc, range: index..<(index + 1), glyphPage: 0, imagePage: 0,
-          projection: projection, additive: additive, isMainTarget: isMainTarget, frame: frame,
+          projection: projection, isMainTarget: isMainTarget, frame: frame,
           external: texture)
       case .primitives(let range, let glyphPage, let imagePage):
         try drawPrimitiveRun(
           enc: enc, range: range, glyphPage: glyphPage, imagePage: imagePage,
-          projection: projection, additive: additive, isMainTarget: isMainTarget, frame: frame
+          projection: projection, isMainTarget: isMainTarget, frame: frame
         )
-      case .composite(let index, let texture, let isDstIn):
+      case .composite(let index, let texture, let mode):
         try drawLayerComposite(
           enc: enc, compositeInstanceIndex: index, layerTexture: texture,
-          projection: projection, additive: additive, isDstIn: isDstIn, frame: frame
+          projection: projection, mode: mode, frame: frame
         )
       case .effect(let index, let slot):
         try drawEffectInActivePass(
@@ -160,15 +177,12 @@ extension MetalRenderer {
     glyphPage: Int,
     imagePage: Int,
     projection: SIMD4<Float>,
-    additive: Bool,
     isMainTarget: Bool,
     frame: MetalFrameContext,
     external: MetalOwnedTexture? = nil
   ) throws(SerenaGPUError) {
     let blendMode: MetalBlendMode
-    if additive {
-      blendMode = .additive
-    } else if frame.variant == .lcdDualSource && isMainTarget {
+    if frame.variant == .lcdDualSource && isMainTarget {
       blendMode = .dualSourceLCD
     } else {
       blendMode = .sourceOver
@@ -186,7 +200,7 @@ extension MetalRenderer {
     let spanPlan = PinnedSpanPlanner.plan(
       instances: frame.instances.span,
       range: range,
-      pinnedAvailable: frame.pinnedEnabled && effectiveVariant != .lcdDualSource && !additive,
+      pinnedAvailable: frame.pinnedEnabled && effectiveVariant != .lcdDualSource,
       isMainFrameTarget: isMainTarget,
       isLCDDualSource: blendMode == .dualSourceLCD
     )
@@ -214,13 +228,18 @@ extension MetalRenderer {
     compositeInstanceIndex: Int,
     layerTexture: MetalOwnedTexture,
     projection: SIMD4<Float>,
-    additive: Bool,
-    isDstIn: Bool,
+    mode: LayerBlendMode,
     frame: MetalFrameContext
   ) throws(SerenaGPUError) {
     let effectiveVariant: ActiveUberVariant =
       frame.variant == .lcdDualSource ? .windfoil : frame.variant
-    let blendMode: MetalBlendMode = isDstIn ? .dstIn : (additive ? .additive : .sourceOver)
+    let blendMode: MetalBlendMode =
+      switch mode {
+      case .normal: .sourceOver
+      case .plusLighter: .additive
+      case .destinationIn: .dstIn
+      case .destinationOut: .dstOut
+      }
     let pipe = try context.pipelines.uberPipeline(
       variant: effectiveVariant, blendMode: blendMode, pinnedKind: nil)
     bindUberResources(
@@ -232,6 +251,14 @@ extension MetalRenderer {
     )
     issueInstancedDraw(
       enc: enc, pipeline: pipe, range: compositeInstanceIndex..<(compositeInstanceIndex + 1))
+    // Float attachments keep overrange sums. Saturate this quad in the same pass
+    // before the next blend or the enclosing group's opacity can observe them.
+    if mode == .plusLighter {
+      let clamp = try context.pipelines.uberPipeline(
+        variant: effectiveVariant, blendMode: .unitClamp, pinnedKind: nil)
+      issueInstancedDraw(
+        enc: enc, pipeline: clamp, range: compositeInstanceIndex..<(compositeInstanceIndex + 1))
+    }
   }
 
   private func bindUberResources(

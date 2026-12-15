@@ -231,32 +231,25 @@ extension WebGPUPipelineCache {
           dstFactor: WGPUBlendFactor_OneMinusSrcAlpha
         )
       )
-    case .additive:
-      return WGPUBlendState(
-        color: WGPUBlendComponent(
-          operation: WGPUBlendOperation_Add,
-          srcFactor: WGPUBlendFactor_One,
-          dstFactor: WGPUBlendFactor_One
-        ),
-        alpha: WGPUBlendComponent(
-          operation: WGPUBlendOperation_Add,
-          srcFactor: WGPUBlendFactor_One,
-          dstFactor: WGPUBlendFactor_One
-        )
+    case .additive, .unitClamp:
+      let component = WGPUBlendComponent(
+        operation: mode == .additive ? WGPUBlendOperation_Add : WGPUBlendOperation_Min,
+        srcFactor: WGPUBlendFactor_One, dstFactor: WGPUBlendFactor_One
       )
-    case .dstIn:
-      return WGPUBlendState(
-        color: WGPUBlendComponent(
-          operation: WGPUBlendOperation_Add,
-          srcFactor: WGPUBlendFactor_Zero,
-          dstFactor: WGPUBlendFactor_SrcAlpha
-        ),
-        alpha: WGPUBlendComponent(
-          operation: WGPUBlendOperation_Add,
-          srcFactor: WGPUBlendFactor_Zero,
-          dstFactor: WGPUBlendFactor_SrcAlpha
-        )
+      return WGPUBlendState(color: component, alpha: component)
+    case .dstOver, .dstIn, .dstOut:
+      let dst: WGPUBlendFactor =
+        switch mode {
+        case .dstOver: WGPUBlendFactor_One
+        case .dstIn: WGPUBlendFactor_SrcAlpha
+        default: WGPUBlendFactor_OneMinusSrcAlpha
+        }
+      let component = WGPUBlendComponent(
+        operation: WGPUBlendOperation_Add,
+        srcFactor: mode == .dstOver ? WGPUBlendFactor_OneMinusDstAlpha : WGPUBlendFactor_Zero,
+        dstFactor: dst
       )
+      return WGPUBlendState(color: component, alpha: component)
     case .dualSourceLCD:
       return WGPUBlendState(
         color: WGPUBlendComponent(

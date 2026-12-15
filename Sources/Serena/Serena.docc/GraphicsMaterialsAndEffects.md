@@ -41,6 +41,35 @@ Canvas { ctx, size in
 .frame(width: 280, height: 72)
 ```
 
+### Compose and stroke an outline
+
+Use `Path.union(_:using:scale:)` to attach a caret to a bubble before stroking it.
+The shared base disappears from the outline. `subtracting` cuts holes and
+`intersection` keeps the area covered by both paths. Use `containsStroked(_:style:)`
+with the same pen for hit testing.
+
+```swift
+let bubble = Path(LayoutRect(x: 3, y: 8, width: 56, height: 24))
+var tip = Path()
+tip.addLines([SIMD2(26, 8), SIMD2(30, 3), SIMD2(34, 8)])
+tip.closeSubpath()
+let contour = bubble.union(tip)
+let pen = StrokeStyle(lineWidth: 0.5, lineJoin: .round, dash: [5, 3])
+Canvas { context, size in
+  let ramp = Gradient(colors: [.white, .red])
+  context.fill(contour, with: .linearGradient(ramp, startPoint: .zero, endPoint: size))
+  context.stroke(contour, with: .color(.black), style: pen)
+}
+.frame(width: 64, height: 40)
+.loopEffect(
+  property: .lineDashPhase, from: 0, to: 8, duration: 1,
+  waveform: .sawtooth, autoreverses: false)
+```
+
+The loop advances the dash by one full period on the render thread. For a group of
+overlapping shapes, use `context.withLayer` to apply the current opacity and clip once.
+Transformations made inside the layer are local to that group.
+
 ## Translucent Material and physical Liquid Glass
 
 - **Backdrop-blurred ``Material``**: Apply `.background(.ultraThinMaterial)`, `.thinMaterial`, `.regularMaterial`, `.thickMaterial`, or `.ultraThickMaterial` for color-scheme-adaptive frosted surfaces powered by dual-filter linear blur.
@@ -60,6 +89,45 @@ GlassEffectContainer(spacing: 16) {
   }
 }
 ```
+
+For a continuous surface, place up to eight siblings in one group. Zero spacing
+keeps the surfaces separate. Supply `border: false` or `shadow: false` on
+`.glassEffect` when the enclosing control provides those details. Use
+``MetaballBackdrop`` for a single-color bridge among bubbles at known local
+positions. Each bubble can be a circle or a rounded rectangle.
+
+### Isolate a knockout
+
+Place a punch-out shape after the content it erases. Apply `.layerIsolation()`
+to the enclosing group to preserve anything behind it.
+
+```swift
+ZStack {
+  Circle().fill(Color.blue).frame(width: 36, height: 36)
+  Circle().fill(Color.white).frame(width: 12, height: 12)
+    .offset(x: 12, y: 12).blendMode(.destinationOut)
+}
+.layerIsolation()
+```
+
+Use `.destinationIn` to keep only the covered destination and `.plusLighter`
+to add premultiplied colors. A positive `.brightness` lightens the result
+without changing coverage. A shadow on a custom shape follows its painted alpha.
+
+### Window materials and display settings
+
+On a desktop scene, `.behindWindowMaterial(.hudWindow)` requests a native
+backdrop beneath the content. Use `@Environment(\.setBehindWindowMaterial)`
+to switch the open window to `.none`, `.hudWindow` or `.glass()`. The
+optional `BackdropMask` takes an ellipse in normalized coordinates. An
+opaque root background will cover the native effect.
+
+A scene's `.themeResolver` receives the color scheme and Increase Contrast flag.
+Compute your palette inside that closure to honor both when they change.
+The environment supplies `reducedMotion`, `reduceTransparency`,
+`increaseContrast`, `voiceOverEnabled` and `systemAccentColor`. Materials
+use opaque fills under Reduce Transparency. You can check the resulting
+foreground and background with `Color.contrastRatio(against:)`.
 
 ## Built-in expressive effects and custom shaders
 

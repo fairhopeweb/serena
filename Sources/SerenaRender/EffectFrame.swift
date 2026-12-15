@@ -32,7 +32,8 @@ public final class EffectUniforms: Sendable {
     guard values.count <= Self.capacity else { return false }
     let changed = block.withLock { state in
       var changed = state.count != values.count
-      for i in 0..<values.count {
+      var i = 0
+      while i < values.count {
         let value = values[i]
         if !changed {
           let previous = state.values[i]
@@ -43,6 +44,7 @@ public final class EffectUniforms: Sendable {
             || value.w.bitPattern != previous.w.bitPattern
         }
         state.values[i] = value
+        i += 1
       }
       state.count = values.count
       return changed
@@ -88,8 +90,10 @@ package final class EffectFrame: ExpressibleByArrayLiteral {
   package func visitTextures(
     in instances: Span<GPUInstance>, _ visit: (ExternalTextureID) throws(SerenaGPUError) -> Void
   ) throws(SerenaGPUError) {
-    for index in 0..<instances.count {
+    var index = 0
+    while index < instances.count {
       let instance = instances[index]
+      index += 1
       if let id = instance.externalTextureID {
         try visit(id)
       } else if instance.params.y == PrimitiveKind.effect.shaderValue,
@@ -145,19 +149,21 @@ package final class EffectFrame: ExpressibleByArrayLiteral {
     if isTail {
       while arena.count > end { _ = arena.removeLast() }
     }
-    for i in 0..<values.count {
+    var i = 0
+    while i < values.count {
       if offset + i < arena.count {
         arena[offset + i] = values[i]
       } else {
         arena.append(values[i])
       }
+      i += 1
     }
     payloads[index].bars3.x = Float(bitPattern: values.isEmpty ? 0 : UInt32(offset))
     payloads[index].bars3.y = Float(bitPattern: UInt32(values.count))
     return true
   }
 
-  /// Pairing only changes geometry. Preserve the slice validated at emission.
+  /// Preserve the validated arena slice when expanding a glass group.
   package func updateGlass(at index: Int, with payload: GPUEffectPayload) {
     precondition(payload.kind == .liquidGlass && payloads[index].kind == .liquidGlass)
     var record = payload

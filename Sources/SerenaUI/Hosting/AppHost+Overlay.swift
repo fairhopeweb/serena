@@ -104,6 +104,8 @@ extension LoweringSession {
     if f.contains(.layerBlur) { descriptor.visual.layerBlurSigma = overlay.visual.layerBlurSigma }
     if f.contains(.clipToBounds) { descriptor.visual.clipToBounds = overlay.visual.clipToBounds }
     if f.contains(.clipFade) { descriptor.visual.clipFade = overlay.visual.clipFade }
+    if f.contains(.blendMode) { descriptor.visual.blendMode = overlay.visual.blendMode }
+    if f.contains(.brightness) { descriptor.visual.brightness = overlay.visual.brightness }
     if f.contains(.layerIsolation) {
       descriptor.visual.layerIsolation = overlay.visual.layerIsolation
     }

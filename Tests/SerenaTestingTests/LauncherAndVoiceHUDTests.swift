@@ -100,7 +100,7 @@ struct LauncherAndVoiceHUDTests {
 
     let initialPayloads = await host.pipeline.lastEffectPayloads
     let pairedGlass = initialPayloads.filter {
-      $0.kind == .liquidGlass && $0.siblingRect.z > 0.0 && $0.params.y > 0.0
+      $0.kind == .liquidGlass && $0.arenaCount == 6 && $0.params.y > 0.0
     }
     #expect(pairedGlass.count == 1, "GlassEffectContainer must emit smin smooth-union payload")
     #expect(initialPayloads.contains { $0.kind == .audioBars })

@@ -3,43 +3,43 @@ internal import SerenaRuntime
 
 /// Adaptive Bézier flattening shared by filling, stroking and path bounds.
 internal enum PathTessellator {
-  internal struct FlattenedSubpath {
+  internal struct FlattenedSubpath: Equatable, Sendable {
     var points: [SIMD2<Float>]
     var isClosed: Bool
   }
 
-  private static let flatnessTolerance: Float = 0.35
-  private static let maxCurveDepth = 8
-  private static let maxPointsPerSubpath = 4_096
-  private static let maxFillPoints = 16_384
+  static func tolerance(at scale: Float) -> Float {
+    0.075 / (scale.isFinite ? max(scale, 1) : 1)
+  }
+  private static let maxCurveDepth = 12
+  static let maxPointsPerSubpath = 4_096
+  static let maxFillPoints = 16_384
 
   internal static func tessellate(
     elements: [Path.Element],
     fill: Color,
     stroke: Color,
     lineWidth: Float,
-    style: FillStyle = FillStyle()
+    style: FillStyle = FillStyle(), scale: Float = 1
   ) -> [CanvasPrimitive] {
     guard !elements.isEmpty else { return [] }
-    let subpaths = flatten(elements, forFill: fill.alpha > 0)
+    let subpaths = flatten(elements, forFill: true, scale: scale)
     var out: [CanvasPrimitive] = []
     if fill.alpha > 0 {
       out = PathFill.triangles(subpaths, style: style, color: fill)
     }
-    let safeWidth = (lineWidth.isFinite && lineWidth > 0) ? lineWidth : 0
-    if stroke.alpha > 0 && safeWidth > 0 {
-      // A fill budget failure must not discard a separately requested stroke.
-      let strokes = fill.alpha > 0 && subpaths.isEmpty ? flatten(elements) : subpaths
-      for subpath in strokes {
-        emitStroke(subpath, color: stroke, width: safeWidth, into: &out)
-      }
+    if stroke.alpha > 0 && lineWidth > 0 {
+      let style = StrokeStyle(lineWidth: lineWidth)
+      let polygons = PathStroke.outline(subpaths, style: style, scale: scale)
+      out += PathFill.triangles(polygons, style: .winding, color: stroke)
     }
     return out
   }
 
   internal static func flatten(
-    _ elements: [Path.Element], forFill: Bool = false
+    _ elements: [Path.Element], forFill: Bool = false, scale: Float = 1
   ) -> [FlattenedSubpath] {
+    let tolerance = tolerance(at: scale)
     if forFill && elements.count > 2 * maxFillPoints { return [] }
     var committedCount = 0
     var result: [FlattenedSubpath] = []
@@ -73,14 +73,15 @@ internal enum PathTessellator {
         guard let start = current.last,
           end.x.isFinite && end.y.isFinite && control.x.isFinite && control.y.isFinite
         else { continue }
-        flattenQuad(p0: start, c: control, p1: end, depth: 0, into: &current)
+        flattenQuad(p0: start, c: control, p1: end, depth: 0, tolerance: tolerance, into: &current)
       case .curve(let end, let c1, let c2):
         guard let start = current.last,
           end.x.isFinite && end.y.isFinite,
           c1.x.isFinite && c1.y.isFinite,
           c2.x.isFinite && c2.y.isFinite
         else { continue }
-        flattenCubic(p0: start, c1: c1, c2: c2, p1: end, depth: 0, into: &current)
+        flattenCubic(
+          p0: start, c1: c1, c2: c2, p1: end, depth: 0, tolerance: tolerance, into: &current)
       case .closeSubpath:
         restart = current.first
         commitCurrent(closed: true)
@@ -100,7 +101,7 @@ internal enum PathTessellator {
     guard pts.count <= maxPointsPerSubpath else { return }
     if let last = pts.last {
       let d = p - last
-      if (d.x * d.x + d.y * d.y) < 1e-8 { return }
+      if (d.x * d.x + d.y * d.y) < 1e-12 { return }
     }
     guard p.x.isFinite && p.y.isFinite else { return }
     pts.append(p)
@@ -110,14 +111,14 @@ internal enum PathTessellator {
     p0: SIMD2<Float>,
     c: SIMD2<Float>,
     p1: SIMD2<Float>,
-    depth: Int,
+    depth: Int, tolerance: Float,
     into pts: inout [SIMD2<Float>]
   ) {
     guard pts.count <= maxPointsPerSubpath else { return }
     let midChord = (p0 + p1) * 0.5
     let dev = c - midChord
     let distSq = dev.x * dev.x + dev.y * dev.y
-    let limit = flatnessTolerance * 2.0
+    let limit = tolerance * 2.0
     if depth >= maxCurveDepth || distSq <= limit * limit {
       appendPoint(p1, into: &pts)
       return
@@ -125,8 +126,8 @@ internal enum PathTessellator {
     let q0 = (p0 + c) * 0.5
     let q1 = (c + p1) * 0.5
     let mid = (q0 + q1) * 0.5
-    flattenQuad(p0: p0, c: q0, p1: mid, depth: depth + 1, into: &pts)
-    flattenQuad(p0: mid, c: q1, p1: p1, depth: depth + 1, into: &pts)
+    flattenQuad(p0: p0, c: q0, p1: mid, depth: depth + 1, tolerance: tolerance, into: &pts)
+    flattenQuad(p0: mid, c: q1, p1: p1, depth: depth + 1, tolerance: tolerance, into: &pts)
   }
 
   private static func flattenCubic(
@@ -134,14 +135,14 @@ internal enum PathTessellator {
     c1: SIMD2<Float>,
     c2: SIMD2<Float>,
     p1: SIMD2<Float>,
-    depth: Int,
+    depth: Int, tolerance: Float,
     into pts: inout [SIMD2<Float>]
   ) {
     guard pts.count <= maxPointsPerSubpath else { return }
     let d1 = 3.0 * c1 - 2.0 * p0 - p1
     let d2 = 3.0 * c2 - p0 - 2.0 * p1
     let maxDevSq = max(d1.x * d1.x + d1.y * d1.y, d2.x * d2.x + d2.y * d2.y)
-    let limit = 6.0 * flatnessTolerance
+    let limit = 4.0 * tolerance
     if depth >= maxCurveDepth || maxDevSq <= limit * limit {
       appendPoint(p1, into: &pts)
       return
@@ -152,26 +153,10 @@ internal enum PathTessellator {
     let q0 = (m01 + m12) * 0.5
     let q1 = (m12 + m23) * 0.5
     let mid = (q0 + q1) * 0.5
-    flattenCubic(p0: p0, c1: m01, c2: q0, p1: mid, depth: depth + 1, into: &pts)
-    flattenCubic(p0: mid, c1: q1, c2: m23, p1: p1, depth: depth + 1, into: &pts)
+    flattenCubic(
+      p0: p0, c1: m01, c2: q0, p1: mid, depth: depth + 1, tolerance: tolerance, into: &pts)
+    flattenCubic(
+      p0: mid, c1: q1, c2: m23, p1: p1, depth: depth + 1, tolerance: tolerance, into: &pts)
   }
 
-  private static func emitStroke(
-    _ subpath: FlattenedSubpath,
-    color: Color,
-    width: Float,
-    into out: inout [CanvasPrimitive]
-  ) {
-    let pts = subpath.points
-    guard pts.count >= 2 else { return }
-    for i in 0..<(pts.count - 1) {
-      out.append(.line(from: pts[i], to: pts[i + 1], width: width, color: color))
-    }
-    if subpath.isClosed, let first = pts.first, let last = pts.last {
-      let d = first - last
-      if (d.x * d.x + d.y * d.y) > 1e-8 {
-        out.append(.line(from: last, to: first, width: width, color: color))
-      }
-    }
-  }
 }

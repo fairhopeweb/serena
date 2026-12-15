@@ -50,7 +50,7 @@ struct ExpressiveEffectsUITests {
 
     let payloads0 = await host.pipeline.lastEffectPayloads
     let paired = payloads0.filter {
-      $0.kind == .liquidGlass && $0.siblingRect.z > 0.0 && $0.params.y > 0.0
+      $0.kind == .liquidGlass && $0.arenaCount == 6 && $0.params.y > 0.0
     }
     #expect(paired.count == 1)
     #expect(paired[0].params.y >= 16.0)
@@ -185,7 +185,7 @@ struct ExpressiveEffectsUITests {
     _ = try await host.pipeline.renderFrame(at: 0.016)
     let payloads = await host.pipeline.lastEffectPayloads
     #expect(payloads.count == 1)
-    #expect(payloads[0].siblingRect.z > 0.0)
+    #expect(payloads[0].arenaCount == 6)
     #expect(payloads[0].params.z > 0.8 && payloads[0].params.z <= 1.0)
   }
 }

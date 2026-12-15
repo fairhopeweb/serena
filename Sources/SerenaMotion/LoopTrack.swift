@@ -11,6 +11,8 @@ public enum LoopProperty: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable 
   case offsetX = 5
   case offsetY = 6
   case blur = 7
+  /// Additive dash offset, in local points, for every dashed stroke in the leaf.
+  case lineDashPhase = 8
 }
 
 /// Periodic waveform shape evaluated by `LoopSpec`.
@@ -150,7 +152,7 @@ public struct LoopSpec: BitwiseCopyable, Sendable, Equatable, Hashable {
       return max(from, to)
     case .scale, .scaleX, .scaleY:
       return 1.0
-    case .rotation, .offsetX, .offsetY, .blur:
+    case .rotation, .offsetX, .offsetY, .blur, .lineDashPhase:
       return 0.0
     }
   }

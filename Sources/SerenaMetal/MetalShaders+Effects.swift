@@ -1,7 +1,7 @@
 extension MetalShaders {
-  /// Metal Shading Language (MSL) shader suite for `PrimitiveKind.effect` covering all 6 built-in
+  /// Metal Shading Language (MSL) shader suite for `PrimitiveKind.effect` covering built-in
   /// effects (`meshGradient`, `glow`, `pulse`, `grain`, `shimmer`, `liquidGlass` with polynomial
-  /// `smin` smooth union, and `audioBars`) plus custom `ShaderEffect`/`LayerEffect` template.
+  /// smooth union, metaballs, and audio bars).
   static var effectsMSL: String {
     "\(effectsCoreMSL)\n\(effectsGlassAndEntryMSL)"
   }
@@ -15,6 +15,7 @@ extension MetalShaders {
     constant uint EFFECT_LIQUID_GLASS = 5u;
     constant uint EFFECT_AUDIO_BARS = 6u;
     constant uint EFFECT_CUSTOM = 7u;
+    constant uint EFFECT_METABALL = 8u;
 
     struct EffectPassUniform {
       float4 viewport_time;
@@ -36,8 +37,8 @@ extension MetalShaders {
       float4 color1;
       float4 color2;
       float4 color3;
-      float4 sibling_rect;
-      float4 sibling_radii;
+      float4 shadow_color;
+      float4 shadow_params;
       float4 bars0;
       float4 bars1;
       float4 bars2;
@@ -63,11 +64,6 @@ extension MetalShaders {
         && r.z > 0.0f && r.w > 0.0f;
     }
 
-    inline bool eff_valid_sibling(constant GPUEffectPayload &payload) {
-      return eff_valid_rect(payload.sibling_rect)
-        && isfinite(payload.params.y) && payload.params.y > 0.0f && payload.params.y < 1e20f;
-    }
-
     inline float4 eff_draw_bounds(constant GPUEffectPayload &payload) {
       float4 r = payload.rect;
       if (!eff_valid_rect(r)) { return float4(0.0f); }
@@ -75,14 +71,17 @@ extension MetalShaders {
       float min_y = r.y;
       float max_x = r.x + r.z;
       float max_y = r.y + r.w;
-      if (payload.header.x == EFFECT_LIQUID_GLASS && eff_valid_sibling(payload)) {
-        min_x = min(min_x, payload.sibling_rect.x);
-        min_y = min(min_y, payload.sibling_rect.y);
-        max_x = max(max_x, payload.sibling_rect.x + payload.sibling_rect.z);
-        max_y = max(max_y, payload.sibling_rect.y + payload.sibling_rect.w);
-      }
       float rad = clamp(payload.timing.z, 0.0f, 256.0f);
       float pad = 1.5f;
+      if (payload.header.x == EFFECT_LIQUID_GLASS) {
+        if (payload.params.y > 0 && payload.params.y < 1e20f) {
+          pad += min(payload.params.y, 4096.0f);
+        }
+        if (payload.shadow_color.a > 0) {
+          float4 u = payload.shadow_params;
+          pad += 3.0f * u.z + max(abs(u.x), abs(u.y));
+        }
+      }
       if (payload.header.x == EFFECT_GLOW) {
         pad = rad * 3.0f + 2.0f;
       } else if (payload.header.x == EFFECT_PULSE) {
@@ -112,19 +111,37 @@ extension MetalShaders {
       return o;
     }
 
-    inline float2 eff_glass_sdf(float2 pt, constant GPUEffectPayload &payload) {
-      float2 h1 = payload.rect.zw * 0.5f;
-      float d1 = sd_rounded(pt - (payload.rect.xy + h1), h1, payload.radii);
-      if (eff_valid_sibling(payload)) {
-        float2 h2 = payload.sibling_rect.zw * 0.5f;
-        float d2 = sd_rounded(
-          pt - (payload.sibling_rect.xy + h2), h2, payload.sibling_radii);
-        float k = min(payload.params.y, 4096.0f);
-        float h = clamp(0.5f + 0.5f * (d2 - d1) / k, 0.0f, 1.0f);
-        float d = mix(d2, d1, h) - k * h * (1.0f - h);
-        return float2(d, h);
+    struct GlassSurface {
+      float d;
+      float4 tint;
+    };
+
+    inline GlassSurface eff_glass_sdf(
+      float2 pt, constant GPUEffectPayload &payload, device const float4 *cells
+    ) {
+      uint count = min(as_type<uint>(payload.bars3.y) / 3u, 8u);
+      if (count == 0u) {
+        float2 h = payload.rect.zw * 0.5f;
+        float d = sd_rounded(pt - (payload.rect.xy + h), h, payload.radii);
+        return GlassSurface{d, payload.color0};
       }
-      return float2(d1, 1.0f);
+      float k = (payload.params.y > 0 && payload.params.y < 1e20f)
+        ? min(payload.params.y, 4096.0f) : 0;
+      GlassSurface surface{0, payload.color0};
+      for (uint i = 0; i < count; ++i) {
+        float4 r = cells[3u * i];
+        float2 half_ext = r.zw * 0.5f;
+        float d = sd_rounded(pt - (r.xy + half_ext), half_ext, cells[3u * i + 1u]);
+        float4 tint = cells[3u * i + 2u];
+        if (i == 0 || k == 0) {
+          if (i == 0 || d < surface.d) { surface = GlassSurface{d, tint}; }
+        } else {
+          float h = clamp(0.5f + 0.5f * (d - surface.d) / k, 0.0f, 1.0f);
+          surface.d = d + (surface.d - d) * h - k * h * (1.0f - h);
+          surface.tint = mix(tint, surface.tint, h);
+        }
+      }
+      return surface;
     }
 
     inline float4 eff_sample_place(
@@ -292,19 +309,25 @@ extension MetalShaders {
       float4 place,
       texture2d<float> backdrop_tex,
       texture2d<float> blurred_tex,
-      sampler linear_smp
+      sampler linear_smp, device const float4 *cells
     ) {
-      float2 sdf_h = eff_glass_sdf(p, payload);
-      float d = sdf_h.x;
-      float blend_h = sdf_h.y;
+      GlassSurface surface = eff_glass_sdf(p, payload, cells);
+      float d = surface.d;
       float cov = clamp(0.5f - d, 0.0f, 1.0f);
-      if (cov <= 0.0f) { return float4(0.0f); }
+      float4 shadow = float4(0.0f);
+      if (payload.shadow_color.a > 0 && cov < 1) {
+        float4 u = payload.shadow_params;
+        float sd = eff_glass_sdf(p - u.xy, payload, cells).d;
+        float extent = max(2.0f * u.z, 0.5f);
+        shadow = payload.shadow_color * (smoothstep(-extent, extent, -sd) * (1.0f - cov));
+      }
+      if (cov <= 0.0f) { return shadow * opacity; }
 
       float eps = 0.75f;
-      float gx = eff_glass_sdf(p + float2(eps, 0.0f), payload).x
-        - eff_glass_sdf(p - float2(eps, 0.0f), payload).x;
-      float gy = eff_glass_sdf(p + float2(0.0f, eps), payload).x
-        - eff_glass_sdf(p - float2(0.0f, eps), payload).x;
+      float gx = eff_glass_sdf(p + float2(eps, 0.0f), payload, cells).d
+        - eff_glass_sdf(p - float2(eps, 0.0f), payload, cells).d;
+      float gy = eff_glass_sdf(p + float2(0.0f, eps), payload, cells).d
+        - eff_glass_sdf(p - float2(0.0f, eps), payload, cells).d;
       float glen = sqrt(gx * gx + gy * gy);
       float2 n = (glen > 1e-4f) ? float2(gx / glen, gy / glen) : float2(0.0f, -1.0f);
 
@@ -332,9 +355,7 @@ extension MetalShaders {
         clamp(mix(sharp_g.a, blur_g.a, frost), 0.0f, 1.0f)
       );
 
-      float4 tint = (eff_valid_sibling(payload) && payload.color2.a > 0.001f)
-        ? mix(payload.color2, payload.color0, blend_h)
-        : payload.color0;
+      float4 tint = surface.tint;
       float3 base_rgb = tint.rgb + refracted.rgb * (1.0f - tint.a);
       float base_a = clamp(tint.a + refracted.a * (1.0f - tint.a), 0.0f, 1.0f);
 
@@ -343,7 +364,7 @@ extension MetalShaders {
       float3 v3 = float3(0.0f, 0.0f, 1.0f);
       float ndotv = clamp(n3.z, 0.0f, 1.0f);
       float fresnel = 0.04f + 0.96f * safe_pow(1.0f - ndotv, 4.0f);
-      float rim_band = exp(-abs(d + 0.75f) * 0.9f);
+      float rim_band = payload.color1.a > 0 ? exp(-abs(d + 0.75f) * 0.9f) : 0;
       float3 dir_light = normalize(float3(-0.45f, -0.75f, 0.48f));
       float3 dir_half = normalize(dir_light + v3);
       float dir_spec = safe_pow(max(dot(n3, dir_half), 0.0f), 28.0f) * (0.28f + 0.52f * slope);
@@ -354,13 +375,6 @@ extension MetalShaders {
         && payload.params.z >= 0.0f && payload.params.w >= 0.0f)
       {
         float4 ptr_box = payload.rect;
-        if (eff_valid_sibling(payload)) {
-          float ux0 = min(ptr_box.x, payload.sibling_rect.x);
-          float uy0 = min(ptr_box.y, payload.sibling_rect.y);
-          float ux1 = max(ptr_box.x + ptr_box.z, payload.sibling_rect.x + payload.sibling_rect.z);
-          float uy1 = max(ptr_box.y + ptr_box.w, payload.sibling_rect.y + payload.sibling_rect.w);
-          ptr_box = float4(ux0, uy0, ux1 - ux0, uy1 - uy0);
-        }
         float2 ptr_uv = float2(payload.params.z, payload.params.w);
         float2 ptr_px = ptr_box.xy + ptr_uv * ptr_box.zw;
         float2 to_ptr = ptr_px - p;
@@ -380,7 +394,7 @@ extension MetalShaders {
       float out_a = clamp(max(base_a, spec), 0.0f, 1.0f);
       float3 rgb = clamp(
         base_rgb + rim_col * spec * (1.0f - base_rgb * 0.35f), float3(0.0f), float3(out_a));
-      return float4(rgb, out_a) * (cov * opacity);
+      return (float4(rgb, out_a) * cov + shadow) * opacity;
     }
 
     inline float eff_fetch_bar(constant GPUEffectPayload &payload, int idx) {
@@ -427,6 +441,7 @@ extension MetalShaders {
       EffectOut v_in [[stage_in]],
       constant EffectPassUniform &pass_u [[buffer(0)]],
       constant GPUEffectPayload &payload [[buffer(1)]],
+      device const float4 *arena [[buffer(2)]],
       texture2d<float> backdrop_tex [[texture(0)]],
       texture2d<float> blurred_tex [[texture(1)]],
       sampler linear_smp [[sampler(0)]]
@@ -458,7 +473,11 @@ extension MetalShaders {
         col = eff_shimmer(payload, uv, shape_cov, opacity);
       } else if (kind == EFFECT_LIQUID_GLASS) {
         col = eff_liquid_glass(
-          payload, p, opacity, pass_u.backdrop_place, backdrop_tex, blurred_tex, linear_smp);
+          payload, p, opacity, pass_u.backdrop_place, backdrop_tex, blurred_tex, linear_smp,
+          arena + as_type<uint>(payload.bars3.x));
+      } else if (kind == EFFECT_METABALL && as_type<uint>(payload.bars3.y) >= 3u) {
+        GlassSurface surface = eff_glass_sdf(p, payload, arena + as_type<uint>(payload.bars3.x));
+        col = surface.tint * (shape_cov * opacity * clamp(0.5f - surface.d, 0.0f, 1.0f));
       } else if (kind == EFFECT_AUDIO_BARS) {
         col = eff_audio_bars(payload, p, shape_cov, opacity);
       } else if (shape_cov > 0.0f) {
@@ -476,63 +495,4 @@ extension MetalShaders {
     }
     """#
 
-  private static let effectInputsMSL = #"""
-    struct EffectInputs {
-      device const float4 *values;
-      uint count;
-      texture2d<float> auxiliary0;
-      texture2d<float> auxiliary1;
-      sampler linear_smp;
-    };
-
-    inline float4 effect_uniform(thread const EffectInputs &inputs, uint i) {
-      return i < inputs.count ? inputs.values[i] : float4(0.0f);
-    }
-
-    inline float4 effect_sample(thread const EffectInputs &inputs, uint slot, float2 uv) {
-      if (slot == 0u) { return inputs.auxiliary0.sample(inputs.linear_smp, uv, level(0)); }
-      if (slot == 1u) { return inputs.auxiliary1.sample(inputs.linear_smp, uv, level(0)); }
-      return float4(0.0f);
-    }
-    """#
-
-  /// Composes a standalone MSL library splicing a custom `eval_custom_effect` fragment function.
-  static func customEffectMSL(body: String) -> String {
-    let customEntry = #"""
-      fragment float4 effect_custom_fs(
-        EffectOut v_in [[stage_in]],
-        constant EffectPassUniform &pass_u [[buffer(0)]],
-        constant GPUEffectPayload &payload [[buffer(1)]],
-        device const float4 *arena [[buffer(2)]],
-        texture2d<float> auxiliary0 [[texture(2)]],
-        texture2d<float> auxiliary1 [[texture(3)]],
-        texture2d<float> backdrop_tex [[texture(0)]],
-        texture2d<float> blurred_tex [[texture(1)]],
-        sampler linear_smp [[sampler(0)]]
-      ) {
-        if (!eff_valid_rect(payload.rect)) { return float4(0.0f); }
-        float opacity = isfinite(payload.timing.w) ? clamp(payload.timing.w, 0.0f, 1.0f) : 0.0f;
-        if (opacity <= 0.0f) { return float4(0.0f); }
-        float2 p = v_in.pos.xy + pass_u.projection.xy;
-        float clip_cov = clip_alpha_stops(p, payload.clip, pass_u.fade, pass_u.flags.zw);
-        if (clip_cov <= 0.0f) { return float4(0.0f); }
-        float2 half_ext = payload.rect.zw * 0.5f;
-        float2 local = p - (payload.rect.xy + half_ext);
-        float2 uv = clamp((p - payload.rect.xy) / max(payload.rect.zw, float2(1e-4f)), 0.0f, 1.0f);
-        float d = sd_rounded(local, half_ext, payload.radii);
-        float shape_cov = clamp(0.5f - d, 0.0f, 1.0f);
-        if (shape_cov <= 0.0f) { return float4(0.0f); }
-        float4 bg = eff_sample_place(backdrop_tex, linear_smp, pass_u.backdrop_place, p);
-        float4 blur_bg = eff_sample_place(blurred_tex, linear_smp, pass_u.backdrop_place, p);
-        EffectInputs inputs = {
-          arena + as_type<uint>(payload.bars3.x), as_type<uint>(payload.bars3.y),
-          auxiliary0, auxiliary1, linear_smp
-        };
-        return eval_custom_effect(p, uv, payload, bg, blur_bg, inputs)
-          * (shape_cov * opacity * clip_cov);
-      }
-      """#
-    return [headerAndTypesMSL, clipMSL, effectsMSL, effectInputsMSL, body, customEntry]
-      .joined(separator: "\n")
-  }
 }

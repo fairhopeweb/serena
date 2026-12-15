@@ -157,35 +157,6 @@ extension DesktopWindowLoop {
     }
   }
 
-  private static func openAllHostsOnMainThread(
-    descriptors: [WindowSceneDescriptor],
-    usedIDs: inout Set<String>,
-    options: DesktopLaunchOptions,
-    hooks: DesktopLoopHooks,
-    windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)?
-  ) throws -> [OpenedHostEntry] {
-    var opened: [OpenedHostEntry] = []
-    opened.reserveCapacity(descriptors.count)
-    do {
-      for (index, descriptor) in descriptors.enumerated() {
-        let uniqueID = Self.allocateUniqueWindowID(descriptor.id, used: &usedIDs)
-        let host = try Self.openHostForDescriptor(
-          descriptor,
-          options: options,
-          scaleOverride: index == 0 ? hooks.initialScale : nil,
-          windowFactory: windowFactory
-        )
-        opened.append(OpenedHostEntry(descriptor: descriptor, windowID: uniqueID, host: host))
-      }
-      return opened
-    } catch {
-      for entry in opened.reversed() {
-        entry.host.close()
-      }
-      throw error
-    }
-  }
-
   internal static func prepareSingleWindowSlot(
     descriptor: WindowSceneDescriptor,
     windowID: String,
@@ -216,11 +187,15 @@ extension DesktopWindowLoop {
     let displayRefreshHz = pacer.maximumRefreshHz
     let shellServices = session.daemon.shellServices
     let hooks = session.hooks
+    let monitor = SystemDisplayMonitor.install(driver: host.videoDriverName) {
+      appChannel.pushEvents([$0])
+    }
     let (appState, isHardware) = MainThreadAwaiter.wait {
       await Self.startWindowAppState(
         descriptor: descriptor, width: width, height: height, safeAreaInsets: ws.safeAreaInsets,
         scale: ws.scaleFactor, preferNativeWebGPU: preferNativeWebGPU, clipboard: host.clipboard,
-        drops: drops,
+        drops: drops, displayOptions: monitor?.initial ?? .init(),
+        systemTheme: monitor.map { $0.theme ?? ws.theme }, wake: session.activeWakeProxy,
         openWindowAction: openWindowAction, panelController: panelController,
         togglePanelAction: togglePanelAction, globalShortcuts: globalShortcuts,
         displayRefreshHz: displayRefreshHz, shellServices: shellServices,
@@ -231,6 +206,7 @@ extension DesktopWindowLoop {
     }
     let surfaceDescriptor: NativeSurfaceDescriptor? =
       isHardware ? Self.swapchainSurface(host, nativeSurfaceReconciler) : nil
+    appState.backdrop.install(on: host)
     let a11yBridge = Self.makeAccessibilityBridge(
       enableAccessibility: session.options.enableAccessibility,
       driverFactory: session.accessKitDriverFactory,
@@ -243,7 +219,8 @@ extension DesktopWindowLoop {
       host: host, shellControls: shellControls, appChannel: appChannel, renderChannel: renderChannel
     )
     let context = DesktopWindowContext(
-      windowID: windowID, descriptor: descriptor, host: host, appState: appState,
+      displayMonitor: monitor, windowID: windowID, descriptor: descriptor, host: host,
+      appState: appState,
       shellControls: shellControls, appChannel: appChannel, renderChannel: renderChannel,
       a11yBridge: a11yBridge, nativeSurfaceReconciler: nativeSurfaceReconciler,
       controller: session.controller, statsStore: session.statsStore, options: session.options,

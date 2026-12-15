@@ -25,6 +25,7 @@ struct GPUFramePassTests {
       range: 0..<7, clear: true, instances: instances, effects: [draw, glass]
     ) { step in
       switch step {
+      case .layer: steps.append("dependent layer")
       case .draw(let range, let clear): steps.append("draw \(range) \(clear)")
       case .blur(let index): steps.append("blur \(index)")
       case .effect(let index, _): steps.append("effect \(index)")
@@ -178,7 +179,7 @@ struct GPUFramePassTests {
       : .cached(rect: rect, targetID: UInt64(index), cache: nil)
     return PlannedLayerScope(
       index: index, beginIndex: begin, endIndex: end, parentIndex: nil, depth: depth,
-      disposition: disposition, blurSigma: 0, isAdditive: false, isTurned: false
+      disposition: disposition, blurSigma: 0, blendMode: .normal, isTurned: false
     )
   }
 }

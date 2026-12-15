@@ -1,4 +1,5 @@
 internal import SerenaA11y
+internal import SerenaCore
 internal import SerenaHost
 internal import SerenaHostSPI
 internal import SerenaLayout
@@ -170,6 +171,9 @@ extension DesktopWindowLoop {
         titlebarStyle: descriptor.titlebarStyle,
         decorations: descriptor.decorations,
         transparent: descriptor.transparent,
+        behindWindowMaterial: descriptor.behindWindowMaterial,
+        backdropMask: descriptor.backdropMask,
+        themeResolver: descriptor.themeResolver,
         autoOpenOnLaunch: descriptor.autoOpenOnLaunch,
         isGroup: descriptor.isGroup,
         presentMode: overridePresentMode ?? descriptor.presentMode,
@@ -239,6 +243,62 @@ extension DesktopWindowLoop {
     )
   }
 
+  internal static func openAllHostsOnMainThread(
+    descriptors: [WindowSceneDescriptor],
+    usedIDs: inout Set<String>,
+    options: DesktopLaunchOptions,
+    hooks: DesktopLoopHooks,
+    windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)?
+  ) throws -> [OpenedHostEntry] {
+    var opened: [OpenedHostEntry] = []
+    opened.reserveCapacity(descriptors.count)
+    do {
+      for (index, descriptor) in descriptors.enumerated() {
+        let uniqueID = Self.allocateUniqueWindowID(descriptor.id, used: &usedIDs)
+        let host = try Self.openHostForDescriptor(
+          descriptor,
+          options: options,
+          scaleOverride: index == 0 ? hooks.initialScale : nil,
+          windowFactory: windowFactory
+        )
+        opened.append(OpenedHostEntry(descriptor: descriptor, windowID: uniqueID, host: host))
+      }
+      return opened
+    } catch {
+      for entry in opened.reversed() {
+        entry.host.close()
+      }
+      throw error
+    }
+  }
+
+  /// SDL window properties are borrowed on Thread 0 even for software-rendered windows.
+  /// A Cocoa window already has its parent handle and needs no Metal layer for embedding.
+  internal static func surfaceHost(
+    for host: any LiveWindowHost, session: SessionState
+  ) -> NativeSurfaceReconciler {
+    let descriptor: NativeSurfaceDescriptor?
+    #if os(Linux) || os(Windows)
+      switch host.videoDriverName {
+      case "x11", "wayland", "windows":
+        descriptor = extractNativeSurfaceOrNil(window: host)
+      default:
+        descriptor = nil
+      }
+    #else
+      descriptor = nil
+    #endif
+    return NativeSurfaceReconciler(
+      wakeHandle: session.activeWakeProxy, parentDescriptor: descriptor,
+      monitor: host.nativeSurfaceMonitor)
+  }
+
+  internal static func swapchainSurface(
+    _ host: any LiveWindowHost, _ reconciler: NativeSurfaceReconciler
+  ) -> NativeSurfaceDescriptor? {
+    reconciler.parentDescriptor ?? extractNativeSurfaceOrNil(window: host)
+  }
+
   /// Opens a single OS window host on Thread 0 forwarding all declared size, resizability,
   /// decoration, transparency, overlay panel, and titlebar chrome constraints from `descriptor`.
   internal static func openHostForDescriptor(
@@ -263,11 +323,6 @@ extension DesktopWindowLoop {
       let host = try windowFactory(windowConfig)
       if let overlaySpec = descriptor.overlaySpec {
         host.setOverlaySpec(overlaySpec)
-        if overlaySpec.behindWindowMaterial != .none {
-          host.setBehindWindowMaterial(
-            overlaySpec.behindWindowMaterial, cornerRadius: overlaySpec.cornerRadius
-          )
-        }
       }
       if !effectiveVisible {
         host.setVisible(false)
@@ -289,6 +344,11 @@ extension DesktopWindowLoop {
     return sdlHost
   }
 
+}
+
+// MARK: - Dynamic window requests
+
+extension DesktopWindowLoop {
   /// Resolves the declared `WindowSceneDescriptor` matching an `@Environment(\.openWindow)` call.
   internal static func resolveOpenWindowDescriptor(
     for request: PendingOpenWindowRequest,

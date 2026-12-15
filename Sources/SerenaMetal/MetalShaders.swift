@@ -8,8 +8,7 @@ package enum MetalShaders {
   }
 
   /// Single unified MSL source compiled once per process and specialized via Metal function
-  /// constants (`PINNED_KIND`, `USE_OUTLINE_TEX`, `OUTLINE_SUBPIXEL`, `BLUR_MODE`,
-  /// `BLUR_ADDITIVE`).
+  /// constants (`PINNED_KIND`, `USE_OUTLINE_TEX`, `OUTLINE_SUBPIXEL`, `BLUR_MODE`).
   package static let unifiedMSLSource: String = [
     headerAndTypesMSL,
     clipMSL,
@@ -28,7 +27,6 @@ package enum MetalShaders {
     constant bool USE_OUTLINE_TEX [[function_constant(1)]];
     constant bool OUTLINE_SUBPIXEL [[function_constant(2)]];
     constant uint BLUR_MODE [[function_constant(3)]];
-    constant bool BLUR_ADDITIVE [[function_constant(4)]];
 
     constant float KIND_RECT = 0.0f;
     constant float KIND_SHADOW = 1.0f;
@@ -293,4 +291,66 @@ package enum MetalShaders {
       return clip_alpha_stops(p, c, packed, float2(0.0f));
     }
     """#
+}
+
+extension MetalShaders {
+  private static let effectInputsMSL = #"""
+    struct EffectInputs {
+      device const float4 *values;
+      uint count;
+      texture2d<float> auxiliary0;
+      texture2d<float> auxiliary1;
+      sampler linear_smp;
+    };
+
+    inline float4 effect_uniform(thread const EffectInputs &inputs, uint i) {
+      return i < inputs.count ? inputs.values[i] : float4(0.0f);
+    }
+
+    inline float4 effect_sample(thread const EffectInputs &inputs, uint slot, float2 uv) {
+      if (slot == 0u) { return inputs.auxiliary0.sample(inputs.linear_smp, uv, level(0)); }
+      if (slot == 1u) { return inputs.auxiliary1.sample(inputs.linear_smp, uv, level(0)); }
+      return float4(0.0f);
+    }
+    """#
+
+  /// Composes a standalone MSL library splicing a custom `eval_custom_effect` fragment function.
+  static func customEffectMSL(body: String) -> String {
+    let customEntry = #"""
+      fragment float4 effect_custom_fs(
+        EffectOut v_in [[stage_in]],
+        constant EffectPassUniform &pass_u [[buffer(0)]],
+        constant GPUEffectPayload &payload [[buffer(1)]],
+        device const float4 *arena [[buffer(2)]],
+        texture2d<float> auxiliary0 [[texture(2)]],
+        texture2d<float> auxiliary1 [[texture(3)]],
+        texture2d<float> backdrop_tex [[texture(0)]],
+        texture2d<float> blurred_tex [[texture(1)]],
+        sampler linear_smp [[sampler(0)]]
+      ) {
+        if (!eff_valid_rect(payload.rect)) { return float4(0.0f); }
+        float opacity = isfinite(payload.timing.w) ? clamp(payload.timing.w, 0.0f, 1.0f) : 0.0f;
+        if (opacity <= 0.0f) { return float4(0.0f); }
+        float2 p = v_in.pos.xy + pass_u.projection.xy;
+        float clip_cov = clip_alpha_stops(p, payload.clip, pass_u.fade, pass_u.flags.zw);
+        if (clip_cov <= 0.0f) { return float4(0.0f); }
+        float2 half_ext = payload.rect.zw * 0.5f;
+        float2 local = p - (payload.rect.xy + half_ext);
+        float2 uv = clamp((p - payload.rect.xy) / max(payload.rect.zw, float2(1e-4f)), 0.0f, 1.0f);
+        float d = sd_rounded(local, half_ext, payload.radii);
+        float shape_cov = clamp(0.5f - d, 0.0f, 1.0f);
+        if (shape_cov <= 0.0f) { return float4(0.0f); }
+        float4 bg = eff_sample_place(backdrop_tex, linear_smp, pass_u.backdrop_place, p);
+        float4 blur_bg = eff_sample_place(blurred_tex, linear_smp, pass_u.backdrop_place, p);
+        EffectInputs inputs = {
+          arena + as_type<uint>(payload.bars3.x), as_type<uint>(payload.bars3.y),
+          auxiliary0, auxiliary1, linear_smp
+        };
+        return eval_custom_effect(p, uv, payload, bg, blur_bg, inputs)
+          * (shape_cov * opacity * clip_cov);
+      }
+      """#
+    return [headerAndTypesMSL, clipMSL, effectsMSL, effectInputsMSL, body, customEntry]
+      .joined(separator: "\n")
+  }
 }

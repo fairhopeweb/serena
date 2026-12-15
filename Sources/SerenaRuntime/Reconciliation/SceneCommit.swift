@@ -133,6 +133,7 @@ package struct NumericTextTransitionPayload: Sendable {
 /// Cold payload fields boxed via `Cold<PresentedNodePayloadCold>` so static nodes avoid paying
 /// inline storage for mask children, images, canvas dictionaries, transitions, or scroll specs.
 internal struct PresentedNodePayloadCold: Sendable {
+  internal var canvasTransition: CanvasTransition?
   internal var maskChildIDs: [NodeID] = []
   internal var resolvedImage: ResolvedNodeImage? = nil
   internal var textTransition: NumericTextTransitionPayload? = nil
@@ -160,7 +161,7 @@ package struct PresentedNodePayload: Sendable {
   package let layoutRect: LayoutRect
   /// Padding + border offset (in logical points) from the node's border box to its text origin.
   package let contentInsetOrigin: SIMD2<Float>
-  package let visual: NodeVisual
+  package internal(set) var visual: NodeVisual
   /// Shared immutable glyph/decoration buffer emitted relative to `(0, 0)` in device pixels.
   package var sharedTextInstances: SharedGlyphInstances
   package let provenance: SourceProvenance
@@ -354,6 +355,8 @@ package struct PresentedNodePayload: Sendable {
 /// image atlas snapshots, commit kind, and paint-order hit entries.
 package struct SceneCommit: ~Copyable, Sendable {
   package var hasNativeChildren = false
+  package var surfaceTransparent: Bool?
+  package var reducedMotion: Bool?
   package let commitID: UInt64
   package let kind: CommitKind
   package let timestamp: Double

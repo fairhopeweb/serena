@@ -20,12 +20,28 @@
   /// Run as an isolated test process with SERENA_BROWSER_SPIKE=x11, wayland or windows.
   /// The host owns the OS thread throughout the test, including asynchronous native callbacks.
   @Suite("SDL native browser child windows", .serialized)
-  struct NativeBrowserSpikeTests {
+  struct NativeBrowserSpikeTests: Sendable {
     @Test(
       "Load, evaluate, switch, clip and close the last native child",
       .enabled(if: SerenaConfiguration.environmentVariable("SERENA_BROWSER_SPIKE") != nil)
     )
-    func liveBrowser() throws {
+    func liveBrowser() async throws {
+      #if os(Windows)
+        // Swift Testing can run on an MTA worker. The SDL window and WebView2 need a shared
+        // STA thread for the entire event loop, including native child destruction.
+        let outcome: Result<Void, any Error>? = await withCheckedContinuation { done in
+          let owner = NativeWorker(name: "serena.browser") {
+            done.resume(returning: Result { try self.runBrowser() })
+          }
+          if owner == nil { done.resume(returning: nil) }
+        }
+        try #require(outcome).get()
+      #else
+        try runBrowser()
+      #endif
+    }
+
+    private func runBrowser() throws {
       let backend = try #require(SerenaConfiguration.environmentVariable("SERENA_BROWSER_SPIKE"))
       WebView.installPlatformIntegration()
       let host = try SDL3WindowHost(visible: true, videoDriverOverride: backend)

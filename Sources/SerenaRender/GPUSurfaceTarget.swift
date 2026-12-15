@@ -9,6 +9,8 @@ package protocol GPUSurfaceHandle: AnyObject {
   var transparent: Bool { get }
   var lifecycle: SurfaceLifecycleMachine.State { get set }
 
+  func setTransparent(_ enabled: Bool, presentMode: SurfacePresentMode) throws(SerenaGPUError)
+
   func configure(
     width: Int,
     height: Int,
@@ -18,6 +20,12 @@ package protocol GPUSurfaceHandle: AnyObject {
 }
 
 extension GPUSurfaceHandle {
+  package func setTransparent(
+    _ enabled: Bool, presentMode: SurfacePresentMode
+  ) throws(SerenaGPUError) {
+    try configure(width: width, height: height, presentMode: presentMode, transparent: enabled)
+  }
+
   package var suboptimalPresentedSize: SIMD2<Int> { SIMD2(width, height) }
 
   /// Direct surface users and the backend share one commit point, including acquisition errors.
@@ -87,6 +95,12 @@ package struct GPUSurfaceTarget: ~Copyable {
     )
     self.presentMode = presentMode
     self.transparent = resolvedTransparent
+  }
+
+  package mutating func setTransparent(_ enabled: Bool) throws(SerenaGPUError) {
+    guard transparent != enabled else { return }
+    try handle.setTransparent(enabled, presentMode: presentMode)
+    transparent = enabled
   }
 
   package mutating func resize(width: Int, height: Int) throws(SerenaGPUError) {

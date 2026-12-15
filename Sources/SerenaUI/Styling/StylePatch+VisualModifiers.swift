@@ -1,6 +1,7 @@
 public import SerenaCore
 public import SerenaHostSPI
 private import SerenaLayout
+public import SerenaRender
 public import SerenaRuntime
 
 extension View {
@@ -74,7 +75,7 @@ extension View {
     }
   }
 
-  /// Adds an analytic drop shadow around this view's bounds.
+  /// Shadows the alpha of paths and isolated layers. Rounded boxes use an analytic shadow.
   public func shadow(
     color: Color = Color.black.opacity(0.33),
     radius: Float,
@@ -157,6 +158,22 @@ extension View {
     left: Float = 0
   ) -> StyledView {
     clipFade(SIMD4(top, right, bottom, left))
+  }
+
+  /// Composites this view and its descendants into the enclosing layer.
+  public func blendMode(_ mode: LayerBlendMode) -> StyledView {
+    updatingStyle { patch in
+      patch.visual.blendMode = mode
+      patch.assigned.insert(.blendMode)
+    }
+  }
+
+  /// Adds a signed offset in linear color space, preserving the source alpha.
+  public func brightness(_ amount: Float) -> StyledView {
+    updatingStyle { patch in
+      patch.visual.brightness = amount
+      patch.assigned.insert(.brightness)
+    }
   }
 
   public func layerIsolation(_ isolated: Bool = true) -> StyledView {

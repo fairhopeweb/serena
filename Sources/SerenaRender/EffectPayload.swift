@@ -11,6 +11,7 @@ package enum EffectKind: UInt32, BitwiseCopyable, Sendable, Equatable, Hashable 
   case liquidGlass = 5
   case audioBars = 6
   case custom = 7
+  case metaball = 8
 }
 
 /// Execution phase controlling whether a `PrimitiveKind.effect` requires a backdrop capture.
@@ -68,10 +69,10 @@ package struct GPUEffectPayload: BitwiseCopyable, Sendable, Equatable {
   package var color2: SIMD4<Float>
   /// Quaternary premultiplied linear RGBA color.
   package var color3: SIMD4<Float>
-  /// Optional paired sibling rect `[x, y, w, h]` for `GlassEffectContainer` `smin` smooth union.
-  package var siblingRect: SIMD4<Float>
-  /// Optional paired sibling corner radii `[tl, tr, br, bl]`.
-  package var siblingRadii: SIMD4<Float>
+  /// Premultiplied color of the glass union shadow.
+  package var shadowColor: SIMD4<Float>
+  /// Glass shadow offset in pixels, sigma and reserved lane.
+  package var shadowParams: SIMD4<Float>
   /// Audio waveform bar levels `0...3` in `[0, 1]`.
   package var bars0: SIMD4<Float>
   /// Audio waveform bar levels `4...7` in `[0, 1]`.
@@ -99,8 +100,8 @@ package struct GPUEffectPayload: BitwiseCopyable, Sendable, Equatable {
     color1: SIMD4<Float> = .zero,
     color2: SIMD4<Float> = .zero,
     color3: SIMD4<Float> = .zero,
-    siblingRect: SIMD4<Float> = .zero,
-    siblingRadii: SIMD4<Float> = .zero,
+    shadowColor: SIMD4<Float> = .zero,
+    shadowParams: SIMD4<Float> = .zero,
     bars0: SIMD4<Float> = .zero,
     bars1: SIMD4<Float> = .zero,
     bars2: SIMD4<Float> = .zero,
@@ -116,8 +117,8 @@ package struct GPUEffectPayload: BitwiseCopyable, Sendable, Equatable {
     self.color1 = color1
     self.color2 = color2
     self.color3 = color3
-    self.siblingRect = siblingRect
-    self.siblingRadii = siblingRadii
+    self.shadowColor = shadowColor
+    self.shadowParams = shadowParams
     self.bars0 = bars0
     self.bars1 = bars1
     self.bars2 = bars2
@@ -154,6 +155,11 @@ package struct GPUEffectPayload: BitwiseCopyable, Sendable, Equatable {
   package var drawOutset: Float {
     let rawR = timing.z.isFinite ? min(max(timing.z, 0.0), 256.0) : 0.0
     switch kind {
+    case .liquidGlass:
+      let smooth = params.y > 0 && params.y < 1e20 ? min(params.y, 4096) : 0
+      let shadow =
+        shadowColor.w > 0 ? shadowParams.z * 3 + max(abs(shadowParams.x), abs(shadowParams.y)) : 0
+      return smooth + shadow + 1.5
     case .glow:
       return rawR * 3.0 + 2.0
     case .pulse:
@@ -164,7 +170,7 @@ package struct GPUEffectPayload: BitwiseCopyable, Sendable, Equatable {
   }
 
   /// World-space pixel bounding box `[x, y, width, height]` covering this effect (including glow
-  /// halos or paired `liquidGlass` smooth-union siblings).
+  /// halos or grouped `liquidGlass` smooth-union siblings).
   @inlinable
   package var drawBounds: SIMD4<Float> {
     guard rect.x.isFinite && rect.y.isFinite && rect.z.isFinite && rect.w.isFinite,
@@ -172,25 +178,8 @@ package struct GPUEffectPayload: BitwiseCopyable, Sendable, Equatable {
     else {
       return .zero
     }
-    var minX = rect.x
-    var minY = rect.y
-    var maxX = rect.x + rect.z
-    var maxY = rect.y + rect.w
-    if kind == .liquidGlass,
-      siblingRect.x.isFinite && siblingRect.y.isFinite
-        && siblingRect.z.isFinite && siblingRect.w.isFinite,
-      siblingRect.z > 0.0 && siblingRect.w > 0.0,
-      params.y.isFinite && params.y > 0.0 && params.y < 1e20
-    {
-      minX = min(minX, siblingRect.x)
-      minY = min(minY, siblingRect.y)
-      maxX = max(maxX, siblingRect.x + siblingRect.z)
-      maxY = max(maxY, siblingRect.y + siblingRect.w)
-    }
     let pad = drawOutset
-    let ox = minX - pad
-    let oy = minY - pad
-    return SIMD4(ox, oy, max((maxX + pad) - ox, 0.0), max((maxY + pad) - oy, 0.0))
+    return SIMD4(rect.x - pad, rect.y - pad, rect.z + 2 * pad, rect.w + 2 * pad)
   }
 
   /// Clamped integer backdrop capture rectangle `(x0, y0, width, height)` in target-local pixels
@@ -265,18 +254,24 @@ package struct EffectPassUniform: BitwiseCopyable, Sendable, Equatable {
 }
 
 extension GPUInstance {
+  /// An effect emitted first inside an isolated layer can sample its parent's pixels.
+  package var samplesParentBackdrop: Bool {
+    params.y == PrimitiveKind.effect.shaderValue && fill.x == 1
+  }
+
   /// Encodes a `PrimitiveKind.effect` draw record referencing `payloadIndex` in `effects`.
   @inlinable
   package static func effect(
     payloadIndex: Int,
     payload: GPUEffectPayload,
+    samplesParentBackdrop: Bool = false,
     fade: SIMD4<UInt32> = .zero
   ) -> GPUInstance {
     let opacity = payload.timing.w.isFinite ? min(max(payload.timing.w, 0.0), 1.0) : 1.0
     return GPUInstance(
       rect: payload.drawBounds,
       radii: payload.radii,
-      fill: SIMD4(0.0, 0.0, 0.0, opacity),
+      fill: SIMD4(samplesParentBackdrop ? 1 : 0, 0, 0, opacity),
       border: .zero,
       params: SIMD4(
         Float(max(payloadIndex, 0)),
