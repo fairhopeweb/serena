@@ -13,9 +13,10 @@ import Testing
 extension ColdStartArchiveTests {
   private func archiveFiles(_ context: MetalContext) throws -> [URL] {
     let path = try #require(context.startupMetrics.binaryArchivePath)
-    return try FileManager.default.contentsOfDirectory(
-      at: URL(fileURLWithPath: path), includingPropertiesForKeys: nil
-    )
+    let directory = URL(fileURLWithPath: path, isDirectory: true)
+    return try FileManager.default.contentsOfDirectory(atPath: path).map {
+      directory.appendingPathComponent($0)
+    }
   }
 
   @Test(
