@@ -79,9 +79,18 @@ public struct KeyEvent: Sendable, Equatable, Hashable {
   }
 }
 
+/// Lifecycle phase used when dispatching synthetic or continuous magnification/rotation gestures.
+@frozen
+public enum GestureInputPhase: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+  case began = 0
+  case changed = 1
+  case ended = 2
+  case cancelled = 3
+}
+
 /// Phase of a scroll gesture or discrete wheel tick.
 @frozen
-public enum ScrollPhase: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
+public enum ScrollInputPhase: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
   case began = 0
   case changed = 1
   case ended = 2
@@ -107,7 +116,7 @@ public enum ScrollMomentumPhase: UInt8, BitwiseCopyable, Sendable, Equatable, Ha
 public struct ScrollEvent: BitwiseCopyable, Sendable, Equatable, Hashable {
   public var position: SIMD2<Float>
   public var delta: SIMD2<Float>
-  public var phase: ScrollPhase
+  public var phase: ScrollInputPhase
   public var momentumPhase: ScrollMomentumPhase
   public var isPrecise: Bool
   public var hasNativePhases: Bool
@@ -118,7 +127,7 @@ public struct ScrollEvent: BitwiseCopyable, Sendable, Equatable, Hashable {
   public init(
     position: SIMD2<Float>,
     delta: SIMD2<Float>,
-    phase: ScrollPhase = .changed,
+    phase: ScrollInputPhase = .changed,
     momentumPhase: ScrollMomentumPhase = .none,
     isPrecise: Bool = true,
     hasNativePhases: Bool = false,

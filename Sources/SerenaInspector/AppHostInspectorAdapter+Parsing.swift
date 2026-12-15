@@ -387,7 +387,7 @@ extension InspectorAdapterCodec {
     }
   }
 
-  private static func parseScrollPhase(_ name: String?) throws -> ScrollPhase {
+  private static func parseScrollPhase(_ name: String?) throws -> ScrollInputPhase {
     guard let name else { return .changed }
     switch name.lowercased() {
     case "maybegin", "may-begin": return .mayBegin

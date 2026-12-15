@@ -9,7 +9,7 @@ internal enum SDL3ScrollMachine: PureStateMachine {
     fileprivate(set) var lastPreciseNS: UInt64?
     var hasContact: Bool { fingers.count >= 2 }
 
-    fileprivate mutating func prune(at time: UInt64) -> Effects<ScrollPhase> {
+    fileprivate mutating func prune(at time: UInt64) -> Effects<ScrollInputPhase> {
       guard time > 0, !fingers.isEmpty else { return .none }
       let wasActive = hasContact
       let timeout = SDL3EventTranslator.staleTouchFingerTimeoutNS
@@ -19,7 +19,7 @@ internal enum SDL3ScrollMachine: PureStateMachine {
       return wasActive && !hasContact ? .one(.cancelled) : .none
     }
 
-    fileprivate mutating func wheelPhase(delta: SIMD2<Float>, at time: UInt64) -> ScrollPhase {
+    fileprivate mutating func wheelPhase(delta: SIMD2<Float>, at time: UInt64) -> ScrollInputPhase {
       guard delta != .zero else { return .discrete }
       if hasContact || delta.x.rounded() != delta.x || delta.y.rounded() != delta.y {
         if time > 0 {
@@ -48,7 +48,7 @@ internal enum SDL3ScrollMachine: PureStateMachine {
     case cancel
   }
 
-  static func step(state: inout State, event: Event) -> Effects<ScrollPhase> {
+  static func step(state: inout State, event: Event) -> Effects<ScrollInputPhase> {
     switch event {
     case .wheel(let delta, let time):
       var effects = state.prune(at: time)

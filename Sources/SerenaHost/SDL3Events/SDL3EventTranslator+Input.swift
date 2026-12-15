@@ -140,7 +140,7 @@ extension SDL3EventTranslator {
     return contactEvent(phase, at: timestampNS)
   }
 
-  private func contactEvent(_ phase: ScrollPhase, at timestampNS: UInt64) -> ScrollEvent {
+  private func contactEvent(_ phase: ScrollInputPhase, at timestampNS: UInt64) -> ScrollEvent {
     ScrollEvent(
       position: lastPointerPosition,
       delta: .zero,

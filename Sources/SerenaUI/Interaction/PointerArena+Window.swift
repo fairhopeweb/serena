@@ -391,7 +391,7 @@ extension PointerArena {
     return false
   }
 
-  internal static func mapScrollPhase(_ phase: ScrollPhase) -> ScrollGesturePhase {
+  internal static func mapScrollPhase(_ phase: ScrollInputPhase) -> ScrollGesturePhase {
     switch phase {
     case .began: .began
     case .changed: .changed

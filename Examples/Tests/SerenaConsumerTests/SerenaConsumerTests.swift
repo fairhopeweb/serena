@@ -126,7 +126,9 @@ struct SerenaConsumerTests {
     _ = Text("Click").cursor(cursor).onPointerEvent(handle)
     handle(pointer, LayoutRect(x: 0, y: 0, width: 40, height: 30))
     #expect(pressed == button)
-    let scrollPhase: ScrollPhase = .changed
+    let gesturePhase: GestureInputPhase = .began
+    #expect(gesturePhase != .cancelled)
+    let scrollPhase: ScrollInputPhase = .changed
     let momentum: ScrollMomentumPhase = .began
     let scroll = ScrollEvent(
       position: pointer.position, delta: SIMD2(0, 4), phase: scrollPhase, momentumPhase: momentum

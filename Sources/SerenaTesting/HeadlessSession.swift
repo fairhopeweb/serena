@@ -230,7 +230,7 @@ public final class HeadlessSession<Root: View> {
   public func scroll(
     at point: SIMD2<Float>,
     delta: SIMD2<Float>,
-    phase: ScrollPhase = .changed,
+    phase: ScrollInputPhase = .changed,
     modifiers: KeyModifiers = []
   ) async throws {
     try await flushIfNeeded()

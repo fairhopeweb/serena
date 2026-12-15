@@ -11,6 +11,7 @@
 @_exported public import struct SerenaHostSPI.EmbeddedSurfaceHandle
 @_exported public import enum SerenaHostSPI.FileDialogResult
 @_exported public import struct SerenaHostSPI.FileDropEvent
+@_exported public import enum SerenaHostSPI.GestureInputPhase
 @_exported public import struct SerenaHostSPI.GlobalModifierTrigger
 @_exported public import enum SerenaHostSPI.GlobalModifierTriggerMode
 @_exported public import struct SerenaHostSPI.GlobalShortcut
@@ -43,8 +44,8 @@
 @_exported public import struct SerenaHostSPI.PointerEvent
 @_exported public import enum SerenaHostSPI.PointerPhase
 @_exported public import struct SerenaHostSPI.ScrollEvent
+@_exported public import enum SerenaHostSPI.ScrollInputPhase
 @_exported public import enum SerenaHostSPI.ScrollMomentumPhase
-@_exported public import enum SerenaHostSPI.ScrollPhase
 @_exported public import struct SerenaHostSPI.SystemTrayMenuItem
 @_exported public import enum SerenaHostSPI.TitlebarStyle
 @_exported public import struct SerenaLayout.EdgeInsets

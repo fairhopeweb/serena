@@ -51,7 +51,7 @@ extension SerenaAppHost {
 
   internal func applyScrollSnapIfNeeded(
     for id: NodeID,
-    phase: ScrollPhase,
+    phase: ScrollInputPhase,
     momentumPhase: ScrollMomentumPhase,
     hasNativePhases: Bool
   ) async {
@@ -203,7 +203,7 @@ extension ScrollHostBucket {
 
   internal func applyScrollSnapIfNeeded(
     for id: NodeID,
-    phase: ScrollPhase,
+    phase: ScrollInputPhase,
     momentumPhase: ScrollMomentumPhase,
     hasNativePhases: Bool,
     session: AppSession,

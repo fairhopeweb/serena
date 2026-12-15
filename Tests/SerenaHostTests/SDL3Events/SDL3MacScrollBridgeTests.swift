@@ -103,7 +103,8 @@ struct SDL3MacScrollBridgeTests {
     #expect(cancelled.delta == .zero && cancelled.isPrecise && cancelled.hasNativePhases)
   }
 
-  @Test("Momentum phases map to ScrollPhase.momentum with exact ScrollMomentumPhase and 1:1 delta")
+  @Test(
+    "Momentum phases map to ScrollInputPhase.momentum with exact ScrollMomentumPhase and 1:1 delta")
   func momentumPhases() throws {
     let cases: [(UInt8, ScrollMomentumPhase, Float)] = [
       (1, .began, 24.0),

@@ -31,7 +31,7 @@ struct SDL3EventTranslatorLifecycleTests {
   @Test("A stale finger expires before a new finger reestablishes two-finger contact")
   func staleAndFreshContact() {
     var translator = SDL3EventTranslator(activeWindowID: 1)
-    func down(_ id: UInt64, at time: UInt64) -> [ScrollPhase] {
+    func down(_ id: UInt64, at time: UInt64) -> [ScrollInputPhase] {
       phases(
         translator.translate(.finger(touchID: 1, fingerID: id, phase: .down, timestampNS: time)))
     }
@@ -81,7 +81,7 @@ struct SDL3EventTranslatorLifecycleTests {
     #expect(!translator.isDropBatchActive)
   }
 
-  private func phases(_ result: SDL3TranslationResult) -> [ScrollPhase] {
+  private func phases(_ result: SDL3TranslationResult) -> [ScrollInputPhase] {
     result.events.compactMap { event in
       guard case .scroll(let scroll) = event else { return nil }
       return scroll.phase

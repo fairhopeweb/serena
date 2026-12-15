@@ -57,7 +57,7 @@ public enum ScriptAction: Sendable, Equatable {
     y: Float,
     dx: Float = 0.0,
     dy: Float = 0.0,
-    phase: ScrollPhase = .changed,
+    phase: ScrollInputPhase = .changed,
     modifiers: KeyModifiers = []
   )
   case resize(width: Float, height: Float)
@@ -496,7 +496,7 @@ extension ScriptReplay {
   private static func parseScrollPhase(
     _ name: String?,
     index: Int
-  ) throws(ScriptReplayError) -> ScrollPhase {
+  ) throws(ScriptReplayError) -> ScrollInputPhase {
     guard let name else { return .changed }
     switch name.lowercased() {
     case "maybegin", "may-begin": return .mayBegin

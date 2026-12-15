@@ -99,7 +99,7 @@ package final class SDL3MacScrollBridge: Sendable {
       return nil
     }
 
-    let mappedPhase: ScrollPhase
+    let mappedPhase: ScrollInputPhase
     if mappedMomentum != .none {
       mappedPhase = .momentum
     } else {

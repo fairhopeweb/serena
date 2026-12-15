@@ -31,15 +31,6 @@ public struct GestureMask: OptionSet, BitwiseCopyable, Sendable, Equatable, Hash
   public static let all: Self = [.gesture, .subviews]
 }
 
-/// Lifecycle phase used when dispatching synthetic or continuous magnification/rotation gestures.
-@frozen
-public enum GestureInputPhase: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
-  case began = 0
-  case changed = 1
-  case ended = 2
-  case cancelled = 3
-}
-
 internal enum GesturePriority: UInt8, Sendable, Equatable {
   case normal = 0
   case simultaneous = 1
