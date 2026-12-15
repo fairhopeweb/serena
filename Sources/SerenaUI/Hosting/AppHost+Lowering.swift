@@ -180,6 +180,15 @@ extension LoweringSession {
     if let lowerable = view as? any ViewLowerable {
       return lowerable.lower(in: &self, path: path, overlayPatch: overlayPatch)
     }
+    return lowerComposite(view, path: path, overlayPatch: overlayPatch)
+  }
+
+  // Keep the body and state binding temporaries out of recursive primitive lowering frames.
+  private mutating func lowerComposite<V: View>(
+    _ view: V,
+    path: StructuralPath,
+    overlayPatch: StylePatch?
+  ) -> [LoweredNode] {
     let bodyPath = path.child(type: V.self)
     let statePath = resolvePath(bodyPath, key: overlayPatch?.id)
     bindCompositeState(of: view, at: statePath)

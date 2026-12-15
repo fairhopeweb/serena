@@ -386,13 +386,20 @@ struct EnvironmentStateTests {
       DeepStackProbeView(depth: 24).disabled(true).preferredTheme(.dark)
     }
     let host = await SerenaAppHost.start(root: deepRoot, width: 400, height: 300, theme: .light)
+    let expected = "deep:dark|depth-2|false"
+    let leaf = Self.findDescriptor(host.lowerDescriptor(), key: "deep-stack-leaf")
+    #expect(leaf?.text?.0 == expected)
+    #expect(host.evaluationCount(forSubtree: "deep-stack-obs") == 0)
     _ = await host.commit(at: 0.0)
-    #expect(host.semanticTree.node(forKey: "deep-stack-leaf")?.label == "deep:dark|depth-2|false")
+    #expect(host.semanticTree.node(forKey: "deep-stack-leaf")?.label == expected)
   }
 
   private static func findDescriptor(_ root: NodeDescriptor, key: String) -> NodeDescriptor? {
     if root.key == key { return root }
-    return root.children.lazy.compactMap { findDescriptor($0, key: key) }.first
+    for child in root.children {
+      if let match = findDescriptor(child, key: key) { return match }
+    }
+    return nil
   }
 
   @AppActor
