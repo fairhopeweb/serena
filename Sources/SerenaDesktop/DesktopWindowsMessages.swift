@@ -1,4 +1,5 @@
 #if os(Windows) && canImport(Dispatch)
+  private import SerenaHostSPI
   private import SerenaMainLoop
 
   extension DesktopLifecycle {
