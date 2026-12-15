@@ -127,9 +127,7 @@ struct DocsVerificationTests {
     #expect(spiText.contains("version: 1"))
     #expect(spiText.contains("documentation_targets:"))
     let targets = try #require(
-      spiText.split(separator: "\n").first { line in
-        line.contains("documentation_targets:")
-      })
+      spiText.split(separator: "\n").first { $0.contains("documentation_targets:") })
     let names = Set(targets.split { !$0.isLetter }.map(String.init))
     for target in ["Serena", "SerenaTesting", "SerenaInspector", "SerenaAppTooling", "SerenaPerf"] {
       #expect(names.contains(target), "Missing DocC target: \(target)")
@@ -169,7 +167,7 @@ struct DocsVerificationTests {
     #expect(Self.workflowRunBlockIssues(brokenYAML).count == 3)
   }
 
-  @Test("Docs transport only the prebuilt tarball and deploy only with explicit opt-in")
+  @Test("Docs release scratch space before archiving and deploy only with explicit opt-in")
   func docsArtifactAndProductionGate() throws {
     let path = PackageFileSystem.joinPath(Self.repoRootDirectory(), ".github/workflows/docs.yml")
     let workflow = try POSIXFileIO.readUTF8(at: path)
@@ -181,12 +179,17 @@ struct DocsVerificationTests {
             (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
           runs-on:
       """
+    let setup = "run: |\n          scratch=$(mktemp -d)\n          trap 'rm -rf \"$scratch\"' EXIT"
+    let flags = #"--disable-default-traits --scratch-path "$scratch""#
     var rest = workflow[...]
     for token in [
-      "DocsVerificationTests", "scripts/build-docs.sh",
-      "tar -cf serena-docs-site.tar .vercel/output\n", "tar -xf serena-docs-site.tar -C",
-      "diff -r .vercel/output", "actions/upload-artifact", "name: serena-docs-site\n",
-      "path: serena-docs-site.tar\n", "if-no-files-found: error",
+      setup, "swift build \(flags)", "-debug-info-format none",
+      "--target SerenaCLIKitTests-test-runner", "swift test --skip-build \(flags)",
+      "-debug-info-format none", "--test-product SerenaCLIKitTests --filter DocsVerificationTests",
+      setup, "bash scripts/build-docs.sh", #"--scratch-path "$scratch""#, "--strict",
+      "--vercel-prebuilt", "run: |", "tar -cf serena-docs-site.tar .vercel/output\n",
+      "tar -xf serena-docs-site.tar -C", "diff -r .vercel/output", "actions/upload-artifact",
+      "name: serena-docs-site\n", "path: serena-docs-site.tar\n", "if-no-files-found: error",
       "deploy-vercel:", "needs: build-and-verify", gate,
       "actions/download-artifact", "name: serena-docs-site\n", "tar -xf serena-docs-site.tar\n",
       "test -f .vercel/output/config.json", "test -f .vercel/output/static/docs/index.html",

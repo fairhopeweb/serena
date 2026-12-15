@@ -408,9 +408,6 @@
   "Tests/SerenaUITests/Hosting/NativeSurfaceUITests.swift" : {
     "@unchecked" : 1
   },
-  "Tests/SerenaUITests/Hosting/OpenURLRoutingTests.swift" : {
-    "@unchecked" : 1
-  },
   "Tests/SerenaUITests/Hosting/SerenaUIWindowTests.swift" : {
     "type SerenaUIWindowTests / func activeTextInputAnchorAndCursorStyle ( ) async throws" : 80
   },

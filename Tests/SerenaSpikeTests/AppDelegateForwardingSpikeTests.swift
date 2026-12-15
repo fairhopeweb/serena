@@ -177,17 +177,20 @@
     }
 
     @MainActor
-    private static func exerciseDelegate() throws {
+    private static func exerciseDelegate() async throws {
       let host = try SDL3WindowHost(visible: false, videoDriverOverride: "cocoa")
       defer { host.close() }
       let handle = try #require(host.nativeWindowHandle)
       _ = try #require(MacThread0Trampoline.checkedNSWindow(from: handle))
       let app = NSApplication.shared
+      let initialPolicy = app.activationPolicy()
       let sdl = try #require(app.delegate)
       try #require(String(describing: type(of: sdl)).contains("SDL"))
       let installed = MacApplicationSession.install(
         accessory: false, keepAlive: true, reopen: {}, quit: {})
       let bridge = try #require(installed)
+      defer { bridge.uninstall() }
+      try await requirePolicy(.regular, for: app)
       let wrapper = try #require(app.delegate as? MacApplicationDelegate)
       try #require(wrapper.prior === sdl)
       let selector = NSSelectorFromString("applicationSupportsSecureRestorableState:")
@@ -199,8 +202,21 @@
       try #require(value == sdl.applicationSupportsSecureRestorableState?(app))
       try verifyPreviewPanel(owner: wrapper)
       bridge.uninstall()
+      try await requirePolicy(initialPolicy, for: app)
       try #require(app.delegate === sdl)
-      try exerciseOptionalMethods(app)
+      try await exerciseOptionalMethods(app)
+    }
+
+    /// Observe AppKit's policy before simulating a Dock click or installing the next session.
+    @MainActor
+    private static func requirePolicy(
+      _ policy: NSApplication.ActivationPolicy, for app: NSApplication
+    ) async throws {
+      let deadline = ContinuousClock.now + .seconds(2)
+      while app.activationPolicy() != policy && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(5))
+      }
+      try #require(app.activationPolicy() == policy)
     }
 
     @MainActor
@@ -233,8 +249,9 @@
     }
 
     @MainActor
-    private static func exerciseOptionalMethods(_ app: NSApplication) throws {
+    private static func exerciseOptionalMethods(_ app: NSApplication) async throws {
       let original = app.delegate
+      let initialPolicy = app.activationPolicy()
       let prior = PriorDelegate()
       app.delegate = prior
       defer { app.delegate = original }
@@ -245,13 +262,23 @@
         quit: { actions.withLock { $0.append("quit") } })
       let bridge = try #require(installed)
       defer { bridge.uninstall() }
+      try await requirePolicy(.regular, for: app)
       let proxy = try #require(app.delegate)
+      bridge.setAccessory(true)
+      try await requirePolicy(.accessory, for: app)
+      try #require(proxy.applicationShouldHandleReopen?(app, hasVisibleWindows: false) == true)
+      try #require(prior.reopens == [false])
+      try #require(actions.withLock { $0.isEmpty })
+      bridge.setAccessory(false)
+      try await requirePolicy(.regular, for: app)
+      let activations = prior.activations
       proxy.applicationDidBecomeActive?(
         Notification(name: NSApplication.didBecomeActiveNotification))
-      try #require(prior.activations == 1)
+      try #require(prior.activations == activations + 1)
       try #require(proxy.applicationShouldHandleReopen?(app, hasVisibleWindows: true) == false)
       try #require(proxy.applicationShouldHandleReopen?(app, hasVisibleWindows: false) == true)
-      try #require(prior.reopens == [true, false])
+      try #require(prior.reopens == [false, true, false])
+      try #require(actions.withLock { $0 } == ["reopen"])
       try #require(proxy.applicationShouldTerminateAfterLastWindowClosed?(app) == false)
       try #require(prior.closes == 1)
       try #require(proxy.applicationShouldTerminate?(app) == .terminateLater)
@@ -261,11 +288,8 @@
       try #require(proxy.applicationShouldTerminate?(app) == .terminateCancel)
       try #require(prior.quits == 3)
       try #require(actions.withLock { $0 } == ["reopen", "quit"])
-      bridge.setAccessory(true)
-      try #require(app.activationPolicy() == .accessory)
-      bridge.setAccessory(false)
-      try #require(app.activationPolicy() == .regular)
       bridge.uninstall()
+      try await requirePolicy(initialPolicy, for: app)
       try #require(app.delegate === prior)
     }
   }

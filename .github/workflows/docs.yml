@@ -53,13 +53,22 @@ jobs:
           command -v docc
 
       - name: Run pure-Swift documentation & link verification tests
-        run: swift test --disable-default-traits --filter DocsVerificationTests
+        run: |
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          swift build --disable-default-traits --scratch-path "$scratch" -debug-info-format none \
+            --target SerenaCLIKitTests-test-runner
+          swift test --skip-build --disable-default-traits --scratch-path "$scratch" \
+            -debug-info-format none \
+            --test-product SerenaCLIKitTests --filter DocsVerificationTests
 
       - name: Build combined static DocC site and llms.txt bundle
         run: |
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
           bash scripts/build-docs.sh \
             --out-dir .serena-docs-site \
-            --scratch-path /tmp/serena-docc-build \
+            --scratch-path "$scratch" \
             --strict \
             --vercel-prebuilt
 

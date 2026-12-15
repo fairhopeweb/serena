@@ -87,6 +87,13 @@ struct RichTextAndVariableFontSpikeTests {
 
   @Test("Live registrations reach existing layouts, new text systems and off-thread measurements")
   func registry() async throws {
+    // Font registrations persist for the life of the process and invalidate every live host.
+    try await #require(processExitsWith: .success) {
+      try await Self().verifyRegistry()
+    }
+  }
+
+  private func verifyRegistry() async throws {
     var existing = TextSystem(fontResolutionPolicy: .asyncNonBlocking)
     let phrase = "A sample"
     let alias = "Serena Geist Spike"

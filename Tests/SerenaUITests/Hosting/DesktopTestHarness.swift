@@ -66,6 +66,7 @@ internal final class MockDesktopWindowHost: LiveWindowHost, Sendable {
   private let state: Mutex<State>
   private let memoryClipboard = MemoryClipboard()
   private let sharedWake: SharedMockQueueWake?
+  private let onRaise: (@Sendable () -> Void)?
   private let onBeforeClose: (@Sendable () -> Void)?
 
   init(
@@ -73,6 +74,7 @@ internal final class MockDesktopWindowHost: LiveWindowHost, Sendable {
     videoDriverName: String = "mock",
     initialSafeAreaInsets: EdgeInsets = .zero,
     sharedWake: SharedMockQueueWake? = nil,
+    onRaise: (@Sendable () -> Void)? = nil,
     onBeforeClose: (@Sendable () -> Void)? = nil
   ) {
     self.videoDriverName = videoDriverName
@@ -83,6 +85,7 @@ internal final class MockDesktopWindowHost: LiveWindowHost, Sendable {
       )
     )
     self.sharedWake = sharedWake
+    self.onRaise = onRaise
     self.onBeforeClose = onBeforeClose
     if let sharedWake {
       sharedWake.register { [weak self] in
@@ -188,6 +191,7 @@ internal final class MockDesktopWindowHost: LiveWindowHost, Sendable {
   }
   func raise() {
     state.withLock { $0.raiseCount += 1 }
+    onRaise?()
   }
   func startTextInput() {
     state.withLock { current in

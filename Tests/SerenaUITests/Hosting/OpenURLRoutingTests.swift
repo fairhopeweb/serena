@@ -54,53 +54,6 @@ private struct Phase47CachedDeepLinkView: View {
   }
 }
 
-private final class Phase47RaiseTrackingMockHost: LiveWindowHost, @unchecked Sendable {
-  private struct State: Sendable {
-    var windowState: WindowState
-    var pendingEvents: [HostEvent] = []
-    var raiseCount: Int = 0
-  }
-
-  private let state: Mutex<State>
-  let clipboard: any ClipboardStore = MemoryClipboard()
-  let videoDriverName = "mock"
-  let wakeHandle: any WindowWakeHandle = Phase47NoopWakeHandle()
-
-  init(config: WindowConfig) {
-    self.state = Mutex(State(windowState: WindowState(config: config)))
-  }
-
-  var windowState: WindowState { state.withLock { $0.windowState } }
-  var raiseCount: Int { state.withLock { $0.raiseCount } }
-
-  func pollEvents() -> [HostEvent] {
-    state.withLock { current in
-      var out: [HostEvent] = []
-      swap(&out, &current.pendingEvents)
-      return out
-    }
-  }
-
-  func waitEvents(timeoutMilliseconds _: Int32) -> [HostEvent] { pollEvents() }
-  func enqueueSynthetic(_ event: HostEvent) { state.withLock { $0.pendingEvents.append(event) } }
-  func present(framebuffer _: HostFramebuffer) {}
-  func requestRedraw() { state.withLock { $0.windowState.needsRedraw = true } }
-  func close() { state.withLock { $0.windowState.isOpen = false } }
-  func extractNativeSurface() throws -> NativeSurfaceDescriptor {
-    throw SDL3HostError.unsupportedVideoDriver("mock")
-  }
-  func setCursor(_: CursorStyle) {}
-  func setTitle(_ title: String) { state.withLock { $0.windowState.title = title } }
-  func startTextInput() {}
-  func stopTextInput() {}
-  func setTextInputArea(rect _: LayoutRect, cursorOffset _: Int32) {}
-  func raise() { state.withLock { $0.raiseCount += 1 } }
-}
-
-private struct Phase47NoopWakeHandle: WindowWakeHandle {
-  func wake() {}
-}
-
 private struct Phase47RaiseTestApp: App {
   let onURL: @AppActor (URL) -> OpenURLAction.Result
 
@@ -397,16 +350,28 @@ struct OpenURLRoutingTests {
     #expect(runtime.drainPendingOpenURLs().isEmpty)
   }
 
-  @Test("DesktopWindowLoop calls windowHost.raise() when HostEvent.openURL returns .handled")
-  func desktopWindowLoopRaisesWindowOnHandledDeepLink() async throws {
-    let createdHost = Mutex<Phase47RaiseTrackingMockHost?>(nil)
+  enum DeepLinkArrival: Sendable, CaseIterable {
+    case beforeBootstrap, afterReady
+  }
+
+  @Test(
+    "DesktopWindowLoop calls windowHost.raise() when HostEvent.openURL returns .handled",
+    arguments: DeepLinkArrival.allCases)
+  func desktopWindowLoopRaisesWindowOnHandledDeepLink(_ arrival: DeepLinkArrival) async throws {
+    let createdHost = Mutex<MockDesktopWindowHost?>(nil)
+    let receivedURLs = Mutex<[String]>([])
     let handledURLs = Mutex<[String]>([])
     let controller = DesktopAppController()
+    let enqueue: @Sendable (any LiveWindowHost) -> Void = { host in
+      host.enqueueSynthetic(.openURL("myapp://discard"))
+      host.enqueueSynthetic(.openURL("myapp://handle/42"))
+    }
 
     _ = try await runOffCooperativePool(name: "test.p47.deepLinkRaise") {
       try DesktopAppLauncher.run(
         makeApp: {
           Phase47RaiseTestApp { url in
+            receivedURLs.withLock { $0.append(url.absoluteString) }
             if url.absoluteString.hasPrefix("myapp://handle") {
               handledURLs.withLock { $0.append(url.absoluteString) }
               return .handled
@@ -418,33 +383,31 @@ struct OpenURLRoutingTests {
           preferNativeWebGPU: false,
           visible: false,
           enableAccessibility: false,
-          maxDurationSeconds: 2.0
+          // This watchdog covers bootstrap as well as the event loop. Only raise ends the test.
+          maxDurationSeconds: 120
         ),
+        hooks: DesktopLoopHooks(
+          initialSize: (160, 100),
+          onBeforeEventLoopStart: { _, _ in
+            #expect(receivedURLs.withLock { $0.isEmpty })
+          }),
         controller: controller,
         windowFactory: { config in
-          let mock = Phase47RaiseTrackingMockHost(config: config)
+          let mock = MockDesktopWindowHost(config: config, onRaise: { controller.requestStop() })
           createdHost.withLock { $0 = mock }
+          if arrival == .beforeBootstrap { enqueue(mock) }
           return mock
         },
         onWindowsReady: { handles in
-          guard let first = handles.first else {
-            controller.requestStop()
-            return
-          }
-          first.host.enqueueSynthetic(.openURL("myapp://discard"))
-          first.host.enqueueSynthetic(.openURL("myapp://handle/42"))
+          guard arrival == .afterReady else { return }
+          let first = try #require(handles.first)
+          enqueue(first.host)
           controller.wake()
-          let deadline = ContinuousClock.now + .milliseconds(1_500)
-          while ContinuousClock.now < deadline {
-            let raised = createdHost.withLock { $0?.raiseCount ?? 0 }
-            if raised >= 1 { break }
-            try? await Task.sleep(for: .milliseconds(10))
-          }
-          controller.requestStop()
         }
       )
     }
 
+    #expect(receivedURLs.withLock { $0 } == ["myapp://discard", "myapp://handle/42"])
     #expect(handledURLs.withLock { $0 } == ["myapp://handle/42"])
     #expect(createdHost.withLock { $0?.raiseCount ?? 0 } == 1)
   }
