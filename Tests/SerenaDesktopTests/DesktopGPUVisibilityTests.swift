@@ -10,7 +10,7 @@ import Testing
 @Suite("Desktop render visibility")
 struct DesktopGPUVisibilityTests {
   @AppActor
-  @Test func positiveGeometryDoesNotResumeHiddenPanel() async throws {
+  private func makePanel() async -> (DesktopWindowContext, MockDesktopWindowHost) {
     let descriptor = WindowSceneDescriptor(
       id: "gpu-panel", title: "Panel", width: 160, height: 96, isGroup: false,
       makeRoot: { AnyView(Text("Panel")) }, applyEnvironment: { _ in })
@@ -27,6 +27,39 @@ struct DesktopGPUVisibilityTests {
       controller: DesktopAppController(),
       statsStore: DesktopSessionStatsStore(windowsOpened: 1, videoDriver: "mock"),
       options: DesktopLaunchOptions(preferNativeWebGPU: false), elapsedSeconds: { 1 })
+    return (context, window)
+  }
+
+  @RenderActor
+  @Test func continuousLiveUpdatesLetQueuedRenderWorkRunBetweenFrames() async throws {
+    let (context, _) = await makePanel()
+    var frames = 0
+    var queuedWork: Task<Int, Never>?
+    let workers = DesktopWindowWorkers(context: context) {
+      frames += 1
+      if frames == 1 {
+        queuedWork = Task { @RenderActor in frames }
+      }
+      if frames < 4 { context.renderChannel.signalLiveValueChanged() }
+      return DesktopPresentRecordOutcome(
+        hitMaxFrames: false, shouldRetryReconfigure: false, retryCount: 0)
+    }
+
+    try await workers.drainRenderPresentationBurst(
+      initialTrigger: DesktopRenderTrigger(liveValueChanged: true))
+    let framesBeforeQueuedWork = await queuedWork?.value
+    #expect(frames == 4)
+    #expect(framesBeforeQueuedWork == 1)
+    #expect(!context.renderChannel.hasPendingWork)
+    await context.appState.clearWakeAndDetachSurface()
+  }
+
+  @AppActor
+  @Test func positiveGeometryDoesNotResumeHiddenPanel() async throws {
+    let (context, window) = await makePanel()
+    let state = context.appState
+    let host = state.appHost
+    let store = context.shellControls
     let workers = DesktopWindowWorkers(context: context)
     _ = await state.commitScene(at: 0, collectSemanticTree: false)
     let trigger = DesktopRenderTrigger(presentRequested: true)

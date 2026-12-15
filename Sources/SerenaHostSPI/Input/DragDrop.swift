@@ -10,6 +10,8 @@ public enum FileDropKind: Sendable, Hashable, CaseIterable {
 public struct FileDragEvent: Sendable, Hashable {
   public let position: SIMD2<Float>
   public let kinds: Set<FileDropKind>
+  /// Held by the destination while native providers are still producing files.
+  package var cancellation: FileDropReceipt?
 
   public init(position: SIMD2<Float>, kinds: Set<FileDropKind> = [.file, .text]) {
     self.position = SIMD2(

@@ -205,6 +205,7 @@ swift run --package-path Examples serena-mail --window
 swift run --package-path Examples serena-settings --window
 swift run --package-path Examples serena-studio --window --live-git
 swift run --package-path Examples serena-agent-workspace --window
+swift run --package-path Examples serena-hub-reference --window
 swift run --package-path Examples serena-showcase --window --inspector-sock /tmp/serena.sock
 
 # Capture settled screenshots without opening a window
@@ -218,6 +219,10 @@ swift run --package-path Examples serena-settings --scene appearance-light --the
 swift run --package-path Examples serena-studio --scene diff-review --snap /tmp/studio.png --tree /tmp/studio.json --settle
 swift run --package-path Examples serena-showcase --scene primitives --snap /tmp/showcase.png --settle
 ```
+
+The [Hub reference workspace](Examples/SerenaHubReference) opens a 20,000-message conversation.
+Use **Replay answer** to stream a reply, switch threads to recover a draft, or select **Activity**
+to explore the shared chart cursor.
 
 The developer CLI, benchmark, and macOS shader compiler belong to the root package:
 

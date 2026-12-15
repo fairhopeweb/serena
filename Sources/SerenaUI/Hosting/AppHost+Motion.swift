@@ -1,4 +1,3 @@
-private import Observation
 internal import SerenaA11y
 internal import SerenaCore
 internal import SerenaMotion
@@ -172,16 +171,23 @@ extension SerenaAppHost {
 
   private func lowerTrackedRoot(in lowering: inout LoweringSession) -> [LoweredNode] {
     let tracker = subtreeCache.tracker
-    tracker.clearRootDirty()
-    return EnvironmentValues.$current.withValue(environment) {
+    let generation = tracker.beginRootTracking()
+    let observation = LoweringObservation()
+    let nodes = EnvironmentValues.$current.withValue(environment) {
       EnvironmentValues.$activeRecorder.withValue(lowering.accessRecorder) {
-        withObservationTracking(options: .didSet) {
+        observation.track {
           lowering.lowerView(root, path: .root, overlayPatch: nil)
-        } onChange: { [weak tracker] _ in
-          tracker?.markRootDirty()
+        } onChange: { [weak tracker] in
+          tracker?.markRootDirty(expectedGeneration: generation)
         }
       }
     }
+    tracker.finishTracking(slot: nil)
+    // Nested access lists include descendant markers. Keep every retiring marker alive until
+    // the new root is armed, so a child's cancellation cannot disarm its enclosing watch.
+    subtreeCache.rootObservation = observation
+    lowering.retiringObservations.removeAll()
+    return nodes
   }
 
   /// Drains completed `MotionCompletionEvent`s from `@RenderActor` and invokes registered

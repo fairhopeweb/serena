@@ -1,6 +1,6 @@
 internal import SerenaCore
 
-/// The flush lock serializes writers. A miss during publication schedules another batch, so the
+/// The archive lane serializes writers. A miss during publication schedules another batch, so the
 /// older writer's completion can neither clear the new batch nor claim it was persisted.
 internal enum MetalArchiveFlushMachine: StateMachine {
   enum State: Sendable, Equatable {
@@ -12,6 +12,7 @@ internal enum MetalArchiveFlushMachine: StateMachine {
 
   enum Event: Sendable {
     case missedPipeline
+    case deferred(Attempt)
     case flush(Attempt?)
     case finished(Attempt, persisted: Bool)
   }
@@ -32,6 +33,9 @@ internal enum MetalArchiveFlushMachine: StateMachine {
       let attempt = sequence.next()
       state = .scheduled(attempt)
       return .one(.schedule(attempt))
+    case .deferred(let timer):
+      if state == .scheduled(timer) { state = .dirty }
+      return .none
     case .flush(let timer):
       let attempt: Attempt
       switch state {

@@ -84,7 +84,7 @@ struct InlineRenderingTests {
     for _ in 0..<3 { root.deleteLastPathComponent() }
     for family in ["Geist", "GeistMono"] {
       try FontRegistry.register(
-        url: root.appendingPathComponent("Fixtures/Geist/\(family)[wght].ttf"))
+        url: root.appendingPathComponent("Examples/SerenaHubReference/Geist/\(family)[wght].ttf"))
     }
     let hover = Hover()
     let session = try await HeadlessSession(width: 700, height: 76) { paragraph(hover) }

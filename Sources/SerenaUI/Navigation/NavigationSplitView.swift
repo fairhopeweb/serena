@@ -245,10 +245,13 @@ extension NavigationSplitView {
     rowPatch.layout.direction = .row
     rowPatch.layout.alignItems = .stretch
     rowPatch.layout.alignSelf = .stretch
+    // Size the columns from the space below the header. Intrinsic scroll content can be
+    // much taller than the window and must not establish the row's flex basis.
+    rowPatch.layout.height = .points(0)
     rowPatch.layout.flexGrow = 1
     rowPatch.layout.flexShrink = 1
     rowPatch.assigned.formUnion([
-      .display, .direction, .alignItems, .alignSelf, .flexGrow, .flexShrink,
+      .display, .direction, .alignItems, .alignSelf, .height, .flexGrow, .flexShrink,
     ])
     return session.makeContainerNode(
       path: nodePath.child(tag: 0x61, value: 10),

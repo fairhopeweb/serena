@@ -400,29 +400,39 @@ private final class ReentrantToken: Sendable {
 }
 
 private final class BlockedOperation: Sendable {
-  let started = Atomic(false)
-  let released = Atomic(false)
+  let started = AsyncStream<Void>.makeStream()
+  private let condition = OSConditionLock()
+  private let released = Atomic(false)
 
   func run(_ driver: ChildDriver) {
-    started.store(true, ordering: .releasing)
-    let deadline = ContinuousClock.now.advanced(by: .seconds(4))
-    while !released.load(ordering: .acquiring) && ContinuousClock.now < deadline {}
+    condition.withLock {
+      started.continuation.yield()
+      condition.wait { !released.load(ordering: .relaxed) }
+    }
     driver.lifecycle.withLock { $0.append("finished") }
+  }
+
+  func release() {
+    condition.withLock {
+      released.store(true, ordering: .relaxed)
+      condition.signal()
+    }
   }
 }
 
 extension NativeSurfaceCoexistenceSpikeTests {
   @Test(
-    "A busy operation finishes before dismantle and handle recycling", arguments: [true, false])
+    "A busy operation finishes before dismantle and handle recycling",
+    .timeLimit(.minutes(1)), arguments: [true, false])
   @AppActor
   func inFlightLease(placement: Bool) async throws {
     let driver = ChildDriver()
     let gate = BlockedOperation()
-    defer { gate.released.store(true, ordering: .releasing) }
     let reconciler = NativeSurfaceReconciler()
     let root = AnyView(TestSurface(driver: driver).frame(width: 180, height: 120))
     let host = await SerenaAppHost.start(root: root)
     host.attachNativeSurfaceReconciler(reconciler, parentWindow: nil)
+    defer { host.teardownNativeSurfaces() }
     _ = await host.commit()
     let context = try #require(driver.mounted.withLock { $0 })
     let operation: @Sendable () -> Void = { gate.run(driver) }
@@ -431,29 +441,39 @@ extension NativeSurfaceCoexistenceSpikeTests {
     } else {
       context.enqueueMainThread(operation)
     }
-    let batch = host.nativeSurfacePlacements
-    let draining = Task.detached { reconciler.reconcile(batch) }
-    let deadline = ContinuousClock.now.advanced(by: .seconds(3))
-    while !gate.started.load(ordering: .acquiring) && ContinuousClock.now < deadline {
-      await Task.yield()
+    let (wakes, wake) = AsyncStream<Void>.makeStream()
+    defer { host.setOnWakeNeeded(nil) }
+    do {
+      // Park only the native worker so AppActor can commit even on a single-core runner.
+      let batch = host.nativeSurfacePlacements
+      let worker = NativeWorker(name: "serena.lease") {
+        reconciler.reconcile(batch)
+        gate.started.continuation.finish()
+      }
+      defer {
+        gate.release()
+        worker?.join()
+        driver.placementHook.withLock { $0 = nil }
+      }
+      try #require(worker != nil)
+      var started = gate.started.stream.makeAsyncIterator()
+      try #require(await started.next() != nil)
+      host.root = AnyView(Color.clear)
+      _ = await host.commit()
+      host.root = root
+      _ = await host.commit()
+      try #require(driver.lifecycle.withLock { $0 } == ["make"])
+      try #require(reconciler.activeSurfaceCount == 0)
+      host.setOnWakeNeeded {
+        if driver.lifecycle.withLock({ $0.last == "destroy" }) { wake.yield() }
+      }
     }
-    let started = gate.started.load(ordering: .acquiring)
-    try #require(started)
-    host.root = AnyView(Color.clear)
-    _ = await host.commit()
-    host.root = root
-    _ = await host.commit()
-    #expect(driver.lifecycle.withLock { $0 } == ["make"])
-    #expect(reconciler.activeSurfaceCount == 0)
-    gate.released.store(true, ordering: .releasing)
-    await draining.value
-    while !host.needsCommit && ContinuousClock.now < deadline { await Task.yield() }
+    var iterator = wakes.makeAsyncIterator()
+    try #require(await iterator.next() != nil)
     #expect(host.needsCommit)
-    driver.placementHook.withLock { $0 = nil }
     _ = await host.commit()
     #expect(driver.lifecycle.withLock { $0 } == ["make", "finished", "destroy", "make"])
     #expect(reconciler.activeSurfaceCount == 1)
-    host.teardownNativeSurfaces()
   }
 
   @Test("Discarded operations can call back into their mount from deinit")

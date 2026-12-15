@@ -18,12 +18,16 @@ extension SerenaAppHost {
     geometry.geometryReaderRetriesByNodeID.removeAll(keepingCapacity: true)
     switch event {
     case .fileDrop(let drop):
-      guard !isCloseRequested else { return }
-      await routeFileDrag(.init(position: drop.position, kinds: drop.kinds), drop: drop)
-      onFileDrop?(drop)
+      await routeFileDrag(.init(position: drop.position, kinds: drop.kinds), action: .deliver(drop))
+      notifyWakeNeeded()
+    case .fileDropBegan(let token, let drag):
+      await routeFileDrag(drag, action: .reserve(token))
+      notifyWakeNeeded()
+    case .fileDropResolved(let token, let drop):
+      resolveFileDrop(token, drop: drop)
       notifyWakeNeeded()
     case .fileDragHover(let drag):
-      await routeFileDrag(drag)
+      await routeFileDrag(drag, action: .hover)
       notifyWakeNeeded()
     case .fileDragLeave:
       lifecycle.drag.cancel()
@@ -73,15 +77,7 @@ extension SerenaAppHost {
     case .nativeSurfaceFocused, .nativeSurfaceShortcut:
       dispatchNativeSurfaceInput(event)
     case .focusChange(let isWindowFocused):
-      if !isWindowFocused {
-        pointerArena.gestureHost.consumesNextTextCommit = false
-        updateHeldModifiers([])
-        lifecycle.drag.cancel()
-        await pointerArena.handleWindowFocusLost(
-          at: resolvedTime, tables: tables, textSelection: textSelection,
-          session: session, subtreeCache: subtreeCache, markNeedsPresent: { needsPresent = true }
-        )
-      }
+      if !isWindowFocused { await handleWindowFocusLost(at: resolvedTime) }
       await syncIndicatorHover()
       notifyWakeNeeded()
     case .magnify(let magnify):
@@ -91,6 +87,16 @@ extension SerenaAppHost {
     default:
       dispatchWindowOrEnvironmentEvent(event)
     }
+  }
+
+  private func handleWindowFocusLost(at time: Double) async {
+    pointerArena.gestureHost.consumesNextTextCommit = false
+    updateHeldModifiers([])
+    lifecycle.drag.cancel()
+    await pointerArena.handleWindowFocusLost(
+      at: time, tables: tables, textSelection: textSelection,
+      session: session, subtreeCache: subtreeCache, markNeedsPresent: { needsPresent = true }
+    )
   }
 
   private func handleSettingsShortcut(_ key: KeyEvent) -> Bool {
@@ -197,7 +203,7 @@ extension SerenaAppHost {
       notifyWakeNeeded()
     case .nativeSurfaceFocused, .nativeSurfaceShortcut, .pointer, .key, .modifiersChanged,
       .scroll, .ime, .focusChange, .magnify, .fileDrop,
-      .fileDragHover, .fileDragLeave:
+      .fileDragHover, .fileDragLeave, .fileDropBegan, .fileDropResolved:
       break
     }
   }

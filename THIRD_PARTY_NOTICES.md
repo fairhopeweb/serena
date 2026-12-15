@@ -47,7 +47,7 @@ The Noto fixtures are test inputs, not app resources. Their license is in the in
 `CSerenaFonts` embeds the regular and bold faces of both families. Each license includes
 its own copyright notice.
 
-- [Geist and Geist Mono variable font fixtures](Fixtures/Geist/OFL.txt), SIL Open Font
+- [Geist and Geist Mono variable font fixtures](Examples/SerenaHubReference/Geist/OFL.txt), SIL Open Font
   License 1.1. Copyright 2026 The Geist Project Authors.
 - [Inter v4.1](Sources/CSerenaFonts/fonts/Inter-LICENSE.txt), SIL Open Font License 1.1.
   Copyright (c) 2016 The Inter Project Authors.

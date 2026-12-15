@@ -14,7 +14,7 @@ struct RichTextAndVariableFontSpikeTests {
   private func url(_ family: String) -> URL {
     var root = URL(fileURLWithPath: #filePath)
     for _ in 0..<4 { root.deleteLastPathComponent() }
-    return root.appendingPathComponent("Fixtures/Geist/\(family)[wght].ttf")
+    return root.appendingPathComponent("Examples/SerenaHubReference/Geist/\(family)[wght].ttf")
   }
 
   private func face(_ family: String) throws -> SFNTFontFace {

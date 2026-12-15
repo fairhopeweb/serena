@@ -72,6 +72,8 @@
       let kinds: Set<FileDropKind>
       let receivePromises: Bool
 
+      var drag: FileDragEvent { .init(position: drop.position, kinds: kinds) }
+
       init(_ snapshot: ClipboardSnapshot, promisedTypes: [String], at point: SIMD2<Float>) {
         var payload = snapshot.payload
         let paths = (payload.uriList ?? []).compactMap { string -> String? in
@@ -130,7 +132,7 @@
           emit?(.fileDragLeave)
           return []
         }
-        emit?(.fileDragHover(.init(position: offer.drop.position, kinds: offer.kinds)))
+        emit?(.fileDragHover(offer.drag))
         return .copy
       }
 
@@ -147,8 +149,8 @@
           promisedTypes: receivers.flatMap(\.fileTypes), at: position(sender)
         )
         if offer.receivePromises {
-          emit?(.fileDragLeave)
-          promises?.receive(receivers, drop: offer.drop)
+          guard let promises else { return false }
+          promises.receive(receivers, offer: offer)
           return true
         }
         let drop = offer.drop

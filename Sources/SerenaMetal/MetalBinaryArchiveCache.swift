@@ -100,7 +100,6 @@ internal final class MetalBinaryArchiveCache: Sendable {
   #endif
   private let directory: URL?
   private let state = Mutex(State())
-  private let flushLock = Mutex(())
 
   #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
     init(
@@ -132,9 +131,12 @@ internal final class MetalBinaryArchiveCache: Sendable {
       self.directory = directory
       // Validate one file for startup telemetry. Open individual archives only as needed,
       // releasing them once the pipeline cache owns the resulting pipeline state.
-      self.loadedFromDisk = Self.entries(in: directory).prefix(Self.capacity).contains { url in
-        Self.open(device: device, url: url) != nil
-      }
+      let files = Self.entries(in: directory).prefix(Self.capacity)
+      self.loadedFromDisk =
+        !files.isEmpty
+        && MetalArchiveDriver.reader.run {
+          files.contains { Self.open(device: device, url: $0) != nil }
+        } == true
       self.loadDurationMs = GPUClock.elapsedMs(since: start)
     }
 
@@ -145,16 +147,19 @@ internal final class MetalBinaryArchiveCache: Sendable {
     ) -> (any MTLRenderPipelineState)? {
       guard let directory else { return nil }
       let url = directory.appendingPathComponent(Self.filename(for: key))
-      guard let archive = Self.open(device: device, url: url),
+      guard FileManager.default.fileExists(atPath: url.path),
         let snapshot = DescriptorSnapshot(copying: descriptor)
       else {
         state.withLock { $0.missCount &+= 1 }
         return nil
       }
-      snapshot.raw.binaryArchives = [archive]
-      let hit = try? unsafe device.makeRenderPipelineState(
-        descriptor: snapshot.raw, options: .failOnBinaryArchiveMiss, reflection: nil
-      )
+      let hit: (any MTLRenderPipelineState)? = MetalArchiveDriver.reader.run { [device] in
+        guard let archive = Self.open(device: device, url: url) else { return nil }
+        snapshot.raw.binaryArchives = [archive]
+        return try? unsafe device.makeRenderPipelineState(
+          descriptor: snapshot.raw, options: .failOnBinaryArchiveMiss, reflection: nil
+        )
+      }
       state.withLock { s in
         if hit != nil {
           s.hitCount &+= 1
@@ -166,7 +171,6 @@ internal final class MetalBinaryArchiveCache: Sendable {
     }
 
     private static func open(device: any MTLDevice, url: URL) -> (any MTLBinaryArchive)? {
-      guard FileManager.default.fileExists(atPath: url.path) else { return nil }
       let descriptor = MTLBinaryArchiveDescriptor()
       descriptor.url = url
       // A failed read is a miss. Only a successful atomic publication replaces this path.
@@ -197,9 +201,12 @@ internal final class MetalBinaryArchiveCache: Sendable {
     /// A synchronous flush supersedes the timer. Producers can enqueue another batch while
     /// the writer serializes to private temporary files and publishes each one atomically.
     @discardableResult
-    func flushPendingSync(timer: Attempt? = nil) -> Bool {
-      guard let directory else { return false }
-      return flushLock.withLock { _ in
+    func flushPendingSync(timer: Attempt? = nil, duringShutdown: Bool = false) -> Bool {
+      guard let directory, state.withLock({ $0.flush.state != .clean }) else { return false }
+      // Keep the entire transaction on the same lane, including any late completion.
+      // A caller timing out cannot return a descriptor still in use to the pending batch.
+      let wait = duringShutdown || timer != nil ? 100 : nil
+      let published = MetalArchiveDriver.writer.run(maxWaitMs: wait) { [self] in
         var batch: [String: DescriptorSnapshot] = [:]
         let attempt = state.withLock { s -> Attempt? in
           guard case .one(.publish(let attempt)) = s.flush.send(.flush(timer)) else { return nil }
@@ -218,6 +225,13 @@ internal final class MetalBinaryArchiveCache: Sendable {
         }
         return failed.isEmpty
       }
+      if published == nil, let timer {
+        state.withLock { s in
+          if s.flush.state == .scheduled(timer) { s.timer = nil }
+          s.flush.send(.deferred(timer))
+        }
+      }
+      return published == true
     }
 
     private func publish(
@@ -282,7 +296,7 @@ internal final class MetalBinaryArchiveCache: Sendable {
     }
   #else
     @discardableResult
-    func flushPendingSync() -> Bool {
+    func flushPendingSync(duringShutdown: Bool = false) -> Bool {
       false
     }
 

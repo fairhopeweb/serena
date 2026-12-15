@@ -60,7 +60,9 @@ public final class SerenaAppHost<Root: View> {
   }
   package var nativeDropBridge: (any NativeDropBridge)?
   /// Optional callback invoked when OS file or text drops are dispatched to this host.
-  public var onFileDrop: (@AppActor (FileDropEvent) -> Void)?
+  public var onFileDrop: (@AppActor (FileDropEvent) -> Void)? {
+    didSet { lifecycle.drag.windowObserverChanged() }
+  }
   /// Optional callback invoked when pinch-to-zoom magnification events are dispatched to this host.
   public var onMagnify: (@AppActor (MagnifyEvent) -> Void)?
   /// Optional callback invoked when a deep link returns `.handled` and requests foreground focus.
@@ -344,7 +346,7 @@ extension SerenaAppHost {
     reconcileLifecycleAndBackgroundStorage(liveNodeIDs: liveNodeIDs)
     geometry.reconcilePreferences(from: loweredResult)
     reconcilePresentationsAfterCommit(from: loweredResult)
-    reconcileOSDragAfterCommit()
+    reconcileOSDragAfterCommit(in: loweredRoot)
     reconcileOpenURLHandlersAfterCommit(from: loweredResult)
     activeWakeHandlers = loweredResult.wakeHandlers
     reconcileNativeSurfacesAfterCommit(

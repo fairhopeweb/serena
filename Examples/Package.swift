@@ -3,6 +3,7 @@
 import PackageDescription
 
 let apps = [
+  ("serena-hub-reference", "SerenaHubReference"),
   ("serena-trail", "SerenaTrail"),
   ("serena-press", "SerenaPress"),
   ("serena-beat", "SerenaBeat"),
@@ -40,6 +41,15 @@ func appTarget(_ name: String) -> Target {
   if ["SerenaLauncher", "SerenaVoiceHUD", "SerenaTrail"].contains(name) {
     dependencies.append(.product(name: "SerenaRender", package: "serena"))
   }
+  if name == "SerenaHubReference" {
+    dependencies += [
+      .product(name: "SerenaCode", package: "serena"),
+      .product(name: "SerenaMarkdown", package: "serena"),
+      .product(name: "SerenaMermaid", package: "serena"),
+      .product(name: "SerenaCharts", package: "serena"),
+      .product(name: "SerenaWebView", package: "serena"),
+    ]
+  }
   if name == "SerenaStudio" {
     dependencies += [
       .product(name: "SerenaCode", package: "serena"),
@@ -59,27 +69,29 @@ func appTarget(_ name: String) -> Target {
     name: name,
     dependencies: dependencies,
     path: name,
+    resources: name == "SerenaHubReference" ? [.copy("Geist")] : [],
     swiftSettings: strictSettings
   )
 }
 
-let appTests = ["Trail", "Press", "Beat", "Mail", "VoiceHUD", "Studio"].map { app in
-  var dependencies: [Target.Dependency] = [
-    .target(name: "Serena\(app)"),
-    .product(name: "Serena", package: "serena"),
-    .product(name: "SerenaTesting", package: "serena"),
-    .product(name: "SerenaRender", package: "serena"),
-  ]
-  if app == "Studio" {
-    dependencies.append(.product(name: "SerenaAppTooling", package: "serena"))
-    dependencies.append(.product(name: "Subprocess", package: "swift-subprocess"))
+let appTests = ["Trail", "Press", "Beat", "Mail", "VoiceHUD", "Studio", "HubReference"]
+  .map { app in
+    var dependencies: [Target.Dependency] = [
+      .target(name: "Serena\(app)"),
+      .product(name: "Serena", package: "serena"),
+      .product(name: "SerenaTesting", package: "serena"),
+      .product(name: "SerenaRender", package: "serena"),
+    ]
+    if app == "Studio" {
+      dependencies.append(.product(name: "SerenaAppTooling", package: "serena"))
+      dependencies.append(.product(name: "Subprocess", package: "swift-subprocess"))
+    }
+    return Target.testTarget(
+      name: "\(app)Tests",
+      dependencies: dependencies,
+      swiftSettings: strictSettings
+    )
   }
-  return Target.testTarget(
-    name: "\(app)Tests",
-    dependencies: dependencies,
-    swiftSettings: strictSettings
-  )
-}
 
 let package = Package(
   name: "SerenaExamples",

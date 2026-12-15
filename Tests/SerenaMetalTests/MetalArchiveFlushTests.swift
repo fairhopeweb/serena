@@ -47,4 +47,21 @@ struct MetalArchiveFlushTests {
     #expect(empty.isEmpty)
     #expect(flush.state == .clean)
   }
+
+  @Test("A timer denied archive access leaves pending work eligible for another timer")
+  func deferredPublication() {
+    var flush = StateMachineRunner<MetalArchiveFlushMachine>(initialState: .clean)
+    flush.send(.missedPipeline)
+    let first = flush.attempts.current
+    flush.send(.deferred(first))
+    #expect(flush.state == .dirty)
+    flush.send(.missedPipeline)
+    let next = flush.attempts.current
+    #expect(first != next)
+    flush.send(.deferred(first))
+    #expect(flush.state == .scheduled(next))
+    flush.send(.flush(next))
+    flush.send(.deferred(next))
+    #expect(flush.state == .publishing(next))
+  }
 }

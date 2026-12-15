@@ -12,10 +12,11 @@ internal final class SubtreeDirtyTracker: Sendable {
   private struct State: Sendable {
     var dirtyWords: [UInt64] = []
     var activeWords: [UInt64] = []
-    var generations: [UInt64] = []
+    var generations: [ObservationGeneration] = []
     var parents: [Int?] = []
     var freeSlots: [Int] = []
     var rootDirty = true
+    var rootGeneration = ObservationGeneration()
     var hasScrollDirty = false
     var hasNonScrollDirty = true
     var invalidationCount: UInt64 = 0
@@ -65,11 +66,10 @@ internal final class SubtreeDirtyTracker: Sendable {
       let slot: Int
       if let recycled = current.freeSlots.popLast() {
         slot = recycled
-        current.generations[slot] &+= 1
         current.parents[slot] = parent
       } else {
         slot = current.generations.count
-        current.generations.append(0)
+        current.generations.append(ObservationGeneration())
         current.parents.append(parent)
         let wordIndex = slot >> 6
         if wordIndex >= current.dirtyWords.count {
@@ -91,11 +91,10 @@ internal final class SubtreeDirtyTracker: Sendable {
       }
       let wordIndex = slot >> 6
       let mask = UInt64(1) << UInt64(slot & 63)
-      current.generations[slot] &+= 1
       current.parents[slot] = parent
       current.activeWords[wordIndex] |= mask
       current.dirtyWords[wordIndex] &= ~mask
-      return current.generations[slot]
+      return current.generations[slot].begin()
     }
   }
 
@@ -103,8 +102,8 @@ internal final class SubtreeDirtyTracker: Sendable {
     let isScrollOnly = ScrollDirtyScope.isActive
     let handler: (@Sendable () -> Void)? = state.withLock { current in
       guard slot >= 0 && slot < current.generations.count,
-        current.generations[slot] == expectedGeneration,
-        Self.isActive(slot, in: current.activeWords)
+        Self.isActive(slot, in: current.activeWords),
+        current.generations[slot].consume(expectedGeneration)
       else {
         return nil
       }
@@ -185,7 +184,7 @@ internal final class SubtreeDirtyTracker: Sendable {
       guard (current.activeWords[wordIndex] & mask) != 0 else {
         return
       }
-      current.generations[slot] &+= 1
+      current.generations[slot].retire()
       current.parents[slot] = nil
       current.dirtyWords[wordIndex] &= ~mask
       current.activeWords[wordIndex] &= ~mask
@@ -231,9 +230,10 @@ internal final class SubtreeDirtyTracker: Sendable {
     handler?()
   }
 
-  internal func markRootDirty() {
+  internal func markRootDirty(expectedGeneration: UInt64? = nil) {
     let isScrollOnly = ScrollDirtyScope.isActive
     let handler: (@Sendable () -> Void)? = state.withLock { current in
+      if let expectedGeneration, !current.rootGeneration.consume(expectedGeneration) { return nil }
       current.rootDirty = true
       if isScrollOnly {
         current.hasScrollDirty = true
@@ -299,9 +299,20 @@ internal final class SubtreeDirtyTracker: Sendable {
     }
   }
 
-  internal func clearRootDirty() {
+  internal func beginRootTracking() -> UInt64 {
     state.withLock { current in
       current.rootDirty = false
+      return current.rootGeneration.begin()
+    }
+  }
+
+  internal func finishTracking(slot: Int?) {
+    state.withLock { current in
+      if let slot {
+        current.generations[slot].finish()
+      } else {
+        current.rootGeneration.finish()
+      }
     }
   }
 
@@ -473,6 +484,7 @@ internal struct SemanticNodeSpec {
 @AppActor
 internal final class SubtreeCacheStore {
   internal let tracker = SubtreeDirtyTracker()
+  internal var rootObservation: LoweringObservation?
   internal let viewStateStore = ViewStateStore()
   internal let scrollHost = ScrollHostBucket()
   internal var entriesByPath: [StructuralPath: CachedSubtreeEntry] = [:]

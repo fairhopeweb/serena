@@ -20,6 +20,27 @@ import Testing
 @Suite("Declarative WebView, Clipping & Overlay Occlusion")
 struct WebViewUITests {
   init() { ensureTestGPUBackendRegistered() }
+
+  @Test("Vertical edge delegation is local to the requesting browser")
+  @AppActor
+  func scrollDelegation() async throws {
+    let driver = SpyWebViewDriver()
+    let host = await SerenaAppHost.start(
+      root: HStack(spacing: 0) {
+        WebView(html: "<p>Inline patch</p>")
+          .scrollPassthroughPolicy(.atEdges(axes: .vertical))
+          .frame(width: 200, height: 100)
+        WebView(html: "<p>File</p>").frame(width: 200, height: 100)
+      }.webViewDriver(driver),
+      width: 400, height: 100)
+    _ = try await host.commitAndRender(at: 0)
+    let children = host.nativeSurfacePlacements.sorted { $0.rect.x < $1.rect.x }
+    try #require(children.count == 2)
+    #expect(children[0].passesVerticalEdges)
+    #expect(!children[0].passesHorizontalEdges)
+    #expect(!children[1].passesVerticalEdges && !children[1].passesHorizontalEdges)
+  }
+
   @Test(
     "Sheet overlay occlusion captures one-shot async snapshot behind .sheet and restores on dismiss"
   )

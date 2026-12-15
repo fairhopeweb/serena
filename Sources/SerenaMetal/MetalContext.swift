@@ -407,11 +407,12 @@ package final class MetalContext: Sendable {
   }
 
   deinit {
-    binaryArchive?.flushPendingSync()
+    binaryArchive?.flushPendingSync(duringShutdown: true)
     pipelines.releaseAll()
   }
 
-  /// Synchronously persists any newly compiled pipelines queued for the on-disk binary archive.
+  /// Waits up to five seconds for pending archive writes. On timeout the worker retains
+  /// any batch in progress, and this call returns `false`.
   @discardableResult
   package func flushBinaryArchive() -> Bool {
     binaryArchive?.flushPendingSync() ?? false

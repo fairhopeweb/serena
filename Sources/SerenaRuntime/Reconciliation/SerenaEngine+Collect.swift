@@ -71,6 +71,7 @@ internal struct SubtreeCollectContext {
     let hitClip = hasTransform ? RetainedSceneTree.unclippedLayoutRect : inheritedClip
     let emitHit =
       !isDisplayNone && !effectiveHidden && !isDegenerateScale && effectiveAllowsHit
+      && !node.visual.hitTestChildrenOnly
       && (effectiveOpacity > 0.001 || node.visual.contentShapeRect)
     let clipsChildren =
       node.visual.clipToBounds || node.scrollEnabled

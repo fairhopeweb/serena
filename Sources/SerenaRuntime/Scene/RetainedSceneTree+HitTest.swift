@@ -109,6 +109,7 @@ extension RetainedSceneTree {
     let hitClip = hasTransform ? Self.unclippedLayoutRect : context.inheritedClip
     let emitHit =
       !context.hiddenByDisplayNone && !effectiveHidden && !isDegenerate && effectiveAllowsHit
+      && !visual.hitTestChildrenOnly
       && (effectiveOpacity > 0.001 || visual.contentShapeRect)
     let clipsChildren =
       visual.clipToBounds || payload.scrollSpec != nil

@@ -35,6 +35,7 @@ internal struct VisualFlags: OptionSet, BitwiseCopyable, Sendable, Equatable {
   internal static let isVisuallyHidden = VisualFlags(rawValue: 1 << 3)
   internal static let contentShapeRect = VisualFlags(rawValue: 1 << 4)
   internal static let frontChrome = VisualFlags(rawValue: 1 << 5)
+  internal static let hitTestChildrenOnly = VisualFlags(rawValue: 1 << 6)
   internal static let defaultFlags: VisualFlags = [.allowsHitTesting]
 }
 
@@ -265,6 +266,12 @@ extension NodeVisual {
   package var allowsHitTesting: Bool {
     get { flags.contains(.allowsHitTesting) }
     set { setFlag(.allowsHitTesting, newValue) }
+  }
+
+  /// A layout-only container contributes no hit of its own. Its children remain eligible.
+  package var hitTestChildrenOnly: Bool {
+    get { flags.contains(.hitTestChildrenOnly) }
+    set { setFlag(.hitTestChildrenOnly, newValue) }
   }
 
   package var isVisuallyHidden: Bool {

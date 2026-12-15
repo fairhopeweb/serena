@@ -289,6 +289,12 @@ package struct LifecycleModifierView<Content: View>: PrimitiveView, ViewLowerabl
     case .onDisappear(let action):
       spec.onDisappearHandlers.append { environmentLayer.withCurrent { action() } }
     case .onFileDrop(var target):
+      target.key = LifecycleModifierKey(
+        path: path, provenance: provenance, occurrence: spec.fileDropHandlers.count
+      )
+      if let id = target.destinationID {
+        target.destinationID = { environmentLayer.withCurrent { id() } }
+      }
       let action = target.perform
       target.perform = { drop in environmentLayer.withCurrent { action(drop) } }
       spec.fileDropHandlers.append(target)

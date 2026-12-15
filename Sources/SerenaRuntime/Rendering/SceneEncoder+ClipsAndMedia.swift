@@ -294,6 +294,7 @@ extension SceneEncoder {
     instanceRange: Range<Int>,
     into hits: inout [HitEntry]
   ) {
+    guard !payload.visual.hitTestChildrenOnly else { return }
     hits.append(
       HitEntry(
         nodeID: payload.nodeID, key: payload.key, role: payload.role, label: payload.label,

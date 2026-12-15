@@ -80,7 +80,8 @@ jobs:
         run: swift --version
 
       - name: Lint (swift format)
-        run: swift format lint --strict --recursive Sources Tests Examples Plugins Macros Package.swift
+        run: |
+          swift format lint --strict --recursive Sources Tests Examples Plugins Macros Package.swift
 
       - name: Install Vulkan software driver (Lavapipe ICD)
         run: |
@@ -118,6 +119,26 @@ jobs:
           tar -xzf .serena-dist/*.tar.gz -C /tmp/serena-unpacked
           /tmp/serena-unpacked/*/AppRun --help
 
+  linux-examples:
+    name: Desktop examples and Hub workspace (Linux Swift 6.4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: swift:6.4
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build and test the desktop examples as external consumers
+        run: |
+          swift build --package-path Examples --scratch-path /tmp/serena-examples -debug-info-format none
+          swift test --package-path Examples --scratch-path /tmp/serena-examples -debug-info-format none
+          bin=$(swift build --package-path Examples --scratch-path /tmp/serena-examples --show-bin-path)
+          "$bin/serena-hub-reference" --headless --scene workspace --settle \
+            --snap /tmp/workspace.png --tree /tmp/workspace.json
+          test -s /tmp/workspace.png
+          grep -Fq 'composer.editor' /tmp/workspace.json
+          grep -Fq 'row.19999' /tmp/workspace.json
+
   linux-audits:
     name: Linux Audits (No-Traits, DocC, Purity, & Macros)
     runs-on: ubuntu-latest
@@ -131,12 +152,6 @@ jobs:
         run: |
           swift build -debug-info-format none --scratch-path /tmp/serena-notraits --disable-default-traits --target SerenaUI
           rm -rf /tmp/serena-notraits
-
-      - name: Build and test the desktop examples as external consumers
-        run: |
-          swift build --package-path Examples --scratch-path /tmp/serena-examples -debug-info-format none
-          swift test --package-path Examples --scratch-path /tmp/serena-examples -debug-info-format none
-          rm -rf /tmp/serena-examples
 
       - name: Verify static DocC build
         run: |
@@ -223,7 +238,8 @@ jobs:
           sw_vers
 
       - name: Lint (swift format)
-        run: swift format lint --strict --recursive Sources Tests Examples Plugins Macros Package.swift
+        run: |
+          swift format lint --strict --recursive Sources Tests Examples Plugins Macros Package.swift
 
       - name: Build default traits (SerenaMetal, zero wgpu-native download)
         run: swift build

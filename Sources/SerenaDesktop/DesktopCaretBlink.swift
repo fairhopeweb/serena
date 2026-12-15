@@ -18,7 +18,7 @@ internal final class DesktopCaretBlink {
 
   func observe(_ event: HostEvent) {
     switch event {
-    case .ime, .fileDrop:
+    case .ime, .fileDrop, .fileDropResolved(_, .some):
       inputRevision &+= 1
     case .key(let key) where key.isDown:
       inputRevision &+= 1

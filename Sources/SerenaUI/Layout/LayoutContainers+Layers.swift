@@ -141,12 +141,14 @@ package struct BackgroundLayerView<
     layerPatch.layout.alignItems = alignment.horizontal.alignItems
     layerPatch.layout.justifyContent = alignment.vertical.justifyContent
     layerPatch.role = .generic
-    return session.makeContainerNode(
+    var layer = session.makeContainerNode(
       path: path,
       patch: layerPatch,
       provenance: provenance,
       children: children
     )
+    layer.descriptor.visual.hitTestChildrenOnly = true
+    return layer
   }
 
   private static func isFlexibleEmptyBox(_ node: LoweredNode) -> Bool {

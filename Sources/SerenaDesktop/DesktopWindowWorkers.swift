@@ -291,7 +291,10 @@ internal struct DesktopWindowWorkers: Sendable {
       context.displayLinkPacer.setDemand(hasActiveWork ? .interactive : .none, now: nowSec)
       if !shouldPresentThisPass && !retryingReconfigure && !hasActiveWork {
         context.displayLinkPacer.pollCoasting(now: nowSec)
-        if context.renderChannel.hasPendingWork { continue }
+        if context.renderChannel.hasPendingWork {
+          await Task.yield()
+          continue
+        }
         pipeline.trimGPUResources(hidden: false)
         return
       }
@@ -316,7 +319,11 @@ internal struct DesktopWindowWorkers: Sendable {
         continue
       }
       if !pipeline.hasActiveAnimations && !context.appState.hasActiveKeyframesSnapshot() {
-        if context.renderChannel.hasPendingWork { continue }
+        if context.renderChannel.hasPendingWork {
+          // A live producer can refill the channel every frame. Let queued scene commits run.
+          await Task.yield()
+          continue
+        }
         context.displayLinkPacer.setDemand(.none, now: context.elapsedSeconds())
         pipeline.trimGPUResources(hidden: false)
         return

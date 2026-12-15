@@ -362,7 +362,7 @@ extension NativeSurfaceView {
         snapshot: nil,
         diagnosticError: spec.diagnosticError,
         onPollEvents: spec.onPollEvents,
-        onDisappear: spec.onDisappear
+        onDisappear: spec.onDisappear, scrollPolicy: spec.scrollPolicy
       )
     }
   }

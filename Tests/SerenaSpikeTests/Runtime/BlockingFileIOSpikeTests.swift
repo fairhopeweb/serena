@@ -5,8 +5,13 @@ import Testing
 @testable import SerenaCore
 
 #if canImport(Dispatch)
-  @Suite("Blocking file I/O admission and cancellation")
+  // Only one test at a time should tie up Dispatch workers with stalled reads.
+  @Suite("Blocking file I/O admission and cancellation", .serialized)
   struct BlockingFileIOSpikeTests {
+    // All waits in a test share one deadline, including the 32 FIFO registrations.
+    private static let timeoutMilliseconds: Int32 = 30_000
+    private let deadline = ContinuousClock.now.advanced(by: .milliseconds(Self.timeoutMilliseconds))
+
     /// Models a stalled syscall. Only blocking I/O workers wait on this condition.
     private final class Stall: Sendable {
       private let condition = OSConditionLock()
@@ -16,7 +21,8 @@ import Testing
       func block() -> Bool {
         condition.withLock {
           started.wrappingAdd(1, ordering: .relaxed)
-          return condition.wait(timeoutMilliseconds: 10_000) {
+          // Keep the worker stalled past the test deadline, even on a busy runner.
+          return condition.wait(timeoutMilliseconds: 2 * timeoutMilliseconds) {
             !released.load(ordering: .relaxed)
           }
         }
@@ -30,10 +36,15 @@ import Testing
       }
     }
 
-    private func waitUntil(_ predicate: () -> Bool) async throws {
-      let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-      while !predicate() && ContinuousClock.now < deadline { await Task.yield() }
-      try #require(predicate())
+    private func waitForCount(
+      _ expected: Int,
+      sourceLocation: SourceLocation = #_sourceLocation,
+      _ count: () -> Int
+    ) async throws {
+      while count() != expected && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(1))
+      }
+      try #require(count() == expected, sourceLocation: sourceLocation)
     }
 
     @Test("Cancellation racing a permit handoff cannot strand the next read")
@@ -42,23 +53,23 @@ import Testing
       let stall = Stall()
       defer { stall.release() }
       let first = Task { try await pool.run { stall.block() } }
-      try await waitUntil { stall.started.load(ordering: .relaxed) == 1 }
+      try await waitForCount(1) { stall.started.load(ordering: .relaxed) }
       let finished = Atomic<Int>(0)
       let racing = Task {
         defer { finished.wrappingAdd(1, ordering: .relaxed) }
         try await pool.run {}
       }
-      try await waitUntil { pool.pendingCount == 1 }
+      try await waitForCount(1) { pool.pendingCount }
       let next = Task {
         defer { finished.wrappingAdd(1, ordering: .relaxed) }
         return try await pool.run { 42 }
       }
       defer { next.cancel() }
-      try await waitUntil { pool.pendingCount == 2 }
+      try await waitForCount(2) { pool.pendingCount }
 
       stall.release()
       racing.cancel()
-      try await waitUntil { finished.load(ordering: .relaxed) == 2 }
+      try await waitForCount(2) { finished.load(ordering: .relaxed) }
       #expect(try await first.value)
       // The racing read may finish before cancellation or lose the handoff.
       do { try await racing.value } catch is CancellationError {}
@@ -72,14 +83,14 @@ import Testing
       let stall = Stall()
       defer { stall.release() }
       let first = Task { try await pool.run { stall.block() } }
-      try await waitUntil { stall.started.load(ordering: .relaxed) == 1 }
+      try await waitForCount(1) { stall.started.load(ordering: .relaxed) }
 
       let order = Mutex<[Int]>([])
       var waiting: [Task<Void, any Error>] = []
       for index in 0..<32 {
         waiting.append(Task { try await pool.run { order.withLock { $0.append(index) } } })
         // Wait for registration so the test does not assume a task scheduling order.
-        try await waitUntil { pool.pendingCount == waiting.count }
+        try await waitForCount(waiting.count) { pool.pendingCount }
       }
       let cancelled = [15, 0, 31]
       for index in cancelled {
@@ -104,11 +115,11 @@ import Testing
       let reads = (0..<2).map { _ in
         Task { try await pool.run { stall.block() } }
       }
-      try await waitUntil { stall.started.load(ordering: .relaxed) == 2 }
+      try await waitForCount(2) { stall.started.load(ordering: .relaxed) }
       let waiting = (0..<16).map { _ in
         Task { try await pool.run { stall.block() } }
       }
-      try await waitUntil { pool.pendingCount == waiting.count }
+      try await waitForCount(waiting.count) { pool.pendingCount }
       reads[0].cancel()
       await #expect(throws: CancellationError.self) { _ = try await reads[0].value }
       #expect(pool.pendingCount == waiting.count)

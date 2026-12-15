@@ -387,6 +387,22 @@ internal struct Phase26FlowHostView: View {
 // MARK: - TimelineView & AsyncImage Fixtures
 
 @AppActor
+internal func tickTimeline(_ host: SerenaAppHost<some View>, by step: Duration) async throws {
+  // Register before advancing, then wait for the timeline's state write before committing.
+  await host.clock.waitForWaiters(count: 1)
+  try Task.checkCancellation()
+  let (wakes, signal) = AsyncStream<Void>.makeStream()
+  host.setOnWakeNeeded { signal.yield() }
+  defer { host.setOnWakeNeeded(nil) }
+  var iterator = wakes.makeAsyncIterator()
+  host.clock.advance(by: step)
+  _ = await iterator.next()
+  try Task.checkCancellation()
+  // Lifecycle reconciliation runs on AppActor. No scheduled tick needs a render submission.
+  _ = host.buildSceneCommit()
+}
+
+@AppActor
 @Observable
 internal final class Phase26TimelineModel {
   var mounted = true

@@ -1,5 +1,6 @@
 public import SerenaCore
 public import SerenaLayout
+private import Synchronization
 
 /// Mouse or stylus button identifier reported by pointer events.
 @frozen
@@ -213,6 +214,7 @@ public struct FileDropEvent: Sendable, Equatable, Hashable {
   public var payload: ClipboardPayload
   public var text: String?
   public var position: SIMD2<Float>
+  package var receipt: FileDropReceipt?
 
   public init(
     paths: [String] = [],
@@ -228,6 +230,32 @@ public struct FileDropEvent: Sendable, Equatable, Hashable {
       position.y.isFinite ? position.y : 0.0
     )
   }
+}
+
+/// All copies of a native transfer share one decision. An event dropped by the host queue
+/// releases its files when the last copy goes away.
+package final class FileDropReceipt: Sendable, Hashable {
+  package let attempt: Attempt
+  private let cleanup: Mutex<(@Sendable () -> Void)?>
+
+  package init(attempt: Attempt, cleanup: @escaping @Sendable () -> Void) {
+    self.attempt = attempt
+    self.cleanup = Mutex(cleanup)
+  }
+
+  private func take() -> (@Sendable () -> Void)? {
+    cleanup.withLock { action in
+      defer { action = nil }
+      return action
+    }
+  }
+
+  package func accept() -> Bool { take() != nil }
+  package func discard() { take()?() }
+  deinit { discard() }
+
+  package static func == (lhs: FileDropReceipt, rhs: FileDropReceipt) -> Bool { lhs === rhs }
+  package func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
 }
 
 /// Pinch-to-zoom magnification gesture event in logical window coordinates.
@@ -269,6 +297,11 @@ public enum HostEvent: Sendable, Equatable, Hashable {
   case accessibilityDisplayChange(AccessibilityDisplayOptions)
   case fileDragHover(FileDragEvent)
   case fileDragLeave
+  /// The source committed to an asynchronous transfer. Pick the destination at this point.
+  case fileDropBegan(Attempt, FileDragEvent)
+  /// Complete that transfer once, or cancel it with a nil payload.
+  case fileDropResolved(Attempt, FileDropEvent?)
+  /// An immediately available payload.
   case fileDrop(FileDropEvent)
   case magnify(MagnifyEvent)
   case safeAreaChange(EdgeInsets)

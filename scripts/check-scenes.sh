@@ -19,8 +19,9 @@ if [[ $# -eq 2 ]]; then echo "Evidence: $out"; fi
 checker="$work/check-scenes"
 swiftc -swift-version 6 -warnings-as-errors -strict-memory-safety \
   "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-scenes.swift" -o "$checker"
-apps=(serena-agent-workspace serena-beat serena-launcher serena-mail serena-press
-  serena-settings serena-showcase serena-studio serena-trail serena-voice-hud)
+apps=(serena-agent-workspace serena-beat serena-hub-reference serena-launcher
+  serena-mail serena-press serena-settings serena-showcase serena-studio serena-trail
+  serena-voice-hud)
 fail=0; cap_errs=(); records=(); i=0
 for app in "${apps[@]}"; do
   i=$((i + 1))

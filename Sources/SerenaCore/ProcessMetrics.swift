@@ -22,6 +22,12 @@ public enum ProcessMetrics {
     threadCPUTime().systemSeconds
   }
 
+  /// Logical buffer and texture bytes owned by Serena renderers, including pending releases.
+  /// This gauge excludes driver overhead and allocations made by embedded SDKs.
+  public static func logicalGPUBytes() -> UInt64 {
+    MemoryRegistry.shared.snapshot().logicalGPUBytes
+  }
+
   /// Returns live process resident set size (RSS) in bytes (`0` when unavailable).
   public static func residentBytes() -> UInt64 {
     serena_read_process_rss_bytes()

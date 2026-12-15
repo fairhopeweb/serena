@@ -96,6 +96,15 @@ public struct WebView: View {
   package let provenance: SourceProvenance
 
   private let source: Source
+  private var scrollPolicy: NativeSurfaceScrollPassthroughPolicy = .none
+
+  /// Allows a containing scroll view to take gestures beginning at the page boundary.
+  /// A gesture and its momentum stay with the same owner. By default the page owns both.
+  public func scrollPassthroughPolicy(_ policy: NativeSurfaceScrollPassthroughPolicy) -> Self {
+    var copy = self
+    copy.scrollPolicy = policy
+    return copy
+  }
 
   /// Creates a `WebView` synchronized with a two-way `Binding<URL>`.
   public init(
@@ -232,6 +241,7 @@ public struct WebView: View {
         let semanticLabel = nav.title.isEmpty ? (resolvedURL ?? "WebView") : nav.title
         return ManagedNativeSurfaceRenderSpec(
           surfaceID: controller.surfaceID,
+          scrollPolicy: scrollPolicy,
           semanticRole: .webArea,
           semanticLabel: semanticLabel,
           semanticValue: resolvedURL,

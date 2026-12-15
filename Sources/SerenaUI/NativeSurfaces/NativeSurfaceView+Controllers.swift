@@ -38,6 +38,7 @@ package struct ManagedNativeSurfaceCommitContext {
 /// `NativeSurfaceView`.
 package struct ManagedNativeSurfaceRenderSpec {
   package let surfaceID: NativeSurfaceID
+  package let scrollPolicy: NativeSurfaceScrollPassthroughPolicy
   package let semanticRole: SemanticRole
   package let semanticLabel: String
   package let semanticValue: String?
@@ -51,6 +52,7 @@ package struct ManagedNativeSurfaceRenderSpec {
 
   package init(
     surfaceID: NativeSurfaceID,
+    scrollPolicy: NativeSurfaceScrollPassthroughPolicy = .none,
     semanticRole: SemanticRole,
     semanticLabel: String,
     semanticValue: String?,
@@ -63,6 +65,7 @@ package struct ManagedNativeSurfaceRenderSpec {
     onDisappear: (@AppActor () -> Void)?
   ) {
     self.surfaceID = surfaceID
+    self.scrollPolicy = scrollPolicy
     self.semanticRole = semanticRole
     self.semanticLabel = semanticLabel
     self.semanticValue = semanticValue

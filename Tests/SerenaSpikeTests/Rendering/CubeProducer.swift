@@ -82,7 +82,9 @@
       return target
     }
 
-    func draw(slot: Int, tick: UInt64) throws {
+    func draw(
+      slot: Int, tick: UInt64, onCompleted: (@Sendable (Double) -> Void)? = nil
+    ) throws {
       guard resolved.indices.contains(slot), let buffer = queue.makeCommandBuffer() else {
         throw Failure.command
       }
@@ -105,6 +107,12 @@
         baseInstance: Int(tick % 240))
       encoder.endEncoding()
       buffer.encodeSignalEvent(ready, value: tick)
+      if let onCompleted {
+        buffer.addCompletedHandler { result in
+          let duration = result.gpuEndTime - result.gpuStartTime
+          onCompleted(result.status == .completed ? duration : -1)
+        }
+      }
       buffer.commit()
     }
 

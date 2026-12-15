@@ -288,21 +288,6 @@ struct AdvancedLayoutAndMediaTests {
 // MARK: - TimelineView & AsyncImage Tests
 
 extension AdvancedLayoutAndMediaTests {
-  @AppActor
-  private func tick(_ host: SerenaAppHost<some View>, by step: Duration) async throws {
-    // Register before advancing, then wait for the timeline's state write before committing.
-    await host.clock.waitForWaiters(count: 1)
-    try Task.checkCancellation()
-    let (wakes, signal) = AsyncStream<Void>.makeStream()
-    host.setOnWakeNeeded { signal.yield() }
-    defer { host.setOnWakeNeeded(nil) }
-    var iterator = wakes.makeAsyncIterator()
-    host.clock.advance(by: step)
-    _ = await iterator.next()
-    try Task.checkCancellation()
-    await host.commit()
-  }
-
   @Test("TimelineView .periodic ticks cancel on unmount & deinit", .timeLimit(.minutes(1)))
   @AppActor
   func timelineViewPeriodicAndDeinitCancellation() async throws {
@@ -314,17 +299,17 @@ extension AdvancedLayoutAndMediaTests {
     )
     let clock = try #require(host?.clock)
     try await TimelineClock.$virtual.withValue(clock) {
-      await host?.commit()
-      for _ in 0..<2 { try await tick(try #require(host), by: .seconds(1)) }
+      _ = host?.buildSceneCommit()
+      for _ in 0..<2 { try await tickTimeline(try #require(host), by: .seconds(1)) }
       #expect(model.recordedDates.map(\.timeIntervalSinceReferenceDate) == [0, 1, 2])
       await clock.waitForWaiters(count: 1)
       model.mounted = false
-      await host?.commit()
+      _ = host?.buildSceneCommit()
       #expect(host?.activeLifecycleTaskCount == 0)
       #expect(clock.waiterCount == 0)
 
       model.mounted = true
-      await host?.commit()
+      _ = host?.buildSceneCommit()
       await clock.waitForWaiters(count: 1)
       #expect(host?.activeLifecycleTaskCount == 1)
     }
@@ -334,55 +319,68 @@ extension AdvancedLayoutAndMediaTests {
     #expect(clock.waiterCount == 0)
   }
 
-  @Test("TimelineView paused, reducedMotion, .explicit, & .everyMinute", .timeLimit(.minutes(1)))
+  @Test("A paused TimelineView renders once and finishes without scheduling a tick")
   @AppActor
-  func timelineViewAnimationPausedExplicitAndEveryMinute() async throws {
-    let animModel = Phase26TimelineModel()
-    animModel.paused = true
-    let pausedHost = await SerenaAppHost.start(
-      root: Phase26AnimationTimelineHost(model: animModel),
-      width: 200, height: 60
+  func timelineViewPaused() async {
+    let model = Phase26TimelineModel()
+    model.paused = true
+    let host = await SerenaAppHost.start(
+      root: Phase26AnimationTimelineHost(model: model), width: 200, height: 60
     )
-    await pausedHost.commit()
-    let paused = await commitUntil(host: pausedHost) { pausedHost.activeLifecycleTaskCount == 0 }
-    #expect(paused)
-    #expect(animModel.recordedDates.count == 1)
+    await TimelineClock.$virtual.withValue(host.clock) {
+      await host.commit()
+      let finished = await commitUntil(host: host) { host.activeLifecycleTaskCount == 0 }
+      #expect(finished)
+    }
+    #expect(model.recordedDates == [Date(timeIntervalSinceReferenceDate: 0)])
+    #expect(host.clock.waiterCount == 0)
+  }
 
-    let reducedModel = Phase26TimelineModel()
-    let reducedHost = await SerenaAppHost.start(
-      root: Phase26AnimationTimelineHost(model: reducedModel),
-      width: 200, height: 60, reducedMotion: true
+  @Test("TimelineView clamps the animation cadence under reduced motion")
+  @AppActor
+  func timelineViewReducedMotion() async {
+    let model = Phase26TimelineModel()
+    let host = await SerenaAppHost.start(
+      root: Phase26AnimationTimelineHost(model: model), width: 200, height: 60, reducedMotion: true
     )
-    await reducedHost.commit()
-    #expect(reducedModel.recordedCadences.first == .seconds)
+    TimelineClock.$virtual.withValue(host.clock) {
+      _ = host.buildSceneCommit()
+    }
+    #expect(model.recordedCadences.first == .seconds)
     let lowFreqStep = AnimationTimelineSchedule(minimumInterval: 0.01)
       .effectiveInterval(for: .lowFrequency)
     #expect(lowFreqStep >= 1.0)
-    reducedHost.cancelAllLifecycleTasks()
+    host.cancelAllLifecycleTasks()
+  }
 
+  @Test("TimelineView finishes after its last explicit date", .timeLimit(.minutes(1)))
+  @AppActor
+  func timelineViewExplicit() async throws {
     let now = Date(timeIntervalSinceReferenceDate: 0)
     let d1 = now.addingTimeInterval(1)
     let d2 = now.addingTimeInterval(3)
     #expect(ExplicitTimelineSchedule([d1, d2]).entries(from: now, mode: .normal) == [d1, d2])
-    let expModel = Phase26TimelineModel()
-    let expHost = await SerenaAppHost.start(
-      root: Phase26ExplicitTimelineHost(model: expModel, dates: [d1, d2]), width: 200, height: 60
+    let model = Phase26TimelineModel()
+    let host = await SerenaAppHost.start(
+      root: Phase26ExplicitTimelineHost(model: model, dates: [d1, d2]), width: 200, height: 60
     )
-    try await TimelineClock.$virtual.withValue(expHost.clock) {
-      await expHost.commit()
-      #expect(expModel.recordedDates == [now])
-      try await tick(expHost, by: .seconds(1))
-      #expect(expModel.recordedDates == [now, d1])
-      #expect(expHost.activeLifecycleTaskCount == 1)
-      try await tick(expHost, by: .seconds(2))
-      #expect(expModel.recordedDates == [now, d1, d2])
-      #expect(expHost.activeLifecycleTaskCount == 0)
+    try await TimelineClock.$virtual.withValue(host.clock) {
+      _ = host.buildSceneCommit()
+      #expect(model.recordedDates == [now])
+      try await tickTimeline(host, by: .seconds(1))
+      #expect(model.recordedDates == [now, d1])
+      #expect(host.activeLifecycleTaskCount == 1)
+      try await tickTimeline(host, by: .seconds(2))
+      #expect(model.recordedDates == [now, d1, d2])
+      #expect(host.activeLifecycleTaskCount == 0)
     }
+  }
 
-    let minuteSeq = EveryMinuteTimelineSchedule().entries(from: now, mode: .normal)
-    let minuteDates = Array(minuteSeq.prefix(2))
-    #expect(minuteDates.count == 2)
-    #expect(abs(minuteDates[1].timeIntervalSince(minuteDates[0]) - 60.0) < 1e-6)
+  @Test("EveryMinuteTimelineSchedule produces consecutive minute boundaries")
+  func timelineViewEveryMinute() {
+    let now = Date(timeIntervalSinceReferenceDate: 0)
+    let entries = EveryMinuteTimelineSchedule().entries(from: now, mode: .normal)
+    #expect(Array(entries.prefix(2)) == [now, now.addingTimeInterval(60)])
   }
 
   @Test("AsyncImage loads via custom loader and deduplicates concurrent ImageCache decodes")

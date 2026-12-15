@@ -1,4 +1,3 @@
-import Observation
 import SerenaA11y
 import SerenaCore
 import SerenaLayout
@@ -50,6 +49,7 @@ internal struct LoweringSession {
   internal var preferenceGeometry: [NodeID: GeometryReaderReport] = [:]
   internal var measuredChanges: Set<NodeID> = []
   internal var evaluatedSlots: Set<Int> = []
+  internal var retiringObservations: [LoweringObservation] = []
   internal var collectedPreferences = PreferenceValues()
   internal var collectedPreferenceObservers: [CollectedPreferenceObserver] = []
   internal var visitedPreferenceObserverKeys: Set<PreferenceObserverKey> = []
@@ -272,6 +272,8 @@ extension LoweringSession {
     let existing = cache.entriesByPath[slotPath]
     let tracker = cache.tracker
     let slotIndex = existing?.slotIndex ?? tracker.allocateSlot(parent: parentSlot)
+    if let existing { retiringObservations.append(existing.observation) }
+    let observation = LoweringObservation()
     let generation = tracker.beginTracking(slot: slotIndex, parent: parentSlot)
     let subtreeLayer = EnvironmentScopeLayer(bridging: environmentLayer)
     let previousLayer = environmentLayer
@@ -283,14 +285,15 @@ extension LoweringSession {
 
     let result = captureRegistrations { session in
       EnvironmentValues.$current.withValue(session.environment) {
-        withObservationTracking(options: .didSet) {
+        observation.track {
           session.lowerView(builder(), path: slotPath.child(0), overlayPatch: nil)
-        } onChange: { [weak tracker] _ in
+        } onChange: { [weak tracker] in
           tracker?.markDirty(slot: slotIndex, expectedGeneration: generation)
         }
       }
     }
 
+    tracker.finishTracking(slot: slotIndex)
     let dependencies = accessRecorder?.popSubtree() ?? []
     let childPaths = collectedChildPathsStack.popLast() ?? []
     let statePaths = collectedStatePathsStack.popLast() ?? []
@@ -301,7 +304,7 @@ extension LoweringSession {
     environmentLayer = previousLayer
 
     let stampedNodes = cache.storeEvaluatedSubtree(
-      slotPath: slotPath, slotIndex: slotIndex, debugID: debugID,
+      slotPath: slotPath, slotIndex: slotIndex, observation: observation, debugID: debugID,
       countEvaluation: evaluatedSlots.insert(slotIndex).inserted, inputs: builderInputs,
       dependencies: dependencies,
       subtreeLayer: subtreeLayer, loweredNodes: result.nodes, childPaths: childPaths,

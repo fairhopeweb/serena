@@ -14,15 +14,17 @@
     }
 
     enum Event: Sendable {
-      case receive(count: Int, drop: FileDropEvent)
+      case receive(count: Int, offer: MacDropBridge.Offer)
       case copied(Attempt, String?)
+      case revoke(Attempt)
       case cancel
       case close
     }
 
     enum Effect: Sendable {
-      case begin(Attempt)
+      case begin(Attempt, FileDragEvent)
       case discard(Attempt)
+      case abort(Attempt)
       case deliver(Attempt, FileDropEvent)
     }
 
@@ -32,6 +34,10 @@
       if case .closed = state { return .none }
       var effects = Effects<Effect>.none
       switch event {
+      case .revoke(let id):
+        guard case .receiving(let token, _, _) = state, id == token else { return .none }
+        state = .idle
+        return .one(.abort(id))
       case .copied(let id, let path):
         guard case .receiving(let token, let remaining, var drop) = state, id == token
         else { return .none }
@@ -46,10 +52,10 @@
         if case .receiving(let id, _, _) = state { effects.append(.discard(id)) }
         state = .idle
         if case .close = event { state = .closed }
-        if case .receive(let count, let drop) = event, count > 0 {
+        if case .receive(let count, let offer) = event, count > 0 {
           let token = sequence.next()
-          state = .receiving(token, count, drop)
-          effects.append(.begin(token))
+          state = .receiving(token, count, offer.drop)
+          effects.append(.begin(token, offer.drag))
         }
       }
       return effects
@@ -60,14 +66,15 @@
   internal final class MacPromisedDrop {
     private var state = PromisedDropMachine.State.idle
     private var sequence = AttemptSequence()
-    private var directories: [Attempt: URL] = [:]
-    private let queue = OperationQueue()
+    private(set) var directories: [Attempt: URL] = [:]
+    private var queue: OperationQueue?
     private let emit: @Sendable (HostEvent) -> Void
 
     init(emit: @escaping @Sendable (HostEvent) -> Void) {
       self.emit = emit
-      queue.maxConcurrentOperationCount = 1
     }
+
+    isolated deinit { close() }
 
     nonisolated static func kind(for identifier: String) -> FileDropKind? {
       guard let type = UTType(identifier) else { return nil }
@@ -83,53 +90,86 @@
       }
     }
 
-    func receive(_ receivers: [NSFilePromiseReceiver], drop: FileDropEvent) {
+    func receive(_ receivers: [NSFilePromiseReceiver], offer: MacDropBridge.Offer) {
       let count = receivers.reduce(0) { $0 + max(1, $1.fileTypes.count) }
-      step(.receive(count: count, drop: drop), receivers: receivers)
+      step(.receive(count: count, offer: offer), receivers: receivers)
     }
 
     func cancel() { step(.cancel) }
 
     func close() {
       step(.close)
-      queue.cancelAllOperations()
       for url in directories.values { try? FileManager.default.removeItem(at: url) }
       directories.removeAll()
     }
 
-    private func step(
+    func step(
       _ event: PromisedDropMachine.Event, receivers: [NSFilePromiseReceiver] = []
     ) {
       let effects = PromisedDropMachine.step(state: &state, sequence: &sequence, event: event)
       effects.forEachEffect { effect in
         switch effect {
-        case .begin(let id):
+        case .begin(let id, let drag):
+          var offer = drag
+          offer.cancellation = FileDropReceipt(attempt: id) { [weak self] in
+            MacThread0Trampoline.performOnMainThread { [weak self] in
+              self?.step(.revoke(id))
+            }
+          }
+          emit(.fileDropBegan(id, offer))
+          guard case .receiving(let token, _, _) = state, id == token else { return }
           request(receivers, id: id)
-        case .discard(let id):
-          if let url = directories.removeValue(forKey: id) {
-            try? FileManager.default.removeItem(at: url)
-          }
-          emit(.fileDragLeave)
+        case .discard(let id), .abort(let id):
+          queue?.cancelAllOperations()
+          queue = nil
+          discardDirectory(for: id)
+          // Host-initiated cancellation can run while the host is emptying its event queue.
+          if case .discard = effect { emit(.fileDropResolved(id, nil)) }
         case .deliver(let id, let drop):
-          if let root = directories[id] {
-            try? FileManager.default.removeItem(at: root.appendingPathComponent("incoming"))
-          }
-          emit(.fileDrop(drop))
+          queue = nil
+          emit(.fileDropResolved(id, resolvedDrop(drop, for: id)))
         }
       }
     }
 
-    private func request(_ receivers: [NSFilePromiseReceiver], id: Attempt) {
+    private func discardDirectory(for id: Attempt) {
+      guard let root = directories.removeValue(forKey: id) else { return }
+      try? FileManager.default.removeItem(at: root)
+    }
+
+    func resolvedDrop(_ drop: FileDropEvent, for id: Attempt) -> FileDropEvent? {
+      guard let root = directories[id] else { return nil }
+      try? FileManager.default.removeItem(at: root.appendingPathComponent("incoming"))
+      var result = drop
+      result.receipt = FileDropReceipt(attempt: id) { [weak self] in
+        MacThread0Trampoline.performOnMainThread { [weak self] in
+          self?.discardDirectory(for: id)
+        }
+      }
+      return result
+    }
+
+    func makeDirectory(for id: Attempt) throws -> URL {
       let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("serena-drop-\(UUID().uuidString)", isDirectory: true)
       let incoming = root.appendingPathComponent("incoming", isDirectory: true)
       directories[id] = root
+      try FileManager.default.createDirectory(at: incoming, withIntermediateDirectories: true)
+      return root
+    }
+
+    private func request(_ receivers: [NSFilePromiseReceiver], id: Attempt) {
+      let root: URL
       do {
-        try FileManager.default.createDirectory(at: incoming, withIntermediateDirectories: true)
+        root = try makeDirectory(for: id)
       } catch {
         cancel()
         return
       }
+      let incoming = root.appendingPathComponent("incoming", isDirectory: true)
+      let queue = OperationQueue()
+      queue.maxConcurrentOperationCount = 1
+      self.queue = queue
       for receiver in receivers {
         receiver.receivePromisedFiles(atDestination: incoming, options: [:], operationQueue: queue)
         {

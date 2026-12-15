@@ -455,7 +455,7 @@ internal final class CachedSubtreeTables {
 /// Cached evaluation result for one `ObservedSubtree` boundary.
 internal struct CachedSubtreeEntry {
   var slotIndex: Int
-  var debugID: String?
+  let observation: LoweringObservation
   var environmentDependencies: [EnvironmentDependency]
   var liveEnvironment: EnvironmentScopeLayer
   var nodes: [LoweredNode]
@@ -502,7 +502,7 @@ extension SubtreeCacheStore {
 
   internal func storeEvaluatedSubtree(
     slotPath: StructuralPath,
-    slotIndex: Int,
+    slotIndex: Int, observation: LoweringObservation,
     debugID: String?,
     countEvaluation: Bool,
     inputs: [BuilderInput],
@@ -533,7 +533,7 @@ extension SubtreeCacheStore {
     }
     entriesByPath[slotPath] = CachedSubtreeEntry(
       slotIndex: slotIndex,
-      debugID: debugID,
+      observation: observation,
       environmentDependencies: dependencies,
       liveEnvironment: subtreeLayer,
       nodes: stampedNodes,
