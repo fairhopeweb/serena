@@ -85,6 +85,40 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $sdk = Join-Path $env:RUNNER_TEMP "Microsoft.Web.WebView2"
           Copy-Item (Join-Path $sdk "build\native\x64\WebView2Loader.dll") $bin
+          # The NuGet SDK supplies the loader. Verify a usable WebView2 runtime
+          # through the same x64 loader the SDL test uses, including on clean Server images.
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class BrowserRuntime {
+              [DllImport("WebView2Loader.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+              private static extern int GetAvailableCoreWebView2BrowserVersionString(
+                  string folder, [MarshalAs(UnmanagedType.LPWStr)] out string version);
+              public static string Version() {
+                  string version;
+                  int status = GetAvailableCoreWebView2BrowserVersionString(null, out version);
+                  Console.WriteLine($"WebView2 availability HRESULT 0x{status:X8}");
+                  return status == 0 ? version : null;
+              }
+          }
+          '@
+          $env:PATH = "$bin;$env:PATH"
+          $version = [BrowserRuntime]::Version()
+          if (-not $version) {
+            $setup = Join-Path $env:RUNNER_TEMP "MicrosoftEdgeWebview2Setup.exe"
+            Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $setup
+            $signature = Get-AuthenticodeSignature -FilePath $setup
+            if ($signature.Status -ne 'Valid' -or
+                $signature.SignerCertificate.Subject -notmatch '(^|, )CN=Microsoft Corporation(,|$)') {
+              throw 'Invalid Microsoft signature on the Evergreen WebView2 bootstrapper'
+            }
+            $install = Start-Process $setup -ArgumentList '/silent','/install' -PassThru -Wait
+            Write-Host "WebView2 installer exit $($install.ExitCode)"
+            $version = [BrowserRuntime]::Version()
+          }
+          if (-not $version) { throw 'No WebView2 runtime detected after setup' }
+          Write-Host "WebView2 runtime $version"
+          $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP "serena-webview2"
           $env:SERENA_BROWSER_SPIKE = "windows"
           swift test --skip-build --test-product SerenaSpikeTests --filter NativeBrowserSpikeTests `
             2>&1 | Tee-Object -Variable spike
