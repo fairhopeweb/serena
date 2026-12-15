@@ -1,4 +1,5 @@
 internal import CSDL3
+internal import SerenaCore
 internal import SerenaHostSPI
 
 extension SDL3EventTranslator {
@@ -33,7 +34,16 @@ extension SDL3EventTranslator {
         isTextInputActive && down
         && !mods.contains(.control) && !mods.contains(.meta)
         && (Self.isPrintableCharacterKey(code) || hostKey.unshiftedCharacter != nil)
-      events.append(.key(hostKey))
+      let stale = staleTextInputStop(at: timestampNS)
+      if down && (stale ?? (preedit.state == .marked)) {
+        switch code {
+        case .arrowUp, .arrowDown, .arrowLeft, .arrowRight, .pageUp, .pageDown, .home, .end:
+          hostKey.belongsToPreedit = true
+        default: break
+        }
+      }
+      if down && stale == nil { preedit.send(.keyDown) }
+      if stale == nil || !hostKey.isTextInputAction { events.append(.key(hostKey)) }
     }
     return SDL3TranslationResult(events: events, needsRedraw: false, wasWakeEvent: false)
   }
@@ -44,16 +54,20 @@ extension SDL3EventTranslator {
     return String(scalar)
   }
 
-  internal func translateTextInput(windowID: UInt32, text: String?) -> SDL3TranslationResult {
-    guard matchesWindow(windowID), let text, !text.isEmpty else { return .empty }
+  internal mutating func translateTextInput(
+    windowID: UInt32, text: String?
+  ) -> SDL3TranslationResult {
+    guard matchesWindow(windowID), let text, !text.isEmpty,
+      case .one(let commit) = preedit.send(.input(text))
+    else { return .empty }
     return SDL3TranslationResult(
-      events: [.ime(.commit(text))],
+      events: [.ime(commit)],
       needsRedraw: false,
       wasWakeEvent: false
     )
   }
 
-  internal func translateTextEditing(
+  internal mutating func translateTextEditing(
     windowID: UInt32,
     text: String?,
     start: Int32,
@@ -61,12 +75,14 @@ extension SDL3EventTranslator {
   ) -> SDL3TranslationResult {
     guard matchesWindow(windowID) else { return .empty }
     guard let text, !text.isEmpty else {
+      preedit.send(.clear)
       return SDL3TranslationResult(
         events: [.ime(.cancel)],
         needsRedraw: false,
         wasWakeEvent: false
       )
     }
+    preedit.send(.mark)
     let byteRange = Self.utf8ByteRange(in: text, scalarStart: start, scalarLength: length)
     return SDL3TranslationResult(
       events: [.ime(.preedit(text, byteRange))],

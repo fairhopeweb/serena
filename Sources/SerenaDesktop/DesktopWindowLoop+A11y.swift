@@ -374,7 +374,7 @@ extension DesktopWindowLoop {
       if let latestLiveResize {
         ctx.renderChannel.setPresentsWithTransaction(latestLiveResize)
       }
-      ctx.appChannel.pushEvents(events)
+      ctx.appChannel.pushEvents(events, textInputResetID: slot.appliedTextInputResetID)
     }
     if ws.needsRedraw && !isNowPaused {
       if !slot.lastForwardedWindowRedraw || events.isEmpty {

@@ -46,7 +46,7 @@ extension SerenaAppHost {
       if textSelection.readOnlySelection != initialSelection { await reportTextSelection() }
       notifyWakeNeeded()
     case .key(let key):
-      keyboardRouter.handleKey(
+      await keyboardRouter.handleKey(
         key, at: resolvedTime, clipboard: clipboard,
         serialize: serializeSelection, writeClipboard: { clipboard.write($0) },
         markHighlightChanged: {

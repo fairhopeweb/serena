@@ -7,6 +7,37 @@
 #if __has_include("caccesskitbin.h")
 #include "caccesskitbin.h"
 
+_Static_assert(ACCESSKIT_ROLE_TEXT_RUN == 1 && ACCESSKIT_ROLE_TEXT_INPUT == 17 &&
+               ACCESSKIT_ROLE_MULTILINE_TEXT_INPUT == 31, "AccessKit text role codes");
+_Static_assert(ACCESSKIT_TEXT_DIRECTION_LEFT_TO_RIGHT == 0 &&
+               ACCESSKIT_TEXT_DIRECTION_RIGHT_TO_LEFT == 1 &&
+               sizeof(accesskit_text_direction) == 1, "AccessKit text direction ABI");
+#define CHECK_LAYOUT(local, upstream, field) \
+  _Static_assert(sizeof(local) == sizeof(struct upstream) && \
+                 _Alignof(local) == _Alignof(struct upstream) && \
+                 offsetof(local, field) == offsetof(struct upstream, field), #upstream " ABI")
+CHECK_LAYOUT(serena_accesskit_raw_text_position, accesskit_text_position, character_index);
+CHECK_LAYOUT(serena_accesskit_raw_text_selection, accesskit_text_selection, focus);
+CHECK_LAYOUT(serena_accesskit_opt_text_selection, accesskit_opt_text_selection, value);
+CHECK_LAYOUT(serena_accesskit_lengths, accesskit_lengths, values);
+CHECK_LAYOUT(serena_accesskit_opt_coords, accesskit_opt_coords, values);
+CHECK_LAYOUT(serena_accesskit_opt_rect, accesskit_opt_rect, value);
+CHECK_LAYOUT(serena_accesskit_node_ids, accesskit_node_ids, values);
+#undef CHECK_LAYOUT
+
+#define CHECK_SETTER(name, ...) \
+  _Static_assert(_Generic(&accesskit_node_set_##name, \
+    void (*)(struct accesskit_node *, __VA_ARGS__): 1, default: 0), #name " setter ABI")
+CHECK_SETTER(text_selection, struct accesskit_text_selection);
+CHECK_SETTER(character_lengths, size_t, const uint8_t *);
+CHECK_SETTER(word_starts, size_t, const uint8_t *);
+CHECK_SETTER(character_positions, size_t, const float *);
+CHECK_SETTER(character_widths, size_t, const float *);
+CHECK_SETTER(text_direction, accesskit_text_direction);
+CHECK_SETTER(previous_on_line, accesskit_node_id);
+CHECK_SETTER(next_on_line, accesskit_node_id);
+#undef CHECK_SETTER
+
 _Static_assert(sizeof(accesskit_role) == 1, "AccessKit role ABI");
 _Static_assert(sizeof(accesskit_action) == 1, "AccessKit action ABI");
 _Static_assert(
@@ -144,6 +175,24 @@ static const SerenaAKSymEntry kSerenaAKSymbols[] = {
   SERENA_AK_SYM("accesskit_node_set_value", accesskit_node_set_value),
   SERENA_AK_SYM("accesskit_node_set_disabled", accesskit_node_set_disabled),
   SERENA_AK_SYM("accesskit_node_set_selected", accesskit_node_set_selected),
+  SERENA_AK_SYM("accesskit_node_set_text_selection", accesskit_node_set_text_selection),
+  SERENA_AK_SYM("accesskit_node_set_character_lengths", accesskit_node_set_character_lengths),
+  SERENA_AK_SYM("accesskit_node_set_word_starts", accesskit_node_set_word_starts),
+  SERENA_AK_SYM("accesskit_node_set_character_positions", accesskit_node_set_character_positions),
+  SERENA_AK_SYM("accesskit_node_set_character_widths", accesskit_node_set_character_widths),
+  SERENA_AK_SYM("accesskit_node_set_text_direction", accesskit_node_set_text_direction),
+  SERENA_AK_SYM("accesskit_node_set_previous_on_line", accesskit_node_set_previous_on_line),
+  SERENA_AK_SYM("accesskit_node_set_next_on_line", accesskit_node_set_next_on_line),
+  SERENA_AK_SYM("accesskit_node_text_selection", accesskit_node_text_selection),
+  SERENA_AK_SYM("accesskit_node_character_lengths", accesskit_node_character_lengths),
+  SERENA_AK_SYM("accesskit_node_word_starts", accesskit_node_word_starts),
+  SERENA_AK_SYM("accesskit_node_character_positions", accesskit_node_character_positions),
+  SERENA_AK_SYM("accesskit_node_character_widths", accesskit_node_character_widths),
+  SERENA_AK_SYM("accesskit_node_bounds", accesskit_node_bounds),
+  SERENA_AK_SYM("accesskit_node_role", accesskit_node_role),
+  SERENA_AK_SYM("accesskit_node_children", accesskit_node_children),
+  SERENA_AK_SYM("accesskit_node_value", accesskit_node_value),
+  SERENA_AK_SYM("accesskit_string_free", accesskit_string_free),
   SERENA_AK_SYM("accesskit_tree_update_get_tree_id", accesskit_tree_update_get_tree_id),
   SERENA_AK_SYM("accesskit_tree_info_new", accesskit_tree_info_new),
   SERENA_AK_SYM(

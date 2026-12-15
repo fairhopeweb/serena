@@ -326,6 +326,8 @@ typedef bool (*SerenaSDLProcPollEvent)(SerenaSDLEvent *event);
 typedef bool (*SerenaSDLProcWaitEventTimeout)(SerenaSDLEvent *event, int32_t timeoutMS);
 typedef uint32_t (*SerenaSDLProcRegisterEvents)(int32_t numevents);
 typedef bool (*SerenaSDLProcPushEvent)(SerenaSDLEvent *event);
+typedef uint64_t (*SerenaSDLProcGetTicksNS)(void);
+typedef bool (*SerenaSDLProcClearComposition)(void *window);
 typedef bool (*SerenaSDLProcStartTextInput)(void *window);
 typedef bool (*SerenaSDLProcStopTextInput)(void *window);
 typedef bool (*SerenaSDLProcSetTextInputArea)(

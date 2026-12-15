@@ -18,6 +18,7 @@ internal struct NodeDescriptorCold: Sendable {
   internal var textSpans: [TextSpan] = []
   internal var inlineImages: [Range<Int>: NodeImage] = [:]
   internal var inlineSelections: [InlineSelectionRule] = []
+  internal var editingHead: EditingHead?
   internal var editingSelections: [EditingSelection] = []
   internal var motionSpec: MotionAnimationSpec? = nil
   internal var transition: Transition? = nil
@@ -86,6 +87,11 @@ extension NodeDescriptor {
       if !cold.isAllocated && newValue == nil { return }
       cold.mutate(default: .empty) { $0.text = newValue }
     }
+  }
+
+  package var editingHead: EditingHead? {
+    get { cold[or: .empty].editingHead }
+    set { setCold(\.editingHead, to: newValue, default: nil) }
   }
 
   package var editingSelections: [EditingSelection] {

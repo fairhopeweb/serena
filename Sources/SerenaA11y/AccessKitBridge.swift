@@ -32,6 +32,7 @@ package enum AccessKitRoleCode: UInt8, BitwiseCopyable, Sendable, Equatable, Has
   case cell = 26
   case genericContainer = 27
   case webView = 28
+  case textRun = 29
 
   /// Maps a Serena `SemanticRole` onto its corresponding `AccessKitRoleCode`.
   package init(semanticRole: SemanticRole) {
@@ -71,6 +72,7 @@ package enum AccessKitRoleCode: UInt8, BitwiseCopyable, Sendable, Equatable, Has
   package var nativeAccessKitRole: UInt8 {
     switch self {
     case .unknown: return 0
+    case .textRun: return 1
     case .window: return 133
     case .group: return 78
     case .button: return 18

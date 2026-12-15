@@ -80,6 +80,8 @@ extension CommitTableIndex {
       syncFocusStoresFromHostFocus()
       textSelection.clearEditableDragIfFocusLost(focusedNodeID: focusState.focusedNodeID)
       if let priorFocus, let outgoingEdit {
+        // Fence native events immediately, before routing the next event in the same batch.
+        textSelection.inputSessionID = TextEdit.nextInputSessionID()
         TextSelectionCoordinator.mutateTextEdit(
           binding: outgoingEdit, nodeID: NodeID(priorFocus.rawValue), notifyOnChange: false,
           tables: self, subtreeCache: subtreeCache
@@ -328,6 +330,7 @@ extension CommitTableIndex {
     if let loweredFocus, let outgoingEdit,
       focusChanged || textEditBinding(for: loweredFocus)?.controller !== outgoingEdit.controller
     {
+      textSelection.inputSessionID = TextEdit.nextInputSessionID()
       cancelOutgoingComposition(
         outgoingEdit, nodeID: NodeID(loweredFocus.rawValue), subtreeCache: subtreeCache
       )

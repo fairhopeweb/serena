@@ -29,6 +29,7 @@ public struct TextEditor: PrimitiveView, ViewLowerable, DirectTextStyleControl {
   internal let lineHeight: Float
   internal let provenance: SourceProvenance
   private let backing: Backing
+  internal var hooks = EditorHooks()
 
   public init(
     controller: TextFieldController,
@@ -118,35 +119,47 @@ public struct TextEditor: PrimitiveView, ViewLowerable, DirectTextStyleControl {
       finalPatch.layout.border = .all(borderW)
     }
 
-    let textChild = makeTextChild(
-      currentText: currentText,
-      textSpans: textSpans,
-      theme: theme,
-      patch: finalPatch,
-      path: nodePath.child(0),
-      session: session
-    )
+    let children: [LoweredNode]
+    let mappings: [EditableLeafMapping]
+    let edit = editBinding.controller.edit
+    if hooks.delegate != nil || edit.blocks.contains(where: { $0 != .paragraph }) {
+      let proposed = session.environmentLayer.withCurrent { hooks.delegate?.editableBlocks ?? [] }
+      let blocks = EditableBlockPresentation.validated(proposed, for: edit)
+      (children, mappings) = lowerBlocks(
+        blocks, controller: editBinding.controller, path: nodePath, patch: finalPatch,
+        session: &session)
+    } else {
+      let child = makeTextChild(
+        currentText: currentText, textSpans: textSpans, theme: theme, patch: finalPatch,
+        path: nodePath.child(0), session: session)
+      children = [child]
+      mappings = [.init(nodeID: child.descriptor.id, range: 0..<edit.utf8Count)]
+    }
     var node = session.makeContainerNode(
       path: nodePath,
       patch: finalPatch,
       provenance: provenance,
-      children: [textChild]
+      children: children
     )
     if !effectiveDisabled {
       session.attachTextEditBinding(
         editBinding,
-        textNodeID: textChild.descriptor.id,
+        leaves: mappings,
         isMultiline: true,
         isSecure: false,
         to: nodeID,
         into: &node
       )
+      let layer = session.environmentLayer
+      node.action?.textFieldBinding?.callbacks = EditorCallbacks(hooks, layer: layer)
       if case .attributed(let binding) = backing {
         node.action?.textFieldBinding?.pendingSpans = { text in
-          let displayed = SerenaAttributedTextCodec.applyPlainTextEdit(
-            oldAttributed: binding.wrappedValue, newText: text
-          )
-          return SerenaAttributedTextCodec.extractPlainTextAndSpans(from: displayed).spans
+          layer.withCurrent {
+            let displayed = SerenaAttributedTextCodec.applyPlainTextEdit(
+              oldAttributed: binding.wrappedValue, newText: text
+            )
+            return SerenaAttributedTextCodec.extractPlainTextAndSpans(from: displayed).spans
+          }
         }
       }
     }
@@ -157,13 +170,18 @@ public struct TextEditor: PrimitiveView, ViewLowerable, DirectTextStyleControl {
     var base = StylePatch()
     base.layout.display = .flex
     base.layout.direction = .column
+    base.layout.overflowY = .scroll
     base.layout.alignItems = .stretch
-    base.layout.minWidth = .points(200)
+    base.layout.minWidth = .points(hooks.delegate == nil ? 200 : 1)
+    if let height = hooks.maxHeight, height.isFinite {
+      base.layout.maxHeight = .points(max(height, minHeight))
+    }
+    let bleed = hooks.bleed.isFinite ? max(0, hooks.bleed) : 0
     base.layout.minHeight = .points(minHeight)
     base.layout.padding = EdgeInsets(
-      top: theme.spacing.sm,
+      top: theme.spacing.sm + bleed,
       leading: theme.spacing.md,
-      bottom: theme.spacing.sm,
+      bottom: theme.spacing.sm + bleed,
       trailing: theme.spacing.md
     )
     base.visual.background = disabled ? theme.palette.surfaceSubtle : theme.palette.surface
@@ -234,7 +252,7 @@ public struct TextEditor: PrimitiveView, ViewLowerable, DirectTextStyleControl {
         }
       return (
         current.text,
-        [],
+        current.textSpans(),
         current.selection.range,
         .init(controller: controller, onChange: combined)
       )

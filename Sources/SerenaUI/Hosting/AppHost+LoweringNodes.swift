@@ -111,7 +111,6 @@ extension LoweringSession {
       multiTap: scoped.multiTap,
       interactionExtras: extras,
       textFieldBinding: nil,
-      textContentNodeID: nil,
       onVirtualScroll: nil
     )
   }
@@ -119,6 +118,7 @@ extension LoweringSession {
   internal func attachTextEditBinding(
     _ binding: TextEditBinding,
     textNodeID: NodeID? = nil,
+    leaves: [EditableLeafMapping] = [],
     isMultiline: Bool = false,
     isSecure: Bool = false,
     onSubmit: (@AppActor () -> Void)? = nil,
@@ -144,38 +144,31 @@ extension LoweringSession {
         disabled: node.semantic.states.contains(.disabled),
         scrollEnabled: node.descriptor.scrollEnabled
       )
-    record.textFieldBinding = TextFieldBinding(
+    var field = TextFieldBinding(
       wrappedBinding,
       isMultiline: isMultiline,
       isSecure: isSecure,
       onSubmit: wrappedOnSubmit
     )
     let focused = focusedNodeID == SemanticNodeID(nodeID.rawValue)
-    var paint: [EditingSelection] = []
-    record.textFieldBinding?.inputSelection = TextSelectionCoordinator.displayedSelection(
-      for: binding, secure: isSecure, paint: &paint, focused: focused
-    )
-    if let textNodeID,
-      let index = node.children.firstIndex(where: { $0.descriptor.id == textNodeID })
-    {
-      node.descriptor.visual.clipToBounds = true
-      node.children[index].descriptor.style.flexShrink = 0
-      if isMultiline && !node.descriptor.scrollEnabled {
-        node.descriptor.scrollEnabled = true
-        node.descriptor.scrollAxisLock = .vertical
-        record.scrollEnabled = true
-      }
-      if node.children[index].descriptor.text?.0.isEmpty == true {
-        node.children[index].descriptor.style.minWidth = .points(1.5)
-        node.children[index].descriptor.style.minHeight = .points(16)
-      }
-      if !paint.isEmpty {
-        node.children[index].descriptor.editingSelections = paint
-        node.children[index].descriptor.visual.selectionHighlightColor =
-          environment.theme.palette.accent
+    var mappings = leaves
+    if let textNodeID {
+      let text = binding.controller.edit.text
+      let count = isSecure ? text.count * "•".utf8.count : text.utf8.count
+      mappings = [.init(nodeID: textNodeID, range: 0..<count)]
+      if let index = node.children.firstIndex(where: { $0.descriptor.id == textNodeID }) {
+        node.children[index].descriptor.style.flexShrink = 0
       }
     }
-    record.textContentNodeID = textNodeID
+    node.descriptor.visual.clipToBounds = true
+    if isMultiline && !node.descriptor.scrollEnabled {
+      node.descriptor.scrollEnabled = true
+      node.descriptor.scrollAxisLock = .vertical
+      record.scrollEnabled = true
+    }
+    configureEditingLeaves(mappings, binding: &field, focused: focused, node: &node)
+    record.textFieldBinding = field
+    record.editableTextLeaves = mappings
     node.action = record
     if !node.semantic.states.contains(.disabled)
       && !node.semantic.supportedActions.contains(.setValue)

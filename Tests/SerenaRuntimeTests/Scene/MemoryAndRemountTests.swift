@@ -367,7 +367,7 @@ extension MemoryAndRemountTests {
   func projectedDescriptorPayload() {
     let style = TextStyle(fontSize: 14, color: .white)
     let span = TextSpan(range: 0..<3, color: .blue, weight: .bold)
-    let selection = EditingSelection(range: 0..<3, head: TextCaret(byteOffset: 3))
+    let selection = EditingSelection(selectionRanges: [0..<3], head: TextCaret(byteOffset: 3))
     let spec = MotionAnimationSpec(curve: .linear(duration: 0.4))
     let loop = LoopSpec(property: .opacity, from: 0.2, to: 1, duration: 0.4)
     let layout = CustomLayoutBox(cacheKey: 42) { _, _, _, _ in .zero }

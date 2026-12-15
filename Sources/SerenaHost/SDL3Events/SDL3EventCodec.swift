@@ -68,8 +68,10 @@ internal enum SDL3DecodedEvent: Sendable, Equatable {
     repeatKey: Bool = false,
     timestampNS: UInt64 = 0
   )
-  case textInput(windowID: UInt32 = 1, text: String?)
-  case textEditing(windowID: UInt32 = 1, text: String?, start: Int32, length: Int32)
+  case textInput(windowID: UInt32 = 1, text: String?, timestampNS: UInt64 = 0)
+  case textEditing(
+    windowID: UInt32 = 1, text: String?, start: Int32, length: Int32, timestampNS: UInt64 = 0
+  )
   case dropBegin(windowID: UInt32 = 1)
   case dropFile(windowID: UInt32 = 1, path: String?, x: Float = 0.0, y: Float = 0.0)
   case dropText(windowID: UInt32 = 1, text: String?, x: Float = 0.0, y: Float = 0.0)
@@ -144,14 +146,14 @@ internal enum SDL3EventCodec {
       return decodeKey(unsafe raw.key, eventType: eventType)
     case UInt32(SERENA_SDL_EVENT_TEXT_INPUT):
       let t = unsafe raw.text
-      return unsafe .textInput(windowID: t.windowID, text: decodeOptionalCString(t.text))
+      return unsafe .textInput(
+        windowID: t.windowID, text: decodeOptionalCString(t.text), timestampNS: t.timestamp
+      )
     case UInt32(SERENA_SDL_EVENT_TEXT_EDITING):
       let e = unsafe raw.edit
       return unsafe .textEditing(
-        windowID: e.windowID,
-        text: decodeOptionalCString(e.text),
-        start: e.start,
-        length: e.length
+        windowID: e.windowID, text: decodeOptionalCString(e.text),
+        start: e.start, length: e.length, timestampNS: e.timestamp
       )
     case UInt32(SERENA_SDL_EVENT_DROP_BEGIN),
       UInt32(SERENA_SDL_EVENT_DROP_FILE),

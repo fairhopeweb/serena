@@ -42,6 +42,7 @@ package struct VisualContent: Sendable, Equatable {
   internal var canvasPrimitives: [CanvasPrimitive]
   internal var selectionHighlightRects: [LayoutRect]
   internal var selectionHighlightColor: Color
+  internal var imeUnderlineRects: [LayoutRect] = []
   internal var caretRects: [LayoutRect] = []
   internal var caretColor: Color = .clear
 
@@ -422,6 +423,11 @@ extension NodeVisual {
   package var clipShapePrimitives: [CanvasPrimitive] {
     get { cold.value?.layer.clipShapePrimitives ?? [] }
     set { setCold(\.layer.clipShapePrimitives, to: newValue, default: []) }
+  }
+
+  internal var imeUnderlineRects: [LayoutRect] {
+    get { cold.value?.content.imeUnderlineRects ?? [] }
+    set { setCold(\.content.imeUnderlineRects, to: newValue, default: []) }
   }
 
   internal var caretRects: [LayoutRect] {

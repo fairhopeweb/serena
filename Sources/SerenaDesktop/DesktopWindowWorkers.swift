@@ -121,7 +121,8 @@ internal struct DesktopWindowWorkers: Sendable {
       }
       context.statsStore.addEventsDispatched(batch.events.count)
       let outcome = try await context.appState.dispatchBatch(
-        batch.events, elapsedSeconds: context.elapsedSeconds
+        batch.events, textInputResetID: batch.textInputResetID,
+        elapsedSeconds: context.elapsedSeconds
       )
       if outcome.closeRequested {
         context.renderChannel.finish()
@@ -208,14 +209,18 @@ internal struct DesktopWindowWorkers: Sendable {
     }
 
     let controls = context.appState.queryShellControls(for: context.descriptor)
+    if await context.appState.caretBlink.sync(in: context, session: controls.textInput) {
+      shouldPresent = true
+    }
     context.shellControls.publishAppControls(
       textInput: controls.textInput,
+      textInputResetID: controls.textInputResetID,
       cursorStyle: controls.activeCursorStyle,
       dragRegions: controls.windowDragRegions,
       desiredContentSize: controls.desiredContentSize,
       nativeSurfacePlacements: controls.nativeSurfacePlacements,
       closeRequested: readiness.isCloseRequested,
-      semanticTree: committedTree
+      semanticTree: committedTree, semanticCommitID: controls.semanticCommitID
     )
 
     if surfaceResized && geom.pixelWidth > 0 && geom.pixelHeight > 0 {

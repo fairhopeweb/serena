@@ -456,7 +456,8 @@ extension TextAndPickerControlTests {
 
     try await host.dispatch(.key(KeyEvent(code: .arrowDown, timestamp: 0.35)), at: 0.35)
     clipboard.write(.plainText("\nLine3\nLine4"))
-    try await host.dispatch(.key(KeyEvent(code: .v, modifiers: .meta, timestamp: 0.38)), at: 0.38)
+    try await host.dispatch(
+      .key(KeyEvent(code: .v, modifiers: .primaryEditing, timestamp: 0.38)), at: 0.38)
     #expect(model.editorController.text.contains("Line3\nLine4"))
 
     #expect(await host.invokeSemanticAction(.focus, on: "bind-editor"))
@@ -475,19 +476,17 @@ extension TextAndPickerControlTests {
     #expect(
       secDesc.children[0].text?.0 == bullets && !host.semanticTreeJSON().contains("TopSecret"))
 
-    try await host.dispatch(.key(KeyEvent(code: .a, modifiers: .meta, timestamp: 0.85)), at: 0.85)
-    try await host.dispatch(.key(KeyEvent(code: .c, modifiers: .meta, timestamp: 0.86)), at: 0.86)
-    try await host.dispatch(
-      .key(KeyEvent(code: .c, modifiers: .control, timestamp: 0.87)), at: 0.87)
-    try await host.dispatch(.key(KeyEvent(code: .x, modifiers: .meta, timestamp: 0.88)), at: 0.88)
-    try await host.dispatch(
-      .key(KeyEvent(code: .x, modifiers: .control, timestamp: 0.89)), at: 0.89)
+    try await host.dispatch(.key(KeyEvent(code: .a, modifiers: .primaryEditing)), at: 0.85)
+    for code in [KeyCode.c, .x] {
+      try await host.dispatch(.key(KeyEvent(code: code, modifiers: .primaryEditing)), at: 0.86)
+    }
     #expect(clipboard.readPlainText() == nil && model.secret == "TopSecret!")
 
     try await host.dispatch(.key(KeyEvent(code: .backspace, timestamp: 0.91)), at: 0.91)
     #expect(model.secret.isEmpty)
     clipboard.write(.plainText("Pasted42"))
-    try await host.dispatch(.key(KeyEvent(code: .v, modifiers: .meta, timestamp: 0.93)), at: 0.93)
+    try await host.dispatch(
+      .key(KeyEvent(code: .v, modifiers: .primaryEditing, timestamp: 0.93)), at: 0.93)
     #expect(model.secret == "Pasted42")
     _ = try await host.commitAndRender(at: 0.95)
     #expect(

@@ -5,33 +5,13 @@ import SerenaHostSPI
 import SerenaRuntime
 
 extension TextSelectionCoordinator {
-  internal static func applyIME(
-    _ ime: IMEHostEvent,
-    at timestamp: Double,
-    mutate: (Bool, (inout TextEdit) -> Void) -> Void
-  ) {
-    let duration = Duration.seconds(timestamp)
-    let notify: Bool =
-      switch ime {
-      case .preedit, .cancel: false
-      case .commit: true
-      }
-    mutate(notify) { edit in
-      switch ime {
-      case .preedit(let text, let range): _ = edit.setMarkedText(text, selectedRange: range)
-      case .commit(let text): _ = edit.commitComposition(text, timestamp: duration)
-      case .cancel: _ = edit.cancelComposition()
-      }
-    }
-  }
-
   internal func routeTextFieldKey(
     _ key: KeyEvent,
     fieldBinding: TextFieldBinding,
     nodeID: NodeID,
     at timestamp: Double,
     readOnly: Bool,
-    clipboard: any ClipboardStore,
+    payload: ClipboardPayload?,
     serialize: (SelectedTextRange) -> ClipboardPayload,
     writeClipboard: (ClipboardPayload) -> Void,
     navigation: TextNavigation,
@@ -49,7 +29,7 @@ extension TextSelectionCoordinator {
       mods.contains([.control, .alt]) && !mods.contains(.meta)
       && key.text?.isEmpty == false
     if !altGr && (mods.contains(.meta) || mods.contains(.control)) {
-      if mods.contains(.alt) || mods.contains([.meta, .control])
+      if !key.isEditingShortcut
         || (mods.contains(.shift) && key.code != .z && key.code != .v)
       {
         _ = onFallbackShortcut(key)
@@ -57,7 +37,7 @@ extension TextSelectionCoordinator {
       }
       handleCommandShortcut(
         key, fieldBinding: fieldBinding, nodeID: nodeID, at: duration, readOnly: readOnly,
-        clipboard: clipboard, serialize: serialize, writeClipboard: writeClipboard,
+        payload: payload, serialize: serialize, writeClipboard: writeClipboard,
         mutateTextEdit: mutateTextEdit, onFallbackShortcut: onFallbackShortcut
       )
       return
@@ -85,21 +65,25 @@ extension TextSelectionCoordinator {
     switch key.code {
     case .enter, .numpadEnter:
       if fieldBinding.isMultiline {
-        guard !readOnly else { return }
-        mutateTextEdit(binding, nodeID, true) { $0.apply(.insertText("\n"), timestamp: duration) }
+        guard !readOnly, !fieldBinding.intercepts(.insertParagraph) else { return }
+        fieldBinding.insert("\n", at: duration, isIMECommit: false) {
+          mutateTextEdit(binding, nodeID, $0, $1)
+        }
       } else if !key.isRepeat {
         fieldBinding.onSubmit?()
       }
     case .arrowUp, .arrowDown, .arrowLeft, .arrowRight, .home, .end:
+      if let command = key.navigationCommand, fieldBinding.intercepts(command) { return }
       mutateTextEdit(binding, nodeID, false) {
         navigation.move(key, in: &$0, field: fieldBinding)
       }
     case .backspace:
       guard !readOnly else { return }
       let cmd: EditCommand = mods.contains(.alt) ? .deleteWordBackward : .deleteBackward
+      guard !fieldBinding.intercepts(cmd) else { return }
       mutateTextEdit(binding, nodeID, true) { $0.apply(cmd, timestamp: duration) }
     case .delete:
-      guard !readOnly else { return }
+      guard !readOnly, !fieldBinding.intercepts(.deleteForward) else { return }
       mutateTextEdit(binding, nodeID, true) { $0.apply(.deleteForward, timestamp: duration) }
     case .escape:
       if binding.controller.edit.isComposing {
@@ -113,8 +97,8 @@ extension TextSelectionCoordinator {
         return
       }
       guard !readOnly else { return }
-      mutateTextEdit(binding, nodeID, true) {
-        $0.apply(.insertText(inserted), timestamp: duration)
+      fieldBinding.insert(inserted, at: duration, isIMECommit: false) {
+        mutateTextEdit(binding, nodeID, $0, $1)
       }
     }
   }
@@ -125,7 +109,7 @@ extension TextSelectionCoordinator {
     nodeID: NodeID,
     at duration: Duration,
     readOnly: Bool,
-    clipboard: any ClipboardStore,
+    payload: ClipboardPayload?,
     serialize: (SelectedTextRange) -> ClipboardPayload,
     writeClipboard: (ClipboardPayload) -> Void,
     mutateTextEdit: (TextEditBinding, NodeID, Bool, (inout TextEdit) -> Void) -> Void,
@@ -136,19 +120,19 @@ extension TextSelectionCoordinator {
     let shift = key.modifiers.contains(.shift)
     switch key.code {
     case .z:
-      guard !readOnly else { return }
+      guard !readOnly, !fieldBinding.intercepts(shift ? .redo : .undo) else { return }
       mutateTextEdit(binding, nodeID, true) {
         $0.apply(shift ? .redo : .undo, timestamp: duration)
       }
     case .y:
-      guard !readOnly && !shift else { return }
+      guard !readOnly && !shift, !fieldBinding.intercepts(.redo) else { return }
       mutateTextEdit(binding, nodeID, true) { $0.apply(.redo, timestamp: duration) }
     case .a:
-      guard !shift && !key.isRepeat else { return }
+      guard !shift && !key.isRepeat, !fieldBinding.intercepts(.selectAll) else { return }
       mutateTextEdit(binding, nodeID, true) { $0.apply(.selectAll, timestamp: duration) }
     case .c, .x:
       guard !isSecure, !shift, !key.isRepeat, !binding.controller.edit.isComposing,
-        key.code == .c || !readOnly
+        key.code == .c || !readOnly, !fieldBinding.intercepts(key.code == .c ? .copy : .cut)
       else { return }
       let selected = Self.nonEmptySelectedText(for: binding)
       guard !selected.isEmpty else { return }
@@ -161,14 +145,14 @@ extension TextSelectionCoordinator {
         edit.apply(.insertText(""), timestamp: duration)
       }
     case .v:
-      guard !readOnly, let rawPasted = clipboard.read().plainText,
-        !rawPasted.isEmpty
+      guard !readOnly, let payload,
+        fieldBinding.callbacks?.handlePaste(payload) != true,
+        let rawPasted = payload.plainText, !rawPasted.isEmpty
       else { return }
       let pasted = fieldBinding.isMultiline ? rawPasted : Self.sanitizeSingleLinePaste(rawPasted)
-      guard !pasted.isEmpty else { return }
-      mutateTextEdit(binding, nodeID, true) { edit in
-        edit.breakUndoGroup()
-        edit.apply(.insertText(pasted), timestamp: duration)
+      guard !pasted.isEmpty, !fieldBinding.intercepts(.paste(pasted)) else { return }
+      fieldBinding.insert(pasted, at: duration, isIMECommit: false, paste: true) {
+        mutateTextEdit(binding, nodeID, $0, $1)
       }
     default:
       _ = onFallbackShortcut(key)

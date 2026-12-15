@@ -1,7 +1,7 @@
-package import SerenaCore
+public import SerenaCore
 
 /// Explicit state of an active Input Method Editor (IME) composition session.
-package enum IMEState: Sendable, Equatable {
+public enum IMEState: Sendable, Equatable {
   case idle
   case composing(
     attempt: Attempt,
@@ -11,7 +11,7 @@ package enum IMEState: Sendable, Equatable {
   )
 
   /// True while uncommitted IME preedit text is active.
-  package var isComposing: Bool {
+  public var isComposing: Bool {
     if case .composing = self {
       return true
     }
@@ -19,7 +19,7 @@ package enum IMEState: Sendable, Equatable {
   }
 
   /// Active fencing `Attempt` while composing, or `nil` when idle.
-  package var activeAttempt: Attempt? {
+  public var activeAttempt: Attempt? {
     if case .composing(let attempt, _, _, _) = self {
       return attempt
     }
@@ -27,7 +27,7 @@ package enum IMEState: Sendable, Equatable {
   }
 
   /// Document UTF-8 byte range occupied by the active marked text, or `nil` when idle.
-  package var markedRange: Range<Int>? {
+  public var markedRange: Range<Int>? {
     if case .composing(_, let markedRange, _, _) = self {
       return markedRange
     }
@@ -35,7 +35,7 @@ package enum IMEState: Sendable, Equatable {
   }
 
   /// Current uncommitted preedit string, or `nil` when idle.
-  package var markedText: String? {
+  public var markedText: String? {
     if case .composing(_, _, let markedText, _) = self {
       return markedText
     }
@@ -44,7 +44,7 @@ package enum IMEState: Sendable, Equatable {
 }
 
 /// Input events driving `IMEStateMachine`.
-package enum IMEEvent: Sendable, Equatable {
+public enum IMEEvent: Sendable, Equatable {
   /// Updates or begins IME marked text with a selection range relative to the marked string.
   /// When `attempt` is non-nil, the event is accepted only while composing that exact `Attempt`.
   case setMarkedText(String, selectedRange: Range<Int>, attempt: Attempt? = nil)
@@ -59,7 +59,7 @@ package enum IMEEvent: Sendable, Equatable {
   case externalEdit
 
   /// Convenience shorthand for an unfenced `.cancel(attempt: nil)` event.
-  package static var cancel: Self {
+  public static var cancel: Self {
     .cancel(attempt: nil)
   }
 }

@@ -61,13 +61,13 @@ struct SerenaEditRegressionTests {
     #expect(edit.text == "Hello 日本")
   }
 
-  @Test("Blocker 2: setBlockKind and toggleMark(.pill) interrupt IME before reading state")
-  func setBlockKindAndTogglePillDuringIME() {
-    // Multiline preedit temporarily adds a 2nd paragraph; setBlockKind(1) must not crash.
+  @Test("Blocker 2: setBlockStyle and toggleMark(.pill) interrupt IME before reading state")
+  func setBlockStyleAndTogglePillDuringIME() {
+    // Multiline preedit temporarily adds a 2nd paragraph; setBlockStyle(1) must not crash.
     var edit = TextEdit(text: "single line")
     edit.setMarkedText("lineA\nlineB")
     #expect(edit.blocks.count == 2)
-    edit.setBlockKind(.heading(level: 1), forParagraph: 1)
+    edit.setBlockStyle(.init(headingLevel: 1), forParagraph: 1)
     #expect(!edit.isComposing)
     #expect(edit.text == "single line")
     #expect(edit.blocks == [.paragraph])

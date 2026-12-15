@@ -356,6 +356,12 @@ extension CompactStyle {
     set { setField1(UInt32(newValue.rawValue), mask: 0x3, shift: 0) }
   }
 
+  /// Decorations consume space but do not supply their parent flexbox's text baseline.
+  package var excludesBaseline: Bool {
+    get { (packedEnums1 & (1 << 18)) != 0 }
+    set { setField1(newValue ? 1 : 0, mask: 0x1, shift: 18) }
+  }
+
   @inlinable
   package var layoutDirection: LayoutDirection {
     get { LayoutDirection(rawValue: UInt8((packedEnums1 >> 2) & 0x1)) ?? .leftToRight }

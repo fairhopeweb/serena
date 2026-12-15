@@ -4,10 +4,10 @@ import SerenaCore
 import SerenaHostSPI
 import SerenaLayout
 import SerenaRender
-import SerenaRuntime
 import Testing
 
 @testable import SerenaDesktop
+@testable import SerenaRuntime
 @testable import SerenaUI
 
 @AppActor
@@ -21,10 +21,11 @@ private final class VirtualIMEDraftModel {
 struct IMEPresentationTests {
   @AppActor
   private func makeContext(
-    descriptor: WindowSceneDescriptor
+    descriptor: WindowSceneDescriptor, reducedMotion: Bool = false
   ) async -> (DesktopWindowContext, MockDesktopWindowHost) {
     let host = await SerenaAppHost.start(
-      root: descriptor.makeRoot(), width: 320, height: 160, preferNativeWebGPU: false
+      root: descriptor.makeRoot(), width: 320, height: 160, reducedMotion: reducedMotion,
+      preferNativeWebGPU: false
     )
     let window = MockDesktopWindowHost(
       config: WindowConfig(title: "Notes", width: 320, height: 160))
@@ -289,5 +290,242 @@ struct IMEPresentationTests {
     _ = publish(.inactive)
     _ = publish(.active(anchor: nil))
     #expect(window.imeEvents == ["area", "start", "stop", "area", "start", "stop", "start"])
+  }
+}
+
+extension IMEPresentationTests {
+  @AppActor
+  private func mountedEditor(
+    _ controller: TextFieldController, reducedMotion: Bool = false
+  ) async throws -> (DesktopWindowContext, MockDesktopWindowHost) {
+    let descriptor = WindowSceneDescriptor(
+      id: "draft", title: "Draft", width: 320, height: 160, isGroup: false,
+      makeRoot: {
+        AnyView(TextEditor(controller: controller).id("draft").accessibilityLabel("Draft"))
+      }, applyEnvironment: { _ in }
+    )
+    let (context, window) = await makeContext(descriptor: descriptor, reducedMotion: reducedMotion)
+    let state = context.appState
+    _ = await state.commitScene(at: 0, collectSemanticTree: false)
+    try #require(await state.appHost.invokeSemanticAction(.focus, on: "draft"))
+    _ = await state.commitScene(at: 0.1, collectSemanticTree: false)
+    return (context, window)
+  }
+
+  @AppActor
+  @Test("A mounted editor fences pending packets until Thread 0 has applied the reset once")
+  func mountedReset() async throws {
+    let controller = TextFieldController(text: "base")
+    let (context, window) = try await mountedEditor(controller)
+    let state = context.appState
+    var slot = DesktopWindowSlot(context: context)
+    func publish() {
+      let controls = state.queryShellControls(for: context.descriptor)
+      context.shellControls.publishAppControls(
+        textInput: controls.textInput, textInputResetID: controls.textInputResetID,
+        cursorStyle: .default, closeRequested: false, semanticTree: nil
+      )
+      slot.applyPendingShellUpdates()
+    }
+    func receive(_ packets: [HostEvent]) async throws {
+      DesktopWindowLoop.forwardPumpedEventsAndState(events: packets, slot: &slot)
+      let batch = try #require(context.appChannel.drainPending())
+      _ = try await state.dispatchBatch(
+        batch.events, textInputResetID: batch.textInputResetID, elapsedSeconds: { 0.3 }
+      )
+    }
+    publish()
+    try await receive([.ime(.preedit("ni", 0..<1))])
+    #expect(controller.text == "baseni")
+    state.appHost.onFileDrop = { _ in controller.resetIMEComposition() }
+    try await receive([
+      .fileDrop(.init(paths: ["thread"], position: .zero)), .key(.init(code: .enter)),
+      .ime(.commit("你")),
+    ])
+    #expect(controller.text == "base")
+    try await receive([.key(.init(code: .backspace)), .key(.init(code: .tab))])
+    #expect(controller.text == "base")
+    let first = state.appHost.activeTextInputResetID
+    #expect(first != 0)
+    try await receive([.ime(.preedit("nihon", 0..<5)), .ime(.commit("日本"))])
+    #expect(controller.text == "base")
+    #expect(window.imeEvents == ["start"])
+    publish()
+    publish()
+    #expect(slot.isTextInputActive && slot.appliedTextInputResetID == first)
+    #expect(window.imeEvents == ["start", "stop", "start"])
+    try await receive([.ime(.commit("x", isIMECommit: false))])
+    #expect(controller.text == "basex")
+    controller.resetIMEComposition()
+    publish()
+    #expect(first != slot.appliedTextInputResetID)
+    #expect(window.imeEvents == ["start", "stop", "start", "stop", "start"])
+    #expect(state.appHost.focusedNodeID != nil)
+  }
+
+  @Test("Coalescing across an OS restart preserves unrelated events and fresh input")
+  func coalescedReset() throws {
+    let channel = DesktopAppWorkChannel()
+    let key = HostEvent.key(KeyEvent(code: .arrowDown))
+    let fresh = HostEvent.ime(.commit("f", isIMECommit: false))
+    let shortcut = HostEvent.key(KeyEvent(code: .enter, modifiers: .meta))
+    channel.pushEvents(
+      [
+        key, shortcut, .key(.init(code: .enter)), .key(.init(code: .backspace)),
+        .key(.init(code: .tab)), .ime(.commit("stale")),
+      ], textInputResetID: 12)
+
+    channel.pushEvents([fresh], textInputResetID: 13)
+    channel.pushEvents([.liveResizeChange(false)])
+    let batch = try #require(channel.drainPending())
+    #expect(batch.events == [key, shortcut, fresh, .liveResizeChange(false)])
+    #expect(batch.textInputResetID == 13)
+  }
+
+  @AppActor
+  @Test("A focused editor starts blinking when Reduce Motion is disabled after launch")
+  func changeReducedMotion() async throws {
+    let (context, _) = try await mountedEditor(
+      TextFieldController(text: "abc"), reducedMotion: true)
+    let state = context.appState
+    let pipeline = state.renderPipeline
+    #expect(await !state.caretBlink.sync(in: context))
+    _ = try await pipeline.renderFrame(at: 0.1)
+    #expect(await !pipeline.caretBlink.isRunning)
+    state.appHost.applySceneEnvironment { $0.reducedMotion = false }
+    #expect(await state.caretBlink.sync(in: context))
+    _ = try await pipeline.renderFrame(at: 0.2)
+    #expect(await pipeline.caretBlink.isRunning)
+    state.appHost.applySceneEnvironment { $0.reducedMotion = true }
+    #expect(await state.caretBlink.sync(in: context))
+    #expect(await !pipeline.caretBlink.isRunning)
+    #expect(await pipeline.caretBlink.isVisible)
+    await state.clearWakeAndDetachSurface()
+  }
+
+  @AppActor
+  @Test("Input resets a hidden caret while blur and Reduce Motion leave it solid")
+  func desktopBlinkPolicy() async throws {
+    let (context, window) = try await mountedEditor(TextFieldController(text: "base"))
+    let state = context.appState
+    let pipeline = state.renderPipeline
+    let policy = state.caretBlink
+    #expect(await policy.sync(in: context))
+    _ = try await pipeline.renderFrame(at: 0.1)
+    #expect(await pipeline.caretBlink.isRunning)
+    #expect(await !pipeline.hasActiveAnimations)
+    #expect(await !policy.sync(in: context))
+    let timeout = Task {
+      do { try await Task.sleep(for: .seconds(10)) } catch { return }
+      context.renderChannel.finish()
+    }
+    for await _ in context.renderChannel.signals {
+      guard context.renderChannel.drainPending()?.presentRequested == true else { continue }
+      if await !pipeline.caretBlink.isVisible { break }
+    }
+    timeout.cancel()
+    #expect(await !pipeline.caretBlink.isVisible)
+    _ = try await state.dispatchBatch(
+      [.ime(.commit("x", isIMECommit: false))], elapsedSeconds: { 1.1 })
+    #expect(await policy.sync(in: context))
+    _ = try await pipeline.renderFrame(at: 1.1)
+    #expect(await pipeline.caretBlink.isVisible)
+    #expect(await pipeline.caretBlink.isRunning)
+    window.enqueueSynthetic(.focusChange(false))
+    _ = window.pollEvents()
+    #expect(await policy.sync(in: context))
+    _ = try await pipeline.renderFrame(at: 1.2)
+    #expect(await !pipeline.caretBlink.isRunning)
+    #expect(await pipeline.caretBlink.isVisible)
+    window.enqueueSynthetic(.focusChange(true))
+    _ = window.pollEvents()
+    state.appHost.applySceneEnvironment { $0.reducedMotion = true }
+    #expect(await !policy.sync(in: context))
+    _ = try await pipeline.renderFrame(at: 1.3)
+    #expect(await !pipeline.caretBlink.isRunning)
+    await state.clearWakeAndDetachSurface()
+  }
+}
+
+extension IMEPresentationTests {
+  @AppActor
+  @Test("A focus handoff fences a trailing commit in the same pointer batch and restarts once")
+  func handoff() async throws {
+    let first = TextFieldController(text: "a")
+    let second = TextFieldController(text: "b")
+    let descriptor = WindowSceneDescriptor(
+      id: "handoff", title: "Handoff", width: 320, height: 160, isGroup: false,
+      makeRoot: {
+        AnyView(
+          VStack {
+            TextField("First", controller: first).id("first")
+            TextField("Second", controller: second).id("second")
+          })
+      }, applyEnvironment: { _ in })
+    let (context, window) = await makeContext(descriptor: descriptor)
+    let state = context.appState
+    let host = state.appHost
+    var slot = DesktopWindowSlot(context: context)
+    func publish() {
+      let controls = state.queryShellControls(for: descriptor)
+      context.shellControls.publishAppControls(
+        textInput: controls.textInput, textInputResetID: controls.textInputResetID,
+        cursorStyle: .default, closeRequested: false, semanticTree: nil)
+      slot.applyPendingShellUpdates()
+    }
+    _ = await host.commit()
+    try #require(await host.invokeSemanticAction(.focus, on: "first"))
+    try await host.commitAndRender()
+    publish()
+    let stale = slot.appliedTextInputResetID
+    let secondFrame = try #require(host.layoutRect(forKey: "second"))
+    let point = secondFrame.origin + secondFrame.size * 0.5
+    _ = try await state.dispatchBatch(
+      [
+        .ime(.preedit("ni", 0..<1)),
+        .pointer(.init(position: point, button: .primary, phase: .down)),
+        .pointer(.init(position: point, button: .primary, phase: .up)), .ime(.commit("你")),
+      ], textInputResetID: stale, elapsedSeconds: { 0.2 })
+    #expect(host.focusedNodeID == host.semanticTree.node(forKey: "second")?.id)
+    #expect(first.text == "a" && !first.edit.isComposing)
+    #expect(second.text == "b")
+    #expect(host.activeTextInputResetID != stale)
+    _ = try await state.dispatchBatch(
+      [.ime(.commit("stale"))], textInputResetID: stale, elapsedSeconds: { 0.3 })
+    #expect(second.text == "b")
+    _ = await host.commit()
+    publish()
+    publish()
+    #expect(window.imeEvents == ["start", "stop", "start"])
+    _ = try await state.dispatchBatch(
+      [.ime(.commit("x", isIMECommit: false))], textInputResetID: slot.appliedTextInputResetID,
+      elapsedSeconds: { 0.4 })
+    #expect(second.text.contains("x"))
+  }
+
+  @AppActor
+  @Test("A controller replacement at the focused node rejects the previous document's IME")
+  func controllerHandoff() async throws {
+    let first = TextFieldController(text: "first")
+    let second = TextFieldController(text: "second")
+    let (context, _) = try await mountedEditor(first)
+    let state = context.appState
+    let host = state.appHost
+    let focus = host.focusedNodeID
+    let stale = host.activeTextInputResetID
+    try await host.dispatch(.ime(.preedit("ni", 0..<2)))
+    try #require(first.edit.isComposing)
+    host.root = AnyView(TextEditor(controller: second).id("draft").accessibilityLabel("Draft"))
+    _ = await host.commit()
+    #expect(host.focusedNodeID == focus)
+    #expect(!first.edit.isComposing)
+    let fresh = host.activeTextInputResetID
+    #expect(fresh != stale)
+    _ = try await state.dispatchBatch(
+      [.ime(.commit("你"))], textInputResetID: stale, elapsedSeconds: { 0.3 })
+    #expect(second.text == "second")
+    _ = try await state.dispatchBatch(
+      [.ime(.commit("!"))], textInputResetID: fresh, elapsedSeconds: { 0.4 })
+    #expect(second.text == "second!")
   }
 }

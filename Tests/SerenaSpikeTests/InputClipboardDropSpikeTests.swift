@@ -151,7 +151,7 @@ struct InputClipboardDropSpikeTests {
     let host = session.host
     #expect(await host.invokeSemanticAction(.focus, on: "editor"))
     for key in [KeyCode.a, .c, .x] {
-      try await host.dispatch(.key(.init(code: key, modifiers: .meta)))
+      try await host.dispatch(.key(.init(code: key, modifiers: .primaryEditing)))
     }
     #expect(host.environment.clipboard.read().html == "<b>café</b>")
     #expect(host.clipboard.read().plainText == "café")

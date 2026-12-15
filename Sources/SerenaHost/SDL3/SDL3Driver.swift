@@ -360,7 +360,9 @@ internal final class SDL3Driver: Sendable {
       procs.getSystemTheme()
     }
   }
+}
 
+extension SDL3Driver {
   // MARK: - Events & Wakeup
 
   func pollEvent() -> SDL3DecodedEvent? {
@@ -396,6 +398,16 @@ internal final class SDL3Driver: Sendable {
     }
   }
 
+  /// Pushes a pointer-free scalar `SDL3DecodedEvent` onto the live SDL3 event queue via
+  /// `SDL_PushEvent`. Returns `false` for pointer-bearing events or if SDL rejects the push.
+  @discardableResult
+  func pushDecodedEvent(_ event: SDL3DecodedEvent) -> Bool {
+    withExtendedLifetime(box) {
+      guard var raw = unsafe SDL3EventCodec.encodeScalarEvent(event) else { return false }
+      return unsafe procs.pushEvent(&raw)
+    }
+  }
+
   // MARK: - Text Input / IME
 
   func startTextInput(for window: SDLWindowHandle) {
@@ -404,9 +416,13 @@ internal final class SDL3Driver: Sendable {
     }
   }
 
-  func stopTextInput(for window: SDLWindowHandle) {
+  /// Use SDL's event clock to fence packets already queued at cancellation, including any
+  /// synchronous callbacks the input method generated while dismissing its marked text.
+  func stopTextInput(for window: SDLWindowHandle) -> UInt64 {
     withExtendedLifetime(box) {
+      _ = unsafe procs.clearComposition(window.pointer)
       _ = unsafe procs.stopTextInput(window.pointer)
+      return procs.getTicksNS()
     }
   }
 
@@ -520,18 +536,6 @@ internal final class SDL3Driver: Sendable {
     guard let destroyFn = unsafe procs.metalDestroyView else { return }
     withExtendedLifetime(box) {
       unsafe destroyFn(view.pointer)
-    }
-  }
-}
-
-extension SDL3Driver {
-  /// Pushes a pointer-free scalar `SDL3DecodedEvent` onto the live SDL3 event queue via
-  /// `SDL_PushEvent`. Returns `false` for pointer-bearing events or if SDL rejects the push.
-  @discardableResult
-  func pushDecodedEvent(_ event: SDL3DecodedEvent) -> Bool {
-    withExtendedLifetime(box) {
-      guard var raw = unsafe SDL3EventCodec.encodeScalarEvent(event) else { return false }
-      return unsafe procs.pushEvent(&raw)
     }
   }
 }

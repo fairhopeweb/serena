@@ -1,6 +1,5 @@
 import SerenaA11y
 package import SerenaCore
-import SerenaEdit
 package import SerenaHostSPI
 package import SerenaLayout
 package import SerenaRuntime
@@ -324,36 +323,6 @@ internal final class SubtreeDirtyTracker: Sendable {
   }
 }
 
-/// Binding connecting an interactive `TextField` node to its underlying `SerenaEdit.TextEdit`.
-internal struct TextEditBinding {
-  let controller: TextFieldController
-  var onChange: (@AppActor (String) -> Void)?
-}
-
-/// Text input binding bundled with multiline (`TextEditor`), secure (`SecureField`), and
-/// submit callback behavior.
-internal struct TextFieldBinding {
-  /// Displayed caret or IME clause captured with the text leaf, never a live controller read.
-  var inputSelection: (selection: TextSelection, affinity: TextCaretAffinity)?
-  var pendingSpans: (@AppActor (String) -> [TextSpan])?
-  var editBinding: TextEditBinding
-  var isMultiline: Bool
-  var isSecure: Bool
-  var onSubmit: (@AppActor () -> Void)?
-
-  internal init(
-    _ editBinding: TextEditBinding,
-    isMultiline: Bool = false,
-    isSecure: Bool = false,
-    onSubmit: (@AppActor () -> Void)? = nil
-  ) {
-    self.editBinding = editBinding
-    self.isMultiline = isMultiline
-    self.isSecure = isSecure
-    self.onSubmit = onSubmit
-  }
-}
-
 /// Selection granularity captured when starting a pointer drag inside a `TextField`.
 internal enum TextSelectionDragGranularity: Sendable, Equatable {
   case character(anchor: Int)
@@ -387,7 +356,8 @@ package struct ActionRecord {
   package var multiTap: MultiTapHandler?
   package var interactionExtras: ActionInteractionExtras?
   internal var textFieldBinding: TextFieldBinding?
-  internal var textContentNodeID: NodeID?
+  internal var editableTextLeaves: [EditableLeafMapping] = []
+  internal var preservesFocusOnPress = false
   internal var onVirtualScroll: (@AppActor (Float) -> Void)?
   internal var virtualScrollRowHeight: Double = 0.0
   internal var virtualScrollBaseOffset: Double = 0.0

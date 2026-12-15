@@ -54,6 +54,33 @@ typedef struct serena_accesskit_raw_text_selection {
   serena_accesskit_raw_text_position focus;
 } serena_accesskit_raw_text_selection;
 
+/* Read-only node properties. Slices borrow storage from the live native node. */
+typedef struct serena_accesskit_lengths {
+  size_t length;
+  const uint8_t *values;
+} serena_accesskit_lengths;
+
+typedef struct serena_accesskit_opt_coords {
+  bool has_value;
+  size_t length;
+  const float *values;
+} serena_accesskit_opt_coords;
+
+typedef struct serena_accesskit_opt_rect {
+  bool has_value;
+  serena_accesskit_rect value;
+} serena_accesskit_opt_rect;
+
+typedef struct serena_accesskit_opt_text_selection {
+  bool has_value;
+  serena_accesskit_raw_text_selection value;
+} serena_accesskit_opt_text_selection;
+
+typedef struct serena_accesskit_node_ids {
+  size_t length;
+  const serena_accesskit_node_id *values;
+} serena_accesskit_node_ids;
+
 typedef enum serena_accesskit_raw_action_data_tag {
   SERENA_ACCESSKIT_RAW_ACTION_DATA_CUSTOM_ACTION = 0,
   SERENA_ACCESSKIT_RAW_ACTION_DATA_VALUE = 1,

@@ -51,6 +51,7 @@ internal final class ActiveWakeProxy: WindowWakeHandle, Sendable {
 internal struct DesktopShellControlSnapshot: Sendable, Equatable {
   var revision: UInt64 = 0
   var textInputActive = false
+  var textInputResetID: UInt64 = 0
   var textInputArea: TextInputArea?
   var activeCursorStyle: CursorStyle = .default
   var windowDragRegions: [LayoutRect] = []
@@ -82,7 +83,8 @@ internal final class DesktopShellControlStore: Sendable {
   private struct Storage: Sendable {
     var snapshot = DesktopShellControlSnapshot()
     var presentation = StateMachineRunner<ScenePhaseMachine>(initialState: .init())
-    var pendingSemanticTree: SemanticTree?
+    var pendingSemanticTree: DesktopTextPresentation?
+    var trackedEditors: DesktopTextPresentation?
     var textInputAnchor: TextInputAnchor?
     var pixelWidth: Int
     var pixelHeight: Int
@@ -167,32 +169,47 @@ internal final class DesktopShellControlStore: Sendable {
   internal func publishPresentedTextInput(
     in pipeline: RenderPipeline, status: SurfaceFrameStatus, suppressWake: Bool = false
   ) {
-    guard status == .presented || status == .suboptimalPresented,
-      let anchor = storage.withLock({ $0.textInputAnchor }),
-      anchor.commitID == pipeline.lastCommitID
-    else { return }
-    let area = anchor.presented(in: pipeline)
+    guard status == .presented || status == .suboptimalPresented else { return }
+    let (anchor, editors) = storage.withLock { ($0.textInputAnchor, $0.trackedEditors) }
+    guard anchor != nil || editors != nil else { return }
+    let commitID = pipeline.lastCommitID
+    let area = anchor?.presented(in: pipeline)
+    let frame = editors?.changedFrame(in: pipeline)
     let shouldWake = storage.withLock { current -> Bool in
-      guard current.snapshot.textInputActive, current.textInputAnchor == anchor,
-        current.snapshot.textInputArea != area
-      else { return false }
-      current.snapshot.textInputArea = area
-      current.snapshot.revision &+= 1
-      return !suppressWake
+      var changed = false
+      if let anchor, anchor.commitID == commitID, current.snapshot.textInputActive,
+        current.textInputAnchor == anchor, current.snapshot.textInputArea != area
+      {
+        current.snapshot.textInputArea = area
+        changed = true
+      }
+      // A newer app commit can win the race while we sample the frame outside the lock.
+      if let frame, current.trackedEditors?.commitID == frame.commitID {
+        current.trackedEditors = frame
+        current.pendingSemanticTree = frame
+        changed = true
+      }
+      if changed { current.snapshot.revision &+= 1 }
+      return changed && !suppressWake
     }
     if shouldWake { wakeHandle.wake() }
   }
 
   internal func publishAppControls(
     textInput: TextInputSessionState,
+    textInputResetID: UInt64 = 0,
     cursorStyle: CursorStyle,
     dragRegions: [LayoutRect] = [],
     desiredContentSize: SIMD2<Float>? = nil,
     nativeSurfacePlacements: [NativeSurfacePlacement] = [],
     closeRequested: Bool,
     semanticTree: SemanticTree?,
+    semanticCommitID: UInt64? = nil,
     suppressWake: Bool = false
   ) {
+    let semantic = semanticTree.map {
+      DesktopTextPresentation($0, commitID: semanticCommitID ?? textInput.anchor?.commitID ?? 0)
+    }
     let shouldWake = storage.withLock { current -> Bool in
       var changed = false
       func update<T: Equatable>(_ target: inout T, _ value: T) {
@@ -201,6 +218,8 @@ internal final class DesktopShellControlStore: Sendable {
           changed = true
         }
       }
+      let resetID = textInput.isActive ? textInputResetID : 0
+      let sessionChanged = current.snapshot.textInputResetID != resetID
       let previousField = current.textInputAnchor?.fieldNodeID
       current.textInputAnchor = textInput.anchor
       let activeChanged = current.snapshot.textInputActive != textInput.isActive
@@ -208,7 +227,8 @@ internal final class DesktopShellControlStore: Sendable {
         current.snapshot.textInputArea != nil
         && (textInput.anchor == nil
           || (previousField != nil && previousField != textInput.anchor?.fieldNodeID))
-      if activeChanged || staleArea {
+      if activeChanged || sessionChanged || staleArea {
+        current.snapshot.textInputResetID = resetID
         current.snapshot.textInputActive = textInput.isActive
         current.snapshot.textInputArea = nil
         changed = true
@@ -221,9 +241,16 @@ internal final class DesktopShellControlStore: Sendable {
         current.snapshot.isCloseRequested = true
         changed = true
       }
-      if let tree = semanticTree {
-        current.pendingSemanticTree = tree
-        changed = true
+      if let semantic {
+        let tracked = semantic.tracksEditors && semantic.commitID > 0
+        current.trackedEditors = tracked ? semantic : nil
+        // Visible editors wait for matching presentation geometry. A hidden window may
+        // receive measurement commits without ever presenting them.
+        let wait =
+          tracked && !current.snapshot.surface.isPaused
+          && current.presentation.state.currentPhase != .background
+        current.pendingSemanticTree = wait ? nil : semantic
+        if !wait { changed = true }
       }
       if changed { current.snapshot.revision &+= 1 }
       return changed && !suppressWake
@@ -251,18 +278,19 @@ internal final class DesktopShellControlStore: Sendable {
 
   /// Thread 0 installs accessibility before applying any controls that can focus the window.
   internal func takeBootstrapTree() -> SemanticTree? {
-    storage.withLock { current in
+    let pending = storage.withLock { current in
       defer { current.pendingSemanticTree = nil }
-      return current.pendingSemanticTree
+      return current.pendingSemanticTree ?? current.trackedEditors
     }
+    return pending?.tree
   }
 
   internal func takeShellUpdate() -> (snapshot: DesktopShellControlSnapshot, tree: SemanticTree?) {
-    storage.withLock { current in
-      let tree = current.pendingSemanticTree
-      current.pendingSemanticTree = nil
-      return (current.snapshot, tree)
+    let (snapshot, pending) = storage.withLock { current in
+      defer { current.pendingSemanticTree = nil }
+      return (current.snapshot, current.pendingSemanticTree)
     }
+    return (snapshot, pending?.tree)
   }
 
   internal func clearPendingReconfigure() {
@@ -444,71 +472,6 @@ internal final class DesktopCoalescingChannel<Payload: DesktopCoalescingPayload>
     }
     if shouldFinish {
       continuation.finish()
-    }
-  }
-}
-
-internal struct DesktopAppWorkBatch: DesktopCoalescingPayload {
-  var events: [HostEvent] = []
-  var dirtyObserved: Bool = false
-  var a11yActionsPending: Bool = false
-  var virtualScrollSyncNeeded: Bool = false
-  var motionCompletionsPending: Bool = false
-  var keyframeStepNeeded: Bool = false
-  var windowUnpaused: Bool = false
-
-  var isEmpty: Bool {
-    events.isEmpty && !dirtyObserved && !a11yActionsPending && !virtualScrollSyncNeeded
-      && !motionCompletionsPending && !keyframeStepNeeded && !windowUnpaused
-  }
-}
-
-internal typealias DesktopAppWorkChannel = DesktopCoalescingChannel<DesktopAppWorkBatch>
-
-extension DesktopAppWorkChannel {
-  internal func pushEvents(_ events: [HostEvent]) {
-    guard !events.isEmpty else { return }
-    update { $0.events.append(contentsOf: events) }
-  }
-  internal func signalDirty() { update { $0.dirtyObserved = true } }
-  internal func signalA11yActions() { update { $0.a11yActionsPending = true } }
-  internal func signalVirtualScrollSync() { update { $0.virtualScrollSyncNeeded = true } }
-  internal func signalMotionCompletions() { update { $0.motionCompletionsPending = true } }
-  internal func signalKeyframeStep() { update { $0.keyframeStepNeeded = true } }
-  internal func signalWindowUnpaused() { update { $0.windowUnpaused = true } }
-}
-
-internal struct DesktopRenderTrigger: DesktopCoalescingPayload {
-  var presentRequested: Bool = false
-  var liveValueChanged: Bool = false
-  var pendingResize: (width: Int, height: Int)?
-  var clearReconfigureRetry: Bool = false
-  var pendingPresentsWithTransaction: Bool?
-
-  var isEmpty: Bool {
-    !presentRequested && !liveValueChanged && pendingResize == nil && !clearReconfigureRetry
-      && pendingPresentsWithTransaction == nil
-  }
-}
-
-internal typealias DesktopRenderSignalChannel = DesktopCoalescingChannel<DesktopRenderTrigger>
-
-extension DesktopRenderSignalChannel {
-  internal func requestPresent() { update { $0.presentRequested = true } }
-  internal func signalLiveValueChanged() { update { $0.liveValueChanged = true } }
-  internal func setPresentsWithTransaction(_ enabled: Bool) {
-    update { $0.pendingPresentsWithTransaction = enabled }
-  }
-
-  internal func requestResizeAndPresent(
-    width: Int,
-    height: Int,
-    clearReconfigureRetry: Bool
-  ) {
-    update { trigger in
-      trigger.pendingResize = (width, height)
-      trigger.presentRequested = true
-      if clearReconfigureRetry { trigger.clearReconfigureRetry = true }
     }
   }
 }

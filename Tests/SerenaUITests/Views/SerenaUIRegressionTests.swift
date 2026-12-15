@@ -304,7 +304,7 @@ struct SerenaUIRegressionTests {
     #expect(model.fieldA.edit.isComposing == true)
     #expect(model.changeCallsA == 0)
 
-    try await host.dispatch(.key(KeyEvent(code: .tab, timestamp: 0.15)), at: 0.15)
+    #expect(await host.invokeSemanticAction(.focus, on: "field-b"))
     #expect(model.fieldA.edit.isComposing == false)
     #expect(model.fieldA.text == "")
     #expect(model.changeCallsA == 0)
@@ -403,7 +403,8 @@ struct SerenaUIRegressionTests {
     noteModel.mounted = true
     _ = try await noteHost.commitAndRender(at: 0.15)
     #expect(await noteHost.invokeSemanticAction(.focus, on: "temp-note") == true)
-    try await noteHost.dispatch(.key(KeyEvent(code: .z, modifiers: .meta, timestamp: 0.2)), at: 0.2)
+    try await noteHost.dispatch(
+      .key(KeyEvent(code: .z, modifiers: .primaryEditing, timestamp: 0.2)), at: 0.2)
     #expect(noteModel.text == "Init!")
 
     var clickedRows: [Int] = []

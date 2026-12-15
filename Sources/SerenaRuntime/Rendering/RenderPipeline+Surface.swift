@@ -91,6 +91,7 @@ extension RenderPipeline {
 
   /// Relinquishes transient layer resources at idle and all window targets when hidden.
   package func trimGPUResources(hidden: Bool) {
+    if hidden { caretBlink.didEncode(hasCaret: false) }
     if hidden && hasAttachedSurface { surfaceResourcesHidden = true }
     backend.trimGPUResources(hidden: hidden)
   }
@@ -122,6 +123,11 @@ extension RenderPipeline {
   package var hasActiveAnimations: Bool {
     motionScene.store.activeTrackCount > 0 || motionScene.exitingCount > 0
       || motionScene.hasActiveLoops || encoder.hasAnimatedEffects || scroll.hasActiveAnimations
+  }
+
+  /// Reset the caret to solid on input. Only a focused desktop editor installs a wake.
+  package func resetCaretBlink(wake: (@Sendable () -> Void)?) {
+    caretBlink.configure(wake: wake)
   }
 
   /// Registers a thread-safe wake callback invoked whenever any `Live<T>` binding attached to a
@@ -177,6 +183,7 @@ extension RenderPipeline {
 
   /// Permanent close also retires the renderer if tooling retains this pipeline after teardown.
   package func closeWindowResources() {
+    caretBlink.configure(wake: nil)
     detachSurface()
     readbackSource = .unavailable
     backend.closeGPUResources()
@@ -393,13 +400,6 @@ extension AppSession {
     where child.style.display != .none && child.label != "scroll-indicator" {
       guard let childLayoutID = layoutNodeID(for: child.id) else { continue }
       let childRect = layoutStore.absoluteLayout(of: childLayoutID)
-      if let selection = child.editingSelections.first,
-        let caret = textLayout(for: child.id)?.caretRect(for: selection.head)
-      {
-        let top = childRect.y - rect.y
-        editingHead = LayoutRect(
-          x: caret.x, y: caret.y, width: caret.width, height: caret.height + top + Float(padBottom))
-      }
       let relRight =
         Double(childRect.x + childRect.width - rect.x)
         + Double(Self.finiteNonNegative(child.style.margin.trailing)) + padTrailing
@@ -412,6 +412,16 @@ extension AppSession {
     var spec = ScrollSpec(
       node: node, contentSize: SIMD2(maxRight, maxBottom), viewportSize: viewport
     )
+    // The editor resolves its primary head to a specific leaf, at any depth. Never scan an
+    // unrelated scroll subtree or pick a secondary selection from an earlier paragraph.
+    if let head = node.editingHead, let origin = textContentOrigin(for: head.leaf),
+      let caret = textLayout(for: head.leaf)?.caretRect(for: head.caret)
+    {
+      let top = node.style.padding.top + node.style.border.top
+      editingHead = LayoutRect(
+        x: origin.x - rect.x + caret.x, y: origin.y - rect.y + caret.y - top,
+        width: caret.width, height: caret.height + top + Float(padBottom))
+    }
     spec.editingHead = editingHead
     return spec
   }

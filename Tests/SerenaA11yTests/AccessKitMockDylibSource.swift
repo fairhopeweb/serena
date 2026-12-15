@@ -4,6 +4,7 @@
       headerAndActionTypes()
         + stateAndLogging(logPath: logPath)
         + nodeBuilderFunctions(config: config)
+        + textBuilderFunctions(config: config)
         + treeBuilderFunctions(config: config)
         + actionEmissionHelpers()
         + adapterCommonHelpers(config: config)
@@ -180,6 +181,29 @@
           uint64_t *r = (uint64_t *)malloc(sizeof(uint64_t));
           if (r) *r = root_id;
           return r;
+        }
+
+        """
+    }
+
+    private static func textBuilderFunctions(config: MockDylibConfig) -> String {
+      let wordStarts =
+        config.includeWordStarts
+        ? "void accesskit_node_set_word_starts(void *p, size_t n, const uint8_t *v) {}" : ""
+      return """
+        \(wordStarts)
+        void accesskit_node_set_character_lengths(void *p, size_t n, const uint8_t *v) {}
+        void accesskit_node_set_character_positions(void *p, size_t n, const float *v) {}
+        void accesskit_node_set_character_widths(void *p, size_t n, const float *v) {}
+        void accesskit_node_set_text_direction(void *p, uint8_t v) {}
+        void accesskit_node_set_previous_on_line(void *p, uint64_t id) {}
+        void accesskit_node_set_next_on_line(void *p, uint64_t id) {}
+        void accesskit_node_set_text_selection(void *p, mock_text_selection s) {
+          char buf[160];
+          snprintf(buf, sizeof(buf), "TEXT %llu@%zu %llu@%zu",
+                   (unsigned long long)s.anchor.node, s.anchor.character_index,
+                   (unsigned long long)s.focus.node, s.focus.character_index);
+          append_log(buf);
         }
 
         """

@@ -15,6 +15,7 @@
     var multiTreeABI: Bool = true
     var includeActionRequestFree: Bool = true
     var includeNodeSetSelected: Bool = true
+    var includeWordStarts: Bool = true
     var invokeInitTwice: Bool = false
     var delayedActivation: Bool = false
     var fireRetiredActionOnReopen: Bool = false

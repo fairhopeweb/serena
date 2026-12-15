@@ -93,10 +93,15 @@ extension TextSelectionCoordinator {
   internal static func inputAnchor(
     for field: TextFieldBinding,
     fieldNodeID: NodeID,
-    textNodeID: NodeID,
+    leaves: [EditableLeafMapping],
     session: AppSession
   ) -> TextInputAnchor? {
-    guard let (selection, affinity) = field.inputSelection,
+    guard let (source, affinity) = field.inputSelection,
+      let mapping = leaves.first(where: { $0.contains(source.head) })
+    else { return nil }
+    let textNodeID = mapping.nodeID
+    let selection = mapping.local(source)
+    guard
       let leaf = session.lastLayoutRect(for: textNodeID),
       let origin = session.textContentOrigin(for: textNodeID)
     else { return nil }
@@ -121,38 +126,4 @@ extension TextSelectionCoordinator {
     )
   }
 
-  internal static func displayedSelection(
-    for binding: TextEditBinding, secure: Bool,
-    paint: inout [EditingSelection], focused: Bool
-  ) -> (selection: TextSelection, affinity: TextCaretAffinity) {
-    let edit = binding.controller.edit
-    // SecureField displays one bullet per extended grapheme, not one per UTF-8 byte.
-    func offset(_ byte: Int) -> Int {
-      guard secure else { return byte }
-      let text = edit.text
-      let end = text.utf8.index(text.startIndex, offsetBy: min(byte, text.utf8.count))
-      return text[..<end].count * "•".utf8.count
-    }
-    func display(_ source: TextSelection) -> (TextSelection, TextCaretAffinity) {
-      let head = offset(source.head)
-      let selection =
-        source.isCollapsed
-        ? TextSelection.caret(head) : TextSelection(anchor: offset(source.anchor), head: head)
-      let affinity: TextCaretAffinity =
-        edit.isComposing && !source.isCollapsed ? .upstream : edit.caretAffinity(for: source)
-      if focused {
-        paint.append(
-          EditingSelection(
-            range: selection.range, head: TextCaret(byteOffset: head, affinity: affinity)))
-      }
-      return (selection, affinity)
-    }
-    let (primary, affinity) = display(edit.selection)
-    if focused && edit.selections.count > 1 {
-      for selection in edit.selections where selection != edit.selection {
-        _ = display(selection)
-      }
-    }
-    return (edit.isComposing ? primary : .caret(primary.head), affinity)
-  }
 }

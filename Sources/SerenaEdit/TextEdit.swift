@@ -28,8 +28,18 @@ public struct TextEdit: Sendable, Equatable {
   public internal(set) var marks: [InlineMark] {
     didSet { navigationCache = nil }
   }
-  public internal(set) var blocks: [BlockKind]
-  package internal(set) var imeState: IMEState
+  public internal(set) var blocks: [BlockStyle]
+  public internal(set) var imeState: IMEState
+  package internal(set) var platformResetID: UInt64 = 0
+
+  /// Window handoffs and document resets share a sequence so either invalidates old packets.
+  package static func nextInputSessionID() -> UInt64 {
+    nextRevision.wrappingAdd(1, ordering: .relaxed).newValue
+  }
+
+  internal mutating func requestPlatformReset() {
+    platformResetID = Self.nextInputSessionID()
+  }
 
   internal var imeAttemptSequence: AttemptSequence
   internal var preCompositionSnapshot: DocumentSnapshot?
@@ -40,6 +50,7 @@ public struct TextEdit: Sendable, Equatable {
     lhs.selectionSet == rhs.selectionSet && lhs.visualPositions == rhs.visualPositions
       && lhs.text.utf8.elementsEqual(rhs.text.utf8) && lhs.marks == rhs.marks
       && lhs.blocks == rhs.blocks
+      && lhs.platformResetID == rhs.platformResetID
       && lhs.imeState == rhs.imeState && lhs.imeAttemptSequence == rhs.imeAttemptSequence
       && lhs.preCompositionSnapshot == rhs.preCompositionSnapshot && lhs.history == rhs.history
   }
@@ -48,7 +59,7 @@ public struct TextEdit: Sendable, Equatable {
   public init(
     text: String = "",
     marks: [InlineMark] = [],
-    blocks: [BlockKind] = [],
+    blocks: [BlockStyle] = [],
     selection: TextSelection? = nil,
     maxHistoryEntries: Int = Self.defaultMaxHistoryEntries,
     coalescingWindow: Duration = Self.defaultCoalescingWindow
@@ -176,8 +187,8 @@ public struct TextEdit: Sendable, Equatable {
     selectionSet = SelectionSet(selections: adjusted, primaryIndex: newSelections.primaryIndex)
   }
 
-  /// Sets the `BlockKind` of paragraph `index` (no-op if out of bounds).
-  public mutating func setBlockKind(_ kind: BlockKind, forParagraph index: Int) {
+  /// Sets the `BlockStyle` of paragraph `index` (no-op if out of bounds).
+  public mutating func setBlockStyle(_ kind: BlockStyle, forParagraph index: Int) {
     _ = interruptCompositionForExternalEdit()
     guard blocks.indices.contains(index) else { return }
     history.breakGroup()
@@ -191,6 +202,30 @@ public struct TextEdit: Sendable, Equatable {
       caretAfter: nil,
       timestamp: nil
     )
+  }
+
+  /// Toggle an existing task marker independently of text input. A live preedit may have
+  /// temporarily shifted the following paragraphs. Record only the committed block change,
+  /// so cancel and commit both retain the marker and undo restores it independently.
+  public mutating func toggleTask(atParagraph index: Int) {
+    guard blocks.indices.contains(index),
+      case .task(let checked) = blocks[index].listStyle?.kind
+    else { return }
+    let before = preCompositionSnapshot ?? snapshot()
+    var original = index
+    if let marked = imeState.markedRange {
+      let start = UTF8Boundary.paragraphIndex(of: marked.lowerBound, in: text)
+      if index > start { original += before.blocks.count - blocks.count }
+    }
+    guard before.blocks.indices.contains(original),
+      case .task = before.blocks[original].listStyle?.kind
+    else { return }
+    var after = before
+    after.blocks[original].listStyle?.kind = .task(checked: !checked)
+    blocks[index].listStyle?.kind = .task(checked: !checked)
+    if isComposing { preCompositionSnapshot = after }
+    history.record(
+      before: before, after: after, kind: .none, caretBefore: nil, caretAfter: nil, timestamp: nil)
   }
 
   /// Inserts an atomic `.pill(id:label:)` at every active selection as one undo step.

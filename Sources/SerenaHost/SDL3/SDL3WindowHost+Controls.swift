@@ -4,6 +4,10 @@ package import SerenaHostSPI
 package import SerenaLayout
 import Synchronization
 
+#if os(macOS)
+  private import SerenaMacWindow
+#endif
+
 extension SDL3WindowHost {
   // MARK: - Main-Thread Clipboard Sync
 
@@ -54,32 +58,25 @@ extension SDL3WindowHost {
   }
 
   package func startTextInput() {
+    guard let lease = beginEventPump() else { return }
+    defer { endEventPump() }
+    lease.driver.startTextInput(for: lease.window)
     state.withLock { current in
-      guard
-        current.windowState.isOpen,
-        !current.closeRequested,
-        let driver = current.driver,
-        let window = current.window
-      else {
-        return
-      }
-      driver.startTextInput(for: window)
-      current.translator.setTextInputActive(true)
+      if !current.closeRequested { current.translator.setTextInputActive(true) }
     }
   }
 
   package func stopTextInput() {
+    // Platform callbacks can re-enter the host. Pin native handles without holding its mutex.
+    guard let lease = beginEventPump() else { return }
+    defer { endEventPump() }
+    #if os(macOS)
+      if let window = lease.nsWindow { MacTextInput.discardMarkedText(in: window) }
+    #endif
+    let cutoff = lease.driver.stopTextInput(for: lease.window)
     state.withLock { current in
-      guard
-        current.windowState.isOpen,
-        !current.closeRequested,
-        let driver = current.driver,
-        let window = current.window
-      else {
-        return
-      }
-      driver.stopTextInput(for: window)
-      current.translator.setTextInputActive(false)
+      current.translator.setTextInputActive(false, stoppedAtNS: cutoff)
+      current.syntheticQueue.removeAll { $0.belongsToTextInputSession }
     }
   }
 

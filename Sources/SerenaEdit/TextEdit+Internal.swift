@@ -4,7 +4,18 @@ extension TextEdit {
   // MARK: - IMEStateMachine Integration
 
   /// The binding's document excludes provisional text, including when it replaces a selection.
-  package var committedText: String { preCompositionSnapshot?.text ?? text }
+  public var committedText: String { preCompositionSnapshot?.text ?? text }
+
+  /// Replacement range for incoming text in the committed document.
+  public var insertionRange: Range<Int> {
+    preCompositionSnapshot?.selectionSet.primary.range ?? selection.range
+  }
+
+  /// Discard any preedit, restore the committed selection and request a fresh native session.
+  public mutating func resetIMEComposition() {
+    if !imeState.isComposing { requestPlatformReset() }
+    _ = interruptCompositionForExternalEdit()
+  }
 
   /// Updates or starts IME marked text composition via `IMEStateMachine`.
   ///
@@ -131,15 +142,14 @@ extension TextEdit {
       event: .externalEdit,
       insertionOffset: selection.lowerBound
     )
-    if let saved = preCompositionSnapshot {
-      restore(snapshot: saved)
-      preCompositionSnapshot = nil
-    } else {
-      applyIMEEffects(effects)
-    }
+    applyIMEEffects(effects)
+    restorePreCompositionIfNeeded()
     return effects
   }
 
+}
+
+extension TextEdit {
   // MARK: - Internal Buffer & Invariant Helpers
 
   internal struct BatchEdit {
@@ -333,7 +343,7 @@ extension TextEdit {
         applyRawReplacement(range: range, replacement: "")
         selectionSet = SelectionSet(primary: .caret(range.lowerBound))
       case .notifyPlatformCancel:
-        break
+        requestPlatformReset()
       }
     }
   }

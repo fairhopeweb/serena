@@ -88,16 +88,18 @@ struct CommitTableRegressionTests {
   }
 
   @AppActor
-  @Test("A drag falling back to live hit entries updates only the current field controller")
-  func editableDragUsesLiveController() async throws {
+  @Test(
+    "A drag falling back to live hit entries requires a current field with the same bytes",
+    arguments: ["message", "messagE", "message!", nil] as [String?])
+  func editableDragUsesLiveController(replacement: String?) async throws {
     let initial = TextFieldController(text: "message")
-    let current = TextFieldController(text: "message")
+    let current = TextFieldController(text: replacement ?? "message")
     let field = TextField("Message", controller: initial).id("field").accessibilityLabel("Message")
     let host = await SerenaAppHost.start(root: field, width: 240, height: 60)
     _ = try await host.commitAndRender(at: 0)
     #expect(await host.invokeSemanticAction(.focus, on: "field"))
     let id = try #require(host.nodeID(forKey: "field"))
-    let textID = try #require(host.tables.actionsByNodeID[id]?.textContentNodeID)
+    let textID = try #require(host.tables.actionsByNodeID[id]?.editableTextLeaves.first?.nodeID)
     host.textSelection.editableDragState = .active(
       fieldNodeID: id, textNodeID: textID, windowToLayout: .identity,
       granularity: .character(anchor: 0)
@@ -106,12 +108,21 @@ struct CommitTableRegressionTests {
     let drag = Task.immediate { @AppActor in
       try await host.dispatch(.pointer(move), at: 0.1)
     }
-    host.tables.actionsByNodeID[id]?.textFieldBinding?.editBinding = .init(
-      controller: current, onChange: nil
-    )
+    if replacement == nil {
+      host.tables.actionsByNodeID[id] = nil
+    } else {
+      host.tables.actionsByNodeID[id]?.textFieldBinding?.editBinding = .init(
+        controller: current, onChange: nil
+      )
+    }
     try await drag.value
     #expect(initial.selection.range.isEmpty)
-    #expect(current.selection.range == 0..<7)
+    if replacement == "message" {
+      #expect(current.selection.range == 0..<7)
+    } else {
+      #expect(current.selection.range.isEmpty)
+      #expect(host.textSelection.editableDragState == .idle)
+    }
   }
 
   @AppActor

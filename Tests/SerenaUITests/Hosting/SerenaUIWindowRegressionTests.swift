@@ -54,14 +54,14 @@ struct SerenaUIWindowRegressionTests {
 
     // Cmd+C during IME must not overwrite clipboard with uncommitted preedit.
     try await host.dispatch(
-      .key(KeyEvent(code: .c, modifiers: .meta, timestamp: 0.1)), at: 0.1
+      .key(KeyEvent(code: .c, modifiers: .primaryEditing, timestamp: 0.1)), at: 0.1
     )
     #expect(clipboard.readPlainText() == "original-clip")
     #expect(model.controller.edit.isComposing)
 
     // Cmd+X during IME must neither copy preedit nor delete committed character 'o'.
     try await host.dispatch(
-      .key(KeyEvent(code: .x, modifiers: .meta, timestamp: 0.15)), at: 0.15
+      .key(KeyEvent(code: .x, modifiers: .primaryEditing, timestamp: 0.15)), at: 0.15
     )
     #expect(clipboard.readPlainText() == "original-clip")
     #expect(model.controller.edit.isComposing)
@@ -76,7 +76,7 @@ struct SerenaUIWindowRegressionTests {
     #expect(model.controller.edit.isComposing)
     clipboard.writePlainText(" World")
     try await host.dispatch(
-      .key(KeyEvent(code: .v, modifiers: .meta, timestamp: 0.3)), at: 0.3
+      .key(KeyEvent(code: .v, modifiers: .primaryEditing, timestamp: 0.3)), at: 0.3
     )
     #expect(!model.controller.edit.isComposing)
     #expect(model.controller.text == "Hello World")
@@ -109,14 +109,14 @@ struct SerenaUIWindowRegressionTests {
     model.controller.edit.setSelections(selections)
 
     try await host.dispatch(
-      .key(KeyEvent(code: .c, modifiers: .meta, timestamp: 0.1)), at: 0.1
+      .key(KeyEvent(code: .c, modifiers: .primaryEditing, timestamp: 0.1)), at: 0.1
     )
     #expect(clipboard.readPlainText() == "Alpha\nGamma")
     #expect(model.controller.text == "Alpha Beta Gamma")
 
     // Cut must delete only "Alpha" and "Gamma", leaving " Beta " intact around collapsed caret!
     try await host.dispatch(
-      .key(KeyEvent(code: .x, modifiers: .control, timestamp: 0.15)), at: 0.15
+      .key(KeyEvent(code: .x, modifiers: .primaryEditing, timestamp: 0.15)), at: 0.15
     )
     #expect(clipboard.readPlainText() == "Alpha\nGamma")
     #expect(model.controller.text == " Beta ")
@@ -124,7 +124,7 @@ struct SerenaUIWindowRegressionTests {
 
     // Undo restores the full original string atomically.
     try await host.dispatch(
-      .key(KeyEvent(code: .z, modifiers: .meta, timestamp: 0.2)), at: 0.2
+      .key(KeyEvent(code: .z, modifiers: .primaryEditing, timestamp: 0.2)), at: 0.2
     )
     #expect(model.controller.text == "Alpha Beta Gamma")
   }
@@ -145,21 +145,23 @@ struct SerenaUIWindowRegressionTests {
     #expect(await host.invokeSemanticAction(.focus, on: "editor-field"))
 
     try await host.dispatch(
-      .key(KeyEvent(code: .a, modifiers: .meta, timestamp: 0.05)), at: 0.05
+      .key(KeyEvent(code: .a, modifiers: .primaryEditing, timestamp: 0.05)), at: 0.05
     )
 
     // Repeat Cmd+C/X and Shift+Cmd+C/X must be ignored.
     try await host.dispatch(
-      .key(KeyEvent(code: .c, modifiers: .meta, isRepeat: true, timestamp: 0.06)), at: 0.06
+      .key(KeyEvent(code: .c, modifiers: .primaryEditing, isRepeat: true, timestamp: 0.06)),
+      at: 0.06
     )
     try await host.dispatch(
-      .key(KeyEvent(code: .c, modifiers: [.meta, .shift], timestamp: 0.07)), at: 0.07
+      .key(KeyEvent(code: .c, modifiers: [.primaryEditing, .shift], timestamp: 0.07)), at: 0.07
     )
     try await host.dispatch(
-      .key(KeyEvent(code: .x, modifiers: .meta, isRepeat: true, timestamp: 0.08)), at: 0.08
+      .key(KeyEvent(code: .x, modifiers: .primaryEditing, isRepeat: true, timestamp: 0.08)),
+      at: 0.08
     )
     try await host.dispatch(
-      .key(KeyEvent(code: .x, modifiers: [.meta, .shift], timestamp: 0.09)), at: 0.09
+      .key(KeyEvent(code: .x, modifiers: [.primaryEditing, .shift], timestamp: 0.09)), at: 0.09
     )
     #expect(model.controller.text == "Serena")
     #expect(clipboard.readPlainText() == "keep")
@@ -199,19 +201,19 @@ struct SerenaUIWindowRegressionTests {
 
     #expect(host.activeTextInputAnchor == nil)
     try await host.dispatch(
-      .key(KeyEvent(code: .a, modifiers: .meta, timestamp: 0.15)), at: 0.15
+      .key(KeyEvent(code: .a, modifiers: .primaryEditing, timestamp: 0.15)), at: 0.15
     )
     try await host.dispatch(
-      .key(KeyEvent(code: .c, modifiers: .meta, timestamp: 0.16)), at: 0.16
+      .key(KeyEvent(code: .c, modifiers: .primaryEditing, timestamp: 0.16)), at: 0.16
     )
     #expect(clipboard.readPlainText() == "ReadOnly")
 
     clipboard.writePlainText("blocked-paste")
     try await host.dispatch(
-      .key(KeyEvent(code: .x, modifiers: .meta, timestamp: 0.17)), at: 0.17
+      .key(KeyEvent(code: .x, modifiers: .primaryEditing, timestamp: 0.17)), at: 0.17
     )
     try await host.dispatch(
-      .key(KeyEvent(code: .v, modifiers: .meta, timestamp: 0.18)), at: 0.18
+      .key(KeyEvent(code: .v, modifiers: .primaryEditing, timestamp: 0.18)), at: 0.18
     )
     try await host.dispatch(.key(KeyEvent(code: .backspace, timestamp: 0.19)), at: 0.19)
     try await host.dispatch(.key(KeyEvent(code: .unknown, text: "!", timestamp: 0.2)), at: 0.2)

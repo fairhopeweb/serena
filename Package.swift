@@ -515,7 +515,8 @@ let package = Package(
     tests(
       "SerenaSpikeTests",
       [
-        "SerenaCore", "SerenaUI", "SerenaDesktop", "SerenaWebView", "SerenaLayout",
+        "CAccessKit", "SerenaEdit", "SerenaCore", "SerenaUI", "SerenaDesktop", "SerenaWebView",
+        "SerenaLayout",
         "SerenaA11y", "SerenaMotion", "SerenaRender", "SerenaGPU", "SerenaRuntime",
         "SerenaEndurance", "SerenaText", "SerenaImage", "SerenaHost", "SerenaHostSPI",
         "SerenaTesting", macOS("SerenaMacWebView"), macOS("SerenaMacWindow"),

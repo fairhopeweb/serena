@@ -235,32 +235,47 @@ internal enum AccessKitNativeDelivery {
     procs: AccessKitNativeProcs
   ) -> UnsafeMutableRawPointer? {
     let focusID = (update.focusedID ?? update.rootID).rawValue
+    let count = update.textDocuments.values.reduce(update.nodes.count) { $0 + $1.ids.count }
     guard
       let treeUpdate = unsafe procs.treeUpdateWithCapacityAndFocus(
-        UInt(update.nodes.count),
+        UInt(count),
         focusID
       )
     else {
       return nil
     }
+    unsafe buildNodes(from: update, procs: procs) { id, node in
+      unsafe procs.treeUpdatePushNode(treeUpdate, id, node)
+    }
+    if update.isInitialTree || update.rootChanged {
+      if let treePtr = unsafe procs.treeNew(update.rootID.rawValue) {
+        unsafe procs.treeUpdateSetTree(treeUpdate, treePtr)
+      }
+    }
+    return unsafe treeUpdate
+  }
+
+}
+
+extension AccessKitNativeDelivery {
+  /// The receiver takes ownership of each complete node exactly once.
+  @unsafe
+  static func buildNodes(
+    from update: AccessKitEncodedUpdate, procs: AccessKitNativeProcs,
+    push: (UInt64, UnsafeMutableRawPointer) -> Void
+  ) {
     for record in update.nodes {
       guard let nodePtr = unsafe procs.nodeNew(record.roleCode.nativeAccessKitRole) else {
-        continue
+        preconditionFailure("Missing native AccessKit node")
       }
-      let bounds = serena_accesskit_rect(
-        x0: Double(record.bounds.x),
-        y0: Double(record.bounds.y),
-        x1: Double(record.bounds.x) + Double(record.bounds.width),
-        y1: Double(record.bounds.y) + Double(record.bounds.height)
-      )
-      unsafe procs.nodeSetBounds(nodePtr, bounds)
+      unsafe procs.nodeSetBounds(nodePtr, rect(record.bounds))
       if let label = update.string(for: record.label) {
         label.withCString { cLabel in
           unsafe procs.nodeSetLabel(nodePtr, cLabel)
         }
       }
       if let value = update.string(for: record.value) {
-        value.withCString { cValue in
+        nativeValue(value).withCString { cValue in
           unsafe procs.nodeSetValue(nodePtr, cValue)
         }
       }
@@ -273,17 +288,83 @@ internal enum AccessKitNativeDelivery {
         unsafe procs.nodeSetSelected(nodePtr, false)
       }
       unsafe applyActionMask(record.actionMask, to: nodePtr, procs: procs)
+      if let document = update.textDocuments[record.id] {
+        unsafe buildRuns(document, record: record, parent: nodePtr, procs: procs, push: push)
+      }
       for childID in update.children(for: record) {
         unsafe procs.nodePushChild(nodePtr, childID.rawValue)
       }
-      unsafe procs.treeUpdatePushNode(treeUpdate, record.id.rawValue, nodePtr)
+      unsafe push(record.id.rawValue, nodePtr)
     }
-    if update.isInitialTree || update.rootChanged {
-      if let treePtr = unsafe procs.treeNew(update.rootID.rawValue) {
-        unsafe procs.treeUpdateSetTree(treeUpdate, treePtr)
+  }
+
+  @unsafe
+  private static func buildRuns(
+    _ document: AccessKitTextDocument, record: AccessKitNodeRecord,
+    parent: UnsafeMutableRawPointer, procs: AccessKitNativeProcs,
+    push: (UInt64, UnsafeMutableRawPointer) -> Void
+  ) {
+    let text = procs.text
+    for (index, run) in document.layout.runs.enumerated() {
+      guard let child = unsafe procs.nodeNew(AccessKitRoleCode.textRun.nativeAccessKitRole) else {
+        preconditionFailure("Missing native AccessKit text run")
       }
+      let id = document.ids[index].rawValue
+      unsafe procs.nodePushChild(parent, id)
+      unsafe procs.nodeSetBounds(child, rect(run.bounds))
+      nativeValue(run.value).withCString { unsafe procs.nodeSetValue(child, $0) }
+      unsafe text.setDirection(child, run.rightToLeft ? 1 : 0)
+      if run.continuesLine {
+        unsafe text.setPrevious(child, document.ids[index - 1].rawValue)
+      }
+      if index + 1 < document.ids.count, document.layout.runs[index + 1].continuesLine {
+        unsafe text.setNext(child, document.ids[index + 1].rawValue)
+      }
+      // AccessKit copies each slice synchronously. Empty vectors default to empty on new nodes.
+      run.lengths.withUnsafeBufferPointer { buffer in
+        if let base = buffer.baseAddress {
+          unsafe text.setLengths(child, buffer.count, base)
+        }
+      }
+      run.wordStarts.withUnsafeBufferPointer { buffer in
+        if let base = buffer.baseAddress {
+          unsafe text.setWordStarts(child, buffer.count, base)
+        }
+      }
+      if !run.positions.isEmpty {
+        run.positions.withUnsafeBufferPointer { buffer in
+          if let base = buffer.baseAddress {
+            unsafe text.setPositions(child, buffer.count, base)
+          }
+        }
+        run.widths.withUnsafeBufferPointer { buffer in
+          if let base = buffer.baseAddress {
+            unsafe text.setWidths(child, buffer.count, base)
+          }
+        }
+      }
+      unsafe push(id, child)
     }
-    return unsafe treeUpdate
+    if let selection = document.selection(start: record.selectionStart, end: record.selectionEnd) {
+      let anchor = selection.anchor
+      let focus = selection.focus
+      let value = serena_accesskit_raw_text_selection(
+        anchor: .init(node: anchor.id.rawValue, character_index: anchor.character),
+        focus: .init(node: focus.id.rawValue, character_index: focus.character))
+      unsafe text.setSelection(parent, value)
+    }
+  }
+
+  // A NUL would truncate the native value and invalidate the run's byte counts.
+  private static func nativeValue(_ value: String) -> String {
+    guard value.utf8.contains(0) else { return value }
+    return String(decoding: value.utf8.map { $0 == 0 ? 32 : $0 }, as: UTF8.self)
+  }
+
+  private static func rect(_ bounds: LayoutRect) -> serena_accesskit_rect {
+    serena_accesskit_rect(
+      x0: Double(bounds.x), y0: Double(bounds.y),
+      x1: Double(bounds.x) + Double(bounds.width), y1: Double(bounds.y) + Double(bounds.height))
   }
 
   private static func applyActionMask(

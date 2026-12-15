@@ -235,63 +235,63 @@ struct SerenaUIWindowTests {
     // Cut with collapsed caret must not delete text or clobber clipboard.
     clipboard.writePlainText("keep-me")
     try await host.dispatch(
-      .key(KeyEvent(code: .x, modifiers: .meta, timestamp: 0.05)), at: 0.05
+      .key(KeyEvent(code: .x, modifiers: .primaryEditing, timestamp: 0.05)), at: 0.05
     )
     #expect(model.controller.text == "Hello Serena")
     #expect(clipboard.readPlainText() == "keep-me")
 
-    // Select all (Cmd+A) and copy (Cmd+C).
+    // Select all and copy.
     try await host.dispatch(
-      .key(KeyEvent(code: .a, modifiers: .meta, timestamp: 0.1)), at: 0.1
+      .key(KeyEvent(code: .a, modifiers: .primaryEditing, timestamp: 0.1)), at: 0.1
     )
     try await host.dispatch(
-      .key(KeyEvent(code: .c, modifiers: .meta, timestamp: 0.12)), at: 0.12
+      .key(KeyEvent(code: .c, modifiers: .primaryEditing, timestamp: 0.12)), at: 0.12
     )
     #expect(clipboard.readPlainText() == "Hello Serena")
     #expect(model.controller.text == "Hello Serena")
 
-    // Cut (Ctrl+X) clears text, updates clipboard, fires onChange, and records undo history.
+    // Cut clears text, updates clipboard, fires onChange, and records undo history.
     try await host.dispatch(
-      .key(KeyEvent(code: .x, modifiers: .control, timestamp: 0.15)), at: 0.15
+      .key(KeyEvent(code: .x, modifiers: .primaryEditing, timestamp: 0.15)), at: 0.15
     )
     #expect(clipboard.readPlainText() == "Hello Serena")
     #expect(model.controller.text.isEmpty)
     #expect(model.lastChangedText.isEmpty)
 
-    // Undo (Cmd+Z) restores cut text; Redo (Cmd+Shift+Z) re-applies cut.
+    // Undo restores cut text; Redo (Cmd+Shift+Z) re-applies cut.
     try await host.dispatch(
-      .key(KeyEvent(code: .z, modifiers: .meta, timestamp: 0.2)), at: 0.2
+      .key(KeyEvent(code: .z, modifiers: .primaryEditing, timestamp: 0.2)), at: 0.2
     )
     #expect(model.controller.text == "Hello Serena")
     try await host.dispatch(
-      .key(KeyEvent(code: .z, modifiers: [.meta, .shift], timestamp: 0.22)), at: 0.22
+      .key(KeyEvent(code: .z, modifiers: [.primaryEditing, .shift], timestamp: 0.22)), at: 0.22
     )
     #expect(model.controller.text.isEmpty)
 
-    // Paste (Ctrl+V) inserts clipboard content cleanly and supports undo/redo.
+    // Paste inserts clipboard content cleanly and supports undo/redo.
     clipboard.writePlainText("Swift 6.4")
     try await host.dispatch(
-      .key(KeyEvent(code: .v, modifiers: .control, timestamp: 0.25)), at: 0.25
+      .key(KeyEvent(code: .v, modifiers: .primaryEditing, timestamp: 0.25)), at: 0.25
     )
     #expect(model.controller.text == "Swift 6.4")
     #expect(model.lastChangedText == "Swift 6.4")
 
     try await host.dispatch(
-      .key(KeyEvent(code: .z, modifiers: .control, timestamp: 0.3)), at: 0.3
+      .key(KeyEvent(code: .z, modifiers: .primaryEditing, timestamp: 0.3)), at: 0.3
     )
     #expect(model.controller.text.isEmpty)
     try await host.dispatch(
-      .key(KeyEvent(code: .z, modifiers: [.control, .shift], timestamp: 0.32)), at: 0.32
+      .key(KeyEvent(code: .z, modifiers: [.primaryEditing, .shift], timestamp: 0.32)), at: 0.32
     )
     #expect(model.controller.text == "Swift 6.4")
 
     // Retained (value-backed) TextField also supports Select All + Paste via clipboard.
     #expect(await host.invokeSemanticAction(.focus, on: "retained-input"))
     try await host.dispatch(
-      .key(KeyEvent(code: .a, modifiers: .meta, timestamp: 0.35)), at: 0.35
+      .key(KeyEvent(code: .a, modifiers: .primaryEditing, timestamp: 0.35)), at: 0.35
     )
     try await host.dispatch(
-      .key(KeyEvent(code: .v, modifiers: .meta, timestamp: 0.38)), at: 0.38
+      .key(KeyEvent(code: .v, modifiers: .primaryEditing, timestamp: 0.38)), at: 0.38
     )
     #expect(model.retainedNote == "Swift 6.4")
   }

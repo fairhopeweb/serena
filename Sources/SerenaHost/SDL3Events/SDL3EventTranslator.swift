@@ -53,6 +53,8 @@ internal struct SDL3EventTranslator: Sendable {
   var pressedModifiers: KeyModifiers
   var wakeEventType: UInt32
   var isTextInputActive: Bool
+  var preedit = StateMachineRunner<SDL3PreeditMachine>(initialState: .idle)
+  private var lastTextInputStop: (timestamp: UInt64, hadPreedit: Bool)?
   var scrollLinePixels: Float
   var preciseScrollPixels: Float
   let hasNativeMacScrollMonitor: Bool
@@ -103,8 +105,21 @@ internal struct SDL3EventTranslator: Sendable {
     self.scenePhaseSequence = AttemptSequence()
   }
 
-  mutating func setTextInputActive(_ active: Bool) {
+  mutating func setTextInputActive(_ active: Bool, stoppedAtNS: UInt64? = nil) {
     isTextInputActive = active
+    if !active {
+      if let stoppedAtNS { lastTextInputStop = (stoppedAtNS, preedit.state != .idle) }
+      preedit.send(.reset)
+    }
+  }
+
+  private func acceptsTextInput(at timestamp: UInt64) -> Bool {
+    isTextInputActive && (lastTextInputStop.map { timestamp > $0.timestamp } ?? true)
+  }
+
+  func staleTextInputStop(at timestamp: UInt64) -> Bool? {
+    guard let stop = lastTextInputStop, timestamp <= stop.timestamp else { return nil }
+    return stop.hadPreedit
   }
 
   mutating func resetDropBatch() {
@@ -229,9 +244,11 @@ internal struct SDL3EventTranslator: Sendable {
         repeatKey: repeatKey,
         timestampNS: ts
       )
-    case .textInput(let windowID, let text):
+    case .textInput(let windowID, let text, let timestamp):
+      guard acceptsTextInput(at: timestamp) else { return .empty }
       return translateTextInput(windowID: windowID, text: text)
-    case .textEditing(let windowID, let text, let start, let length):
+    case .textEditing(let windowID, let text, let start, let length, let timestamp):
+      guard acceptsTextInput(at: timestamp) else { return .empty }
       return translateTextEditing(windowID: windowID, text: text, start: start, length: length)
     case .dropBegin(let id):
       return translateDrop(.begin, windowID: id)
@@ -462,6 +479,7 @@ extension SDL3EventTranslator {
   private mutating func translateWindowFocusLost(windowID: UInt32) -> SDL3TranslationResult {
     guard matchesWindow(windowID) else { return .empty }
     let cancelScroll = cancelScrollGesture(timestampNS: 0)
+    preedit.send(.reset)
     let hadModifiers = !pressedModifiers.isEmpty
     pressedModifiers = []
     var events = translateDrop(.cancel, windowID: windowID).events
@@ -485,6 +503,7 @@ extension SDL3EventTranslator {
     )
     effects.forEachEffect { effect in
       if case .phaseChanged(_, let to) = effect {
+        if to != .active { preedit.send(.reset) }
         if to != .active && !pressedModifiers.isEmpty {
           pressedModifiers = []
           events.append(.modifiersChanged([]))

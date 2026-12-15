@@ -359,26 +359,45 @@ extension Sequence where Element == InlineMark {
   }
 }
 
-/// Paragraph-level structural block classification in a rich-text document.
-public enum BlockKind: Sendable, Equatable, Hashable {
-  case paragraph
-  case heading(level: UInt8)
-  case quote
-  case listItem(ordered: Bool)
-  case codeBlock(language: String?)
+/// List marker and zero-based nesting level, independent of quote depth and code formatting.
+public struct ListBlockStyle: Sendable, Hashable {
+  public enum Kind: Sendable, Hashable {
+    case bullet
+    case ordered(Int)
+    case task(checked: Bool)
+  }
 
-  /// Returns a canonicalized block kind (clamping heading levels to `1...6`).
-  package var normalized: BlockKind {
-    switch self {
-    case .heading(let level):
-      return .heading(level: min(max(level, 1), 6))
-    case .codeBlock(let language):
-      if let lang = language, !lang.isEmpty {
-        return .codeBlock(language: lang)
-      }
-      return .codeBlock(language: nil)
-    case .paragraph, .quote, .listItem:
-      return self
-    }
+  public var kind: Kind
+  public var level: UInt8
+
+  public init(_ kind: Kind, level: UInt8 = 0) {
+    self.kind = kind
+    self.level = level
+  }
+}
+
+/// Independent attributes of a paragraph. An empty language denotes unlabelled code.
+public struct BlockStyle: Sendable, Hashable {
+  public var headingLevel: UInt8?
+  public var quoteDepth: UInt8
+  public var listStyle: ListBlockStyle?
+  public var codeBlockLanguage: String?
+
+  public init(
+    headingLevel: UInt8? = nil, quoteDepth: UInt8 = 0, listStyle: ListBlockStyle? = nil,
+    codeBlockLanguage: String? = nil
+  ) {
+    self.headingLevel = headingLevel
+    self.quoteDepth = quoteDepth
+    self.listStyle = listStyle
+    self.codeBlockLanguage = codeBlockLanguage
+  }
+
+  public static let paragraph = Self()
+
+  internal var normalized: Self {
+    var result = self
+    result.headingLevel = headingLevel.map { min(6, max(1, $0)) }
+    return result
   }
 }

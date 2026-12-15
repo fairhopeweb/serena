@@ -65,6 +65,7 @@ struct AccessKitLiveDriverTests {
   func exhaustiveNativeAccessKitRoleDiscriminants() {
     let expected: [(AccessKitRoleCode, UInt8)] = [
       (.unknown, 0),
+      (.textRun, 1),
       (.window, 133),
       (.group, 78),
       (.button, 18),
@@ -349,6 +350,7 @@ extension AccessKitLiveDriverTests {
       hasNodeSetValue: true,
       hasNodeSetDisabled: true,
       hasNodeSetSelected: hasNodeSetSelected,
+      hasTextRunSymbols: true,
       hasTreeNew: true,
       hasTreeUpdateWithCapacityAndFocus: true,
       hasTreeUpdatePushNode: true,

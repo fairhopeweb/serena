@@ -159,14 +159,14 @@ extension LayoutSolver {
     } else {
       resolvedLast = .nan
     }
-    if resolvedFirst.isFinite {
+    if resolvedFirst.isFinite && !flexItemsScratch[idx].excludesBaseline {
       let candidate = y + resolvedFirst
       if candidate < minY {
         minY = candidate
         firstB = candidate
       }
     }
-    if resolvedLast.isFinite {
+    if resolvedLast.isFinite && !flexItemsScratch[idx].excludesBaseline {
       let candidate = y + resolvedLast
       if candidate > maxY {
         maxY = candidate
@@ -258,14 +258,14 @@ extension LayoutSolver {
           line: line, item: item, itemW: itemW, itemH: itemH,
           axis: axis, finalSize: finalSize
         )
-        if item.firstBaseline.isFinite {
+        if item.firstBaseline.isFinite && !item.excludesBaseline {
           let candidateFirst = itemY + item.firstBaseline
           if candidateFirst < minY {
             minY = candidateFirst
             firstB = candidateFirst
           }
         }
-        if item.lastBaseline.isFinite {
+        if item.lastBaseline.isFinite && !item.excludesBaseline {
           let candidateLast = itemY + item.lastBaseline
           if candidateLast > maxY {
             maxY = candidateLast

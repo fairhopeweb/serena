@@ -45,6 +45,8 @@ static const SerenaSDL3SymEntry kSerenaSDL3Symbols[] = {
   SERENA_SDL3_SYM(SDL_WaitEventTimeout),
   SERENA_SDL3_SYM(SDL_RegisterEvents),
   SERENA_SDL3_SYM(SDL_PushEvent),
+  SERENA_SDL3_SYM(SDL_GetTicksNS),
+  SERENA_SDL3_SYM(SDL_ClearComposition),
   SERENA_SDL3_SYM(SDL_StartTextInput),
   SERENA_SDL3_SYM(SDL_StopTextInput),
   SERENA_SDL3_SYM(SDL_SetTextInputArea),

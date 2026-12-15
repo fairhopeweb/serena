@@ -6,25 +6,25 @@ extension SDL3EventCodec {
   /// so unit tests exercise the live C-ABI struct layout and pointer decoding end-to-end.
   static func roundTripThroughCStruct(_ event: SDL3DecodedEvent) -> SDL3DecodedEvent {
     switch event {
-    case .textInput(let windowID, let text):
+    case .textInput(let windowID, let text, let timestamp):
       return unsafe withOptionalCString(text) { cStr in
         var raw = unsafe SerenaSDLEvent()
         unsafe raw.text = unsafe SerenaSDLTextInputEvent(
           type: UInt32(SERENA_SDL_EVENT_TEXT_INPUT),
           reserved: 0,
-          timestamp: 0,
+          timestamp: timestamp,
           windowID: windowID,
           text: cStr
         )
         return unsafe decode(raw)
       }
-    case .textEditing(let windowID, let text, let start, let length):
+    case .textEditing(let windowID, let text, let start, let length, let timestamp):
       return unsafe withOptionalCString(text) { cStr in
         var raw = unsafe SerenaSDLEvent()
         unsafe raw.edit = unsafe SerenaSDLTextEditingEvent(
           type: UInt32(SERENA_SDL_EVENT_TEXT_EDITING),
           reserved: 0,
-          timestamp: 0,
+          timestamp: timestamp,
           windowID: windowID,
           text: cStr,
           start: start,

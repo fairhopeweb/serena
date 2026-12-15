@@ -501,6 +501,8 @@ extension CommitTableIndex {
       setIndex: spec.setIndex,
       setSize: spec.setSize,
       textSelection: spec.textSelection,
+      textLayout: EditableTextAccessibility.layout(
+        for: spec, bounds: bounds, record: actionsByNodeID[nodeID], session: session),
       provenance: spec.provenance,
       children: childIDs
     )

@@ -137,7 +137,7 @@ extension SerenaAppHost {
       else { return .inactive }
       let anchor = TextSelectionCoordinator.inputAnchor(
         for: field, fieldNodeID: NodeID(id.rawValue),
-        textNodeID: record.textContentNodeID ?? NodeID(id.rawValue), session: session
+        leaves: record.editableTextLeaves, session: session
       )
       return .active(anchor: anchor)
     }
@@ -155,6 +155,12 @@ extension SerenaAppHost {
       )
     else { return .inactive }
     return .active(anchor: nil)
+  }
+
+  /// The newest native session requested by either a window handoff or a document reset.
+  package var activeTextInputResetID: UInt64 {
+    guard let field = tables.textEditBinding(for: tables.focusState.focusedNodeID) else { return 0 }
+    return max(textSelection.inputSessionID, field.controller.platformResetID)
   }
 
   package var activeTextInputAnchor: TextInputAnchor? {

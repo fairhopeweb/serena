@@ -10,6 +10,8 @@ internal import SerenaText
 /// read-only `Text` selection state, and glyph-accurate inline link click tracking.
 @AppActor
 internal final class TextSelectionCoordinator {
+  /// Survives focus changes, including a different controller at the same structural path.
+  internal var inputSessionID: UInt64 = 0
   internal var navigationCache: TextNavigation.Cache?
   internal var editableDragState: TextSelectionDragState = .idle
   internal weak var scrollHost: ScrollHostBucket?
@@ -60,7 +62,12 @@ internal final class TextSelectionCoordinator {
       let binding = record.textEditBinding
     else { return }
 
-    let textNodeID = record.textContentNodeID ?? fieldNodeID
+    guard
+      let leaf = Self.hitLeaf(
+        record.editableTextLeaves, at: pointer.position, hits: hits, presented: presented,
+        session: session)
+    else { return }
+    let textNodeID = leaf.nodeID
     guard
       let transform = Self.windowToLayout(
         textNodeID: textNodeID, fieldNodeID: fieldNodeID, hits: hits, presented: presented,
@@ -75,19 +82,32 @@ internal final class TextSelectionCoordinator {
     let preCancelText = binding.controller.edit.text
     let markedRange = binding.controller.edit.imeState.markedRange
     if markedRange != nil {
-      mutateTextEdit(binding, fieldNodeID, false) { _ = $0.cancelComposition() }
+      mutateTextEdit(binding, fieldNodeID, false) { $0.resetIMEComposition() }
     }
 
     let documentText = binding.controller.edit.text
     let isSecure = record.textFieldBinding?.isSecure == true
     let committed = session.committedText(for: textNodeID)
-    let expectedCommitted = isSecure ? Self.maskedBulletString(for: documentText) : documentText
-    let isSynced = committed?.utf8.elementsEqual(expectedCommitted.utf8) == true
+    let expectedCommitted =
+      isSecure
+      ? Self.maskedBulletString(for: documentText)
+      : Self.utf8Slice(of: documentText, range: leaf.range)
+    let leaves = record.editableTextLeaves
+    let projection = record.textFieldBinding?.pendingBlocks(
+      for: binding.controller.edit, leaves: leaves
+    ).map { blocks in
+      let index = leaves.firstIndex { $0.nodeID == textNodeID } ?? 0
+      return blocks[min(index, blocks.count - 1)]
+    }
+    let isSynced =
+      projection == nil && committed?.utf8.elementsEqual(expectedCommitted.utf8) == true
+      && (isSecure || record.editableTextLeaves.last?.range.upperBound == documentText.utf8.count)
     let granularity = resolveAndApplyPointerClick(
       pointer: pointer,
       localPoint: localPoint,
       documentText: documentText,
       committedText: committed,
+      leaf: leaves.count > 1 ? leaf : nil, projection: projection,
       preCancelText: preCancelText,
       pendingSpans: record.textFieldBinding?.pendingSpans,
       markedRange: markedRange,
@@ -118,7 +138,7 @@ internal final class TextSelectionCoordinator {
   ) {
     guard pointer.position.x.isFinite && pointer.position.y.isFinite else { return }
     guard
-      case .active(let fieldNodeID, let textNodeID, let storedTransform, let granularity) =
+      case .active(let fieldNodeID, let previousID, let storedTransform, let granularity) =
         editableDragState
     else { return }
     if let button = pointer.button, button != .primary { return }
@@ -128,13 +148,18 @@ internal final class TextSelectionCoordinator {
         SemanticNodeID(fieldNodeID.rawValue), session: session, subtreeCache: subtreeCache
       ),
       let record = tables.actionsByNodeID[fieldNodeID],
-      (record.textContentNodeID ?? fieldNodeID) == textNodeID,
+      record.editableTextLeaves.contains(where: { $0.nodeID == previousID }),
+      let leaf = Self.hitLeaf(
+        record.editableTextLeaves, at: pointer.position, hits: hits, presented: presented,
+        session: session),
       !record.disabled,
-      let binding = record.textEditBinding
+      let binding = record.textEditBinding,
+      record.textFieldBinding?.matchesMappedDocument == true
     else {
       editableDragState = .idle
       return
     }
+    let textNodeID = leaf.nodeID
     guard
       let transform = Self.windowToLayout(
         textNodeID: textNodeID, fieldNodeID: fieldNodeID, hits: hits, presented: presented,
@@ -145,7 +170,7 @@ internal final class TextSelectionCoordinator {
         fieldNodeID: fieldNodeID, session: session
       )
     else { return }
-    if transform != storedTransform {
+    if transform != storedTransform || previousID != textNodeID {
       editableDragState = .active(
         fieldNodeID: fieldNodeID, textNodeID: textNodeID, windowToLayout: transform,
         granularity: granularity
@@ -155,7 +180,7 @@ internal final class TextSelectionCoordinator {
     applyDraggedSelection(
       localPoint: localPoint,
       fieldNodeID: fieldNodeID,
-      textNodeID: textNodeID,
+      leaf: leaf,
       granularity: granularity,
       isSecure: record.textFieldBinding?.isSecure == true,
       binding: binding,
@@ -165,11 +190,15 @@ internal final class TextSelectionCoordinator {
     )
   }
 
+}
+
+extension TextSelectionCoordinator {
   private func resolveAndApplyPointerClick(
     pointer: PointerEvent,
     localPoint: SIMD2<Float>,
     documentText: String,
     committedText: String?,
+    leaf: EditableLeafMapping?, projection: EditableBlockPresentation?,
     preCancelText: String,
     pendingSpans: (@AppActor (String) -> [TextSpan])?,
     markedRange: Range<Int>?,
@@ -186,14 +215,27 @@ internal final class TextSelectionCoordinator {
       return .character(anchor: 0)
     }
     let displayedPreedit =
-      isSecure && markedRange != nil ? Self.maskedBulletString(for: preCancelText) : preCancelText
+      isSecure
+      ? Self.maskedBulletString(for: preCancelText)
+      : leaf.map { Self.utf8Slice(of: preCancelText, range: $0.range) } ?? preCancelText
     let mapPreedit =
       markedRange != nil && committedText?.utf8.elementsEqual(displayedPreedit.utf8) == true
     let pending = !isSynced && !mapPreedit
-    let source = isSecure ? Self.maskedBulletString(for: documentText) : documentText
+    let activeLeaf =
+      mapPreedit
+      ? leaf
+      : projection.map {
+        EditableLeafMapping(nodeID: textNodeID, range: $0.range)
+      } ?? leaf
+    let source =
+      isSecure
+      ? Self.maskedBulletString(for: documentText)
+      : activeLeaf.map { Self.utf8Slice(of: documentText, range: $0.range) } ?? documentText
     let layout = session.textLayout(
       for: textNodeID, editing: pending ? source : nil,
-      spans: pending && !isSecure ? pendingSpans?(documentText) ?? [] : []
+      spans: pending && !isSecure
+        ? projection?.spans ?? pendingSpans?(documentText) ?? binding.controller.edit.textSpans()
+        : []
     )
     let hit = layout?.hitTestCaret(point: localPoint)
     // Decode a displayed bullet against the marked document before removing its preedit.
@@ -202,7 +244,7 @@ internal final class TextSelectionCoordinator {
       if isSecure, let hit {
         Self.plaintextOffset(fromMaskedByteOffset: hit.byteOffset, in: hitText)
       } else {
-        hit?.byteOffset ?? hitText.utf8.count
+        hit.map { $0.byteOffset + (activeLeaf?.range.lowerBound ?? 0) } ?? hitText.utf8.count
       }
     let offset = Self.resolvedClickOffset(
       rawOffset: rawOffset, preCancelText: preCancelText,
@@ -213,14 +255,15 @@ internal final class TextSelectionCoordinator {
       caret: TextCaret(
         byteOffset: offset,
         affinity: !mapPreedit && !isSecure ? hit?.affinity ?? .downstream : .downstream),
-      layout: mapPreedit ? nil : layout,
+      line: mapPreedit
+        ? nil
+        : hit.flatMap { caret in
+          layout.map { $0.lineRange(for: caret) }.map { activeLeaf?.global($0) ?? $0 }
+        },
       documentText: documentText,
-      isSynced: isSynced,
       isSecure: isSecure,
-      textNodeID: textNodeID,
       fieldNodeID: fieldNodeID,
       binding: binding,
-      session: session,
       mutateTextEdit: mutateTextEdit
     )
   }
@@ -228,7 +271,7 @@ internal final class TextSelectionCoordinator {
   private func applyDraggedSelection(
     localPoint: SIMD2<Float>,
     fieldNodeID: NodeID,
-    textNodeID: NodeID,
+    leaf: EditableLeafMapping,
     granularity: TextSelectionDragGranularity,
     isSecure: Bool,
     binding: TextEditBinding,
@@ -236,8 +279,12 @@ internal final class TextSelectionCoordinator {
     subtreeCache: SubtreeCacheStore,
     tables: CommitTableIndex
   ) {
+    let textNodeID = leaf.nodeID
     let documentText = binding.controller.edit.text
-    let expectedCommitted = isSecure ? Self.maskedBulletString(for: documentText) : documentText
+    let expectedCommitted =
+      isSecure
+      ? Self.maskedBulletString(for: documentText)
+      : Self.utf8Slice(of: documentText, range: leaf.range)
     guard !documentText.isEmpty,
       session.committedText(for: textNodeID)?.utf8.elementsEqual(expectedCommitted.utf8) == true
     else {
@@ -248,14 +295,14 @@ internal final class TextSelectionCoordinator {
     let offset =
       isSecure
       ? Self.plaintextOffset(fromMaskedByteOffset: hit.byteOffset, in: documentText)
-      : hit.byteOffset
+      : hit.byteOffset + leaf.range.lowerBound
     let selection = Self.extendedDragSelection(
       granularity: granularity,
       caret: isSecure ? TextCaret(byteOffset: offset) : hit,
       layout: layout,
       isSecure: isSecure,
       documentLength: documentText.utf8.count,
-      textNodeID: textNodeID,
+      leaf: leaf,
       session: session
     )
     Self.mutateTextEdit(
@@ -276,14 +323,11 @@ internal final class TextSelectionCoordinator {
     clickCount: Int,
     shiftHeld: Bool,
     caret: TextCaret,
-    layout: TextLayout?,
+    line: Range<Int>?,
     documentText: String,
-    isSynced: Bool,
     isSecure: Bool,
-    textNodeID: NodeID,
     fieldNodeID: NodeID,
     binding: TextEditBinding,
-    session: AppSession,
     mutateTextEdit: (TextEditBinding, NodeID, Bool, (inout TextEdit) -> Void) -> Void
   ) -> TextSelectionDragGranularity {
     let byteOffset = caret.byteOffset
@@ -294,8 +338,7 @@ internal final class TextSelectionCoordinator {
     }
     if clickCount >= 3 {
       let lineRange =
-        layout?.lineRange(for: caret)
-        ?? Self.lineRange(atByteOffset: byteOffset, in: documentText)
+        line ?? Self.lineRange(atByteOffset: byteOffset, in: documentText)
       var resolvedRange = lineRange
       mutateTextEdit(binding, fieldNodeID, false) { edit in
         edit.setSelection(.range(lineRange), headAffinity: .upstream)
@@ -305,8 +348,7 @@ internal final class TextSelectionCoordinator {
     }
     if clickCount == 2 {
       let wordRange =
-        (isSynced ? session.textWordRange(nodeID: textNodeID, byteOffset: byteOffset) : nil)
-        ?? TextLayout.wordRange(atByteOffset: byteOffset, in: documentText)
+        TextLayout.wordRange(atByteOffset: byteOffset, in: documentText)
       var resolvedRange = wordRange
       mutateTextEdit(binding, fieldNodeID, false) { edit in
         edit.setSelection(.range(wordRange))
@@ -328,6 +370,26 @@ internal final class TextSelectionCoordinator {
 // MARK: - Editable Selection Pure Helpers
 
 extension TextSelectionCoordinator {
+  /// Prefer an actual glyph leaf. In a gutter or outside the editor, choose the closest
+  /// visual row, accounting for live scroll and the transform of each presented leaf.
+  private static func hitLeaf(
+    _ leaves: [EditableLeafMapping], at point: SIMD2<Float>, hits: [PickHit],
+    presented: [HitEntry], session: AppSession
+  ) -> EditableLeafMapping? {
+    guard leaves.count > 1 else { return leaves.first }
+    for hit in hits {
+      if let leaf = leaves.first(where: { $0.nodeID == hit.nodeID }) { return leaf }
+    }
+    var distances: [NodeID: Float] = [:]
+    for hit in presented {
+      guard let local = hit.transform.inverse?.apply(to: point) else { continue }
+      distances[hit.nodeID] = max(0, hit.rect.y - local.y, local.y - hit.rect.y - hit.rect.height)
+    }
+    return leaves.min { a, b in
+      (distances[a.nodeID] ?? .infinity) < (distances[b.nodeID] ?? .infinity)
+    }
+  }
+
   /// Undo scale/rotation in window space before undoing the presentation offset of the leaf.
   private static func windowToLayout(
     textNodeID: NodeID, fieldNodeID: NodeID, hits: [PickHit], presented: [HitEntry],
@@ -363,23 +425,23 @@ extension TextSelectionCoordinator {
     layout: TextLayout,
     isSecure: Bool,
     documentLength: Int,
-    textNodeID: NodeID,
+    leaf: EditableLeafMapping,
     session: AppSession
   ) -> TextSelection {
     let liveOffset = caret.byteOffset
     switch granularity {
     case .character(let anchor):
-      return TextSelection(anchor: anchor, head: liveOffset)
+      return TextSelection(anchor: anchor, head: liveOffset + leaf.range.lowerBound)
     case .word(let originRange):
       if isSecure { return .range(0..<documentLength) }
       let target =
-        session.textWordRange(nodeID: textNodeID, byteOffset: liveOffset)
+        session.textWordRange(nodeID: leaf.nodeID, byteOffset: liveOffset)
         ?? (liveOffset..<liveOffset)
-      return combinedRangeSelection(origin: originRange, target: target)
+      return combinedRangeSelection(origin: originRange, target: leaf.global(target))
     case .line(let originRange):
       if isSecure { return .range(0..<documentLength) }
       let target = layout.lineRange(for: caret)
-      return combinedRangeSelection(origin: originRange, target: target)
+      return combinedRangeSelection(origin: originRange, target: leaf.global(target))
     }
   }
 

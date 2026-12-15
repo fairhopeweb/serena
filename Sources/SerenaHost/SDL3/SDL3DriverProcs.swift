@@ -170,6 +170,8 @@ internal struct SDL3NativeProcs: Sendable {
   let waitEventTimeout: SerenaSDLProcWaitEventTimeout
   let registerEvents: SerenaSDLProcRegisterEvents
   let pushEvent: SerenaSDLProcPushEvent
+  let getTicksNS: SerenaSDLProcGetTicksNS
+  let clearComposition: SerenaSDLProcClearComposition
   let startTextInput: SerenaSDLProcStartTextInput
   let stopTextInput: SerenaSDLProcStopTextInput
   let setTextInputArea: SerenaSDLProcSetTextInputArea
@@ -231,6 +233,8 @@ internal struct SDL3NativeProcs: Sendable {
       waitEventTimeout: io.waitEventTimeout,
       registerEvents: io.registerEvents,
       pushEvent: io.pushEvent,
+      getTicksNS: io.getTicksNS,
+      clearComposition: io.clearComposition,
       startTextInput: io.startTextInput,
       stopTextInput: io.stopTextInput,
       setTextInputArea: io.setTextInputArea,
@@ -311,6 +315,8 @@ private struct SDL3EventAndIOProcs: Sendable {
   let waitEventTimeout: SerenaSDLProcWaitEventTimeout
   let registerEvents: SerenaSDLProcRegisterEvents
   let pushEvent: SerenaSDLProcPushEvent
+  let getTicksNS: SerenaSDLProcGetTicksNS
+  let clearComposition: SerenaSDLProcClearComposition
   let startTextInput: SerenaSDLProcStartTextInput
   let stopTextInput: SerenaSDLProcStopTextInput
   let setTextInputArea: SerenaSDLProcSetTextInputArea
@@ -372,6 +378,8 @@ extension SDL3NativeProcs {
       waitEventTimeout: requireSym(box, "SDL_WaitEventTimeout"),
       registerEvents: requireSym(box, "SDL_RegisterEvents"),
       pushEvent: requireSym(box, "SDL_PushEvent"),
+      getTicksNS: requireSym(box, "SDL_GetTicksNS"),
+      clearComposition: requireSym(box, "SDL_ClearComposition"),
       startTextInput: requireSym(box, "SDL_StartTextInput"),
       stopTextInput: requireSym(box, "SDL_StopTextInput"),
       setTextInputArea: requireSym(box, "SDL_SetTextInputArea"),

@@ -13,6 +13,9 @@ internal struct FlexItem: BitwiseCopyable, Sendable {
   internal static let flagPriorityAssigned: UInt16 = 1 << 9
   internal static let flagHasExplicitBasis: UInt16 = 1 << 10
 
+  internal static let flagExcludesBaseline: UInt16 = 1 << 11
+  internal var excludesBaseline: Bool { (flags & Self.flagExcludesBaseline) != 0 }
+
   internal var slotIndex: Int
   internal var flexGrow: Float
   internal var flexShrink: Float
@@ -174,7 +177,7 @@ extension LayoutSolver {
       axis: axis, finalInnerCross: summary.finalInnerCross
     )
 
-    let baselines: (first: Float?, last: Float?)
+    var baselines: (first: Float?, last: Float?)
     if input.runMode == .performLayout {
       baselines = positionFlexLines(
         in: &arena,
@@ -196,6 +199,12 @@ extension LayoutSolver {
       )
     }
 
+    // A scrolling column reports its leading baseline at the top of its range and its
+    // trailing baseline at the bottom. Keep sibling alignment independent of scroll position.
+    if !axis.isRow, arena.slots[nodeIdx].style.overflowY == .scroll, let last = baselines.last {
+      let overflow = max(0, summary.intrinsicSize.y - summary.finalSize.y)
+      baselines.last = min(summary.finalSize.y, max(baselines.first ?? 0, last - overflow))
+    }
     if lineCount > 0 { flexLinesScratch.removeLast(lineCount) }
     if itemCount > 0 { flexItemsScratch.removeLast(itemCount) }
 

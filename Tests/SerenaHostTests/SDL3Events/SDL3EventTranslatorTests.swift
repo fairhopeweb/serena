@@ -480,7 +480,7 @@ extension SDL3EventTranslatorTests {
     )
     #expect(
       translator.translateSynthetic(.textInput(windowID: 1, text: "a")).events
-        == [.ime(.commit("a"))]
+        == [.ime(.commit("a", isIMECommit: false))]
     )
 
     let cmdZ = translator.translateSynthetic(

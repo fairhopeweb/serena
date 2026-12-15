@@ -139,16 +139,16 @@ struct SerenaUIControlsTests {
     #expect(fieldNode.role == .textField)
     #expect(fieldNode.value == "Serena")
 
-    // Undo (Cmd+Z) restores "Serena!".
+    // Undo restores "Serena!".
     try await host.dispatch(
-      .key(KeyEvent(code: .z, modifiers: .meta, timestamp: 0.6)),
+      .key(KeyEvent(code: .z, modifiers: .primaryEditing, timestamp: 0.6)),
       at: 0.6
     )
     #expect(model.nameController.text == "Serena!")
 
     // Redo (Cmd+Shift+Z) restores "Serena".
     try await host.dispatch(
-      .key(KeyEvent(code: .z, modifiers: [.meta, .shift], timestamp: 0.65)),
+      .key(KeyEvent(code: .z, modifiers: [.primaryEditing, .shift], timestamp: 0.65)),
       at: 0.65
     )
     #expect(model.nameController.text == "Serena")

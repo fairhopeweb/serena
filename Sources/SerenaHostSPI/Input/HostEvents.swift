@@ -60,6 +60,8 @@ public struct KeyEvent: Sendable, Equatable, Hashable {
   public var unshiftedCharacter: String?
   /// A native text event owns insertion. This physical event is for routing only.
   package var awaitsTextInput = false
+  /// Navigation belongs to the input method only while its candidate list owns the key.
+  package var belongsToPreedit = false
   public var text: String?
   public var modifiers: KeyModifiers
   public var isRepeat: Bool
@@ -82,6 +84,30 @@ public struct KeyEvent: Sendable, Equatable, Hashable {
     self.isRepeat = isRepeat
     self.isDown = isDown
     self.timestamp = timestamp.isFinite ? timestamp : 0.0
+  }
+}
+
+extension KeyEvent {
+  /// Bare editing keys can arrive before the native commit or after a preedit clear.
+  /// Keep shortcuts, key releases and ordinary navigation independent of the text session.
+  package var isTextInputAction: Bool {
+    guard isDown, modifiers.isDisjoint(with: [.control, .meta]) else { return false }
+    switch code {
+    case .enter, .numpadEnter, .tab, .backspace, .delete, .escape, .space:
+      return true
+    default:
+      return belongsToPreedit || awaitsTextInput || text?.isEmpty == false
+    }
+  }
+}
+
+extension HostEvent {
+  package var belongsToTextInputSession: Bool {
+    switch self {
+    case .ime: true
+    case .key(let key): key.isTextInputAction
+    default: false
+    }
   }
 }
 
@@ -168,7 +194,7 @@ public struct ScrollEvent: BitwiseCopyable, Sendable, Equatable, Hashable {
 /// Input Method Editor composition event delivered by the host shell.
 public enum IMEHostEvent: Sendable, Equatable, Hashable {
   case preedit(String, Range<Int>)
-  case commit(String)
+  case commit(String, isIMECommit: Bool = true)
   case cancel
 }
 

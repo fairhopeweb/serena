@@ -92,6 +92,7 @@ internal struct AccessKitNativeProcs: Sendable {
   typealias QueuedEventsRaiseFn = @convention(c) (UnsafeMutableRawPointer) -> Void
   typealias AdapterFreeFn = @convention(c) (UnsafeMutableRawPointer) -> Void
 
+  let text: AccessKitTextProcs
   let nodeNew: NodeNewFn
   let nodeSetLabel: NodeSetStringFn
   let nodePushChild: NodePushChildFn
@@ -344,6 +345,7 @@ internal enum AccessKitLibraryLoader {
 extension AccessKitLibraryLoader {
   @safe
   private struct RawSymbolPointers {
+    let text: AccessKitTextProcs?
     let nodeNew: UnsafeMutableRawPointer?
     let nodeSetLabel: UnsafeMutableRawPointer?
     let nodePushChild: UnsafeMutableRawPointer?
@@ -375,6 +377,7 @@ extension AccessKitLibraryLoader {
         hasNodeSetValue: unsafe nodeSetValue != nil,
         hasNodeSetDisabled: unsafe nodeSetDisabled != nil,
         hasNodeSetSelected: unsafe nodeSetSelected != nil,
+        hasTextRunSymbols: text != nil,
         hasTreeNew: unsafe treeNew != nil,
         hasTreeUpdateWithCapacityAndFocus: unsafe updateCap != nil,
         hasTreeUpdatePushNode: unsafe updatePush != nil,
@@ -403,6 +406,7 @@ extension AccessKitLibraryLoader {
   private static func resolveRawPointers(from box: AccessKitLibraryBox) -> RawSymbolPointers {
     let names = Self.platformAdapterSymbolNames
     return unsafe RawSymbolPointers(
+      text: AccessKitTextProcs(box),
       nodeNew: box.resolveRawSymbol("accesskit_node_new"),
       nodeSetLabel: box.resolveRawSymbol("accesskit_node_set_label"),
       nodePushChild: box.resolveRawSymbol("accesskit_node_push_child"),
@@ -429,7 +433,8 @@ extension AccessKitLibraryLoader {
   }
 
   private static func buildProcs(from raw: RawSymbolPointers) -> AccessKitNativeProcs? {
-    guard let nodeNew = unsafe raw.nodeNew,
+    guard let text = raw.text,
+      let nodeNew = unsafe raw.nodeNew,
       let nodeSetLabel = unsafe raw.nodeSetLabel,
       let nodePushChild = unsafe raw.nodePushChild,
       let nodeSetBounds = unsafe raw.nodeSetBounds,
@@ -457,6 +462,7 @@ extension AccessKitLibraryLoader {
     }
 
     return unsafe AccessKitNativeProcs(
+      text: text,
       nodeNew: bind(nodeNew),
       nodeSetLabel: bind(nodeSetLabel),
       nodePushChild: bind(nodePushChild),
@@ -479,5 +485,49 @@ extension AccessKitLibraryLoader {
       setBounds: raw.setBounds.map { unsafe bind($0) },
       platformQueuedEventsRaise: raw.queuedRaise.map { unsafe bind($0) }
     )
+  }
+}
+
+/// Every function belongs to the same pinned image as the node and tree builders.
+@safe
+internal struct AccessKitTextProcs: Sendable {
+  typealias Bytes = @convention(c) (UnsafeMutableRawPointer, Int, UnsafePointer<UInt8>) -> Void
+  typealias Coords = @convention(c) (UnsafeMutableRawPointer, Int, UnsafePointer<Float>) -> Void
+  typealias Selection =
+    @convention(c) (UnsafeMutableRawPointer, serena_accesskit_raw_text_selection) -> Void
+
+  let setSelection: Selection
+  let setLengths: Bytes
+  let setWordStarts: Bytes
+  let setPositions: Coords
+  let setWidths: Coords
+  let setDirection: AccessKitNativeProcs.NodeAddActionFn
+  let setPrevious: AccessKitNativeProcs.NodePushChildFn
+  let setNext: AccessKitNativeProcs.NodePushChildFn
+
+  init?(_ box: AccessKitLibraryBox) {
+    func bind<Function: BitwiseCopyable>(_ property: String) -> Function? {
+      guard let raw = unsafe box.resolveRawSymbol("accesskit_node_set_" + property) else {
+        return nil
+      }
+      return unsafe unsafeBitCast(raw, to: Function.self)
+    }
+    guard let selection: Selection = unsafe bind("text_selection"),
+      let lengths: Bytes = unsafe bind("character_lengths"),
+      let words: Bytes = unsafe bind("word_starts"),
+      let positions: Coords = unsafe bind("character_positions"),
+      let widths: Coords = unsafe bind("character_widths"),
+      let direction: AccessKitNativeProcs.NodeAddActionFn = unsafe bind("text_direction"),
+      let previous: AccessKitNativeProcs.NodePushChildFn = unsafe bind("previous_on_line"),
+      let next: AccessKitNativeProcs.NodePushChildFn = unsafe bind("next_on_line")
+    else { return nil }
+    unsafe setSelection = unsafe selection
+    unsafe setLengths = unsafe lengths
+    unsafe setWordStarts = unsafe words
+    unsafe setPositions = unsafe positions
+    unsafe setWidths = unsafe widths
+    unsafe setDirection = unsafe direction
+    unsafe setPrevious = unsafe previous
+    unsafe setNext = unsafe next
   }
 }

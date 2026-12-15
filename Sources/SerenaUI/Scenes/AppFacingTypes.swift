@@ -1,8 +1,17 @@
 // App-facing types used in view declarations and callbacks, without exporting backend modules.
 @_exported public import enum SerenaA11y.SemanticRole
+@_exported public import struct SerenaEdit.BlockStyle
 @_exported public import enum SerenaEdit.EditCommand
+@_exported public import struct SerenaEdit.IMECompositionEvent
+@_exported public import enum SerenaEdit.IMEEvent
+@_exported public import enum SerenaEdit.IMEState
+@_exported public import struct SerenaEdit.InlineMark
+@_exported public import enum SerenaEdit.InlineMarkKind
+@_exported public import struct SerenaEdit.ListBlockStyle
 @_exported public import struct SerenaEdit.SelectionSet
 @_exported public import struct SerenaEdit.TextEdit
+@_exported public import enum SerenaEdit.TextEditAction
+@_exported public import struct SerenaEdit.TextOffsetMapper
 @_exported public import struct SerenaEdit.TextSelection
 @_exported public import enum SerenaHostSPI.BehindWindowMaterial
 @_exported public import enum SerenaHostSPI.ClipboardMIME

@@ -81,7 +81,7 @@ struct IMEGeometryTests {
 
   @Test("SDL scalar offsets select a clause; Escape restores the original backward selection")
   func japaneseClause() async throws {
-    let sdl = SDL3EventTranslator(activeWindowID: 4)
+    var sdl = SDL3EventTranslator(activeWindowID: 4)
     let controller = TextFieldController(text: "abcde")
     let selection = TextSelection(anchor: 4, head: 1)
     controller.edit.setSelection(selection)
@@ -130,7 +130,7 @@ struct IMEGeometryTests {
     )
     _ = await host.commit(at: 0)
     #expect(await host.invokeSemanticAction(.focus, on: "search"))
-    let sdl = SDL3EventTranslator(activeWindowID: 7)
+    var sdl = SDL3EventTranslator(activeWindowID: 7)
     let event = sdl.translateTextEditing(windowID: 7, text: "中文", start: 2, length: 0)
     try await host.dispatch(try #require(event.events.first), at: 0.1)
     try await host.commitAndRender(at: 0.2)
@@ -153,7 +153,8 @@ struct IMEGeometryTests {
     try await host.commitAndRender(at: 0.9)
     #expect(try await area(host) == anchor)
     #expect(model.changes == ["base中文"])
-    try await host.dispatch(.key(KeyEvent(code: .z, modifiers: .meta, timestamp: 1)), at: 1)
+    try await host.dispatch(
+      .key(KeyEvent(code: .z, modifiers: .primaryEditing, timestamp: 1)), at: 1)
     #expect(model.text == "base")
   }
 
@@ -190,7 +191,7 @@ struct IMEGeometryTests {
     #expect(try await area(host).rect.x > initial.rect.x)
   }
 
-  @Test("Tab and Shift-Tab cancel marked text and move focus")
+  @Test("Tab and Shift-Tab remain with the input method during composition")
   func compositionTraversal() async throws {
     let first = TextFieldController(text: "a")
     let second = TextFieldController(text: "b")
@@ -209,7 +210,10 @@ struct IMEGeometryTests {
       try await host.commitAndRender(at: 0.2)
       #expect(source.edit.isComposing)
       try await host.dispatch(.key(KeyEvent(code: .tab, modifiers: mods, timestamp: 0.3)))
-      #expect(!source.edit.isComposing)
+      #expect(source.edit.isComposing)
+      #expect(host.focusedNodeID != host.semanticTree.node(forKey: target)?.id)
+      try await host.dispatch(.ime(.cancel))
+      try await host.dispatch(.key(KeyEvent(code: .tab, modifiers: mods)))
       #expect(host.focusedNodeID == host.semanticTree.node(forKey: target)?.id)
     }
     #expect(first.text == "a" && second.text == "b")

@@ -4,13 +4,13 @@ package struct DocumentSnapshot: Sendable, Equatable {
   package var selectionSet: SelectionSet
   internal var visualPositions: [TextSelection: TextEdit.VisualPosition] = [:]
   package var marks: [InlineMark]
-  package var blocks: [BlockKind]
+  package var blocks: [BlockStyle]
 
   package init(
     text: String,
     selectionSet: SelectionSet,
     marks: [InlineMark],
-    blocks: [BlockKind]
+    blocks: [BlockStyle]
   ) {
     self.text = text
     self.selectionSet = selectionSet

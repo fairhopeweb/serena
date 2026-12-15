@@ -17,7 +17,9 @@ internal struct DesktopAppReadiness: Sendable {
 }
 
 internal struct DesktopShellControls: Sendable {
+  let semanticCommitID: UInt64
   let textInput: TextInputSessionState
+  let textInputResetID: UInt64
   let activeCursorStyle: CursorStyle
   let windowDragRegions: [LayoutRect]
   let desiredContentSize: SIMD2<Float>?
@@ -37,6 +39,7 @@ internal struct DesktopBatchOutcome: Sendable {
 @AppActor
 internal final class DesktopWindowAppState {
   internal let appHost: SerenaAppHost<AnyView>
+  internal let caretBlink = DesktopCaretBlink()
   internal nonisolated let renderPipeline: RenderPipeline
   private var lastObservedCommitID: UInt64 = 0
   private var inheritedRefreshHz: Double?
@@ -109,7 +112,9 @@ internal final class DesktopWindowAppState {
       maxSize: descriptor.maxSize
     )
     return DesktopShellControls(
+      semanticCommitID: lastObservedCommitID,
       textInput: appHost.activeTextInputSession,
+      textInputResetID: appHost.activeTextInputResetID,
       activeCursorStyle: appHost.activeCursorStyle,
       windowDragRegions: appHost.windowDragRegions(),
       desiredContentSize: desired,
@@ -119,6 +124,7 @@ internal final class DesktopWindowAppState {
 
   internal func dispatchBatch(
     _ events: [HostEvent],
+    textInputResetID: UInt64 = 0,
     elapsedSeconds: @escaping @Sendable () -> Double
   ) async throws -> DesktopBatchOutcome {
     let coalesced =
@@ -127,6 +133,11 @@ internal final class DesktopWindowAppState {
     var surfaceResized = false
     var scenePhaseChanged = false
     for event in coalesced {
+      // An earlier event in this very batch may have switched the active document.
+      if event.belongsToTextInputSession, textInputResetID != appHost.activeTextInputResetID {
+        continue
+      }
+      caretBlink.observe(event)
       try await appHost.dispatch(event, at: elapsedSeconds())
       switch event {
       case .closeRequested:
@@ -468,6 +479,7 @@ extension DesktopWindowLoop {
     var frameStatus: SurfaceFrameStatus?
     if !context.shellControls.geometrySnapshot().hasSurfacePaused {
       let scanoutTimestamp = context.displayLinkPacer.nextPresentationTimestamp(now: timestamp)
+      await context.appState.caretBlink.sync(in: context)
       _ = await context.appState.consumePendingPresent()
       let (_, status) = try await context.appState.renderPipeline.renderAndPresentFrame(
         at: scanoutTimestamp, recordTrace: false
@@ -507,15 +519,16 @@ extension DesktopWindowLoop {
     let controls = await context.appState.queryShellControls(for: context.descriptor)
     context.shellControls.publishAppControls(
       textInput: controls.textInput,
+      textInputResetID: controls.textInputResetID,
       cursorStyle: controls.activeCursorStyle,
       dragRegions: controls.windowDragRegions,
       desiredContentSize: controls.desiredContentSize,
       nativeSurfacePlacements: controls.nativeSurfacePlacements,
       closeRequested: false,
-      semanticTree: committedTree,
+      semanticTree: committedTree, semanticCommitID: controls.semanticCommitID,
       suppressWake: true
     )
-    if controls.textInput.anchor != nil, let frameStatus {
+    if let frameStatus {
       await context.shellControls.publishPresentedTextInput(
         in: context.appState.renderPipeline, status: frameStatus, suppressWake: true
       )

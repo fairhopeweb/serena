@@ -96,8 +96,13 @@ struct WindowInputTests {
       session.host.setClipboardText("pasted")
       try await session.host.dispatch(.ime(.preedit("あ", 0..<3)))
       try await session.key(.v, modifiers: modifier)
-      #expect(!probe.editor.edit.isComposing)
-      #expect(probe.editor.text == "pasted")
+      if modifier == .primaryEditing {
+        #expect(!probe.editor.edit.isComposing)
+        #expect(probe.editor.text == "pasted")
+      } else {
+        #expect(probe.editor.edit.isComposing)
+        #expect(probe.editor.text == "あ")
+      }
       #expect(probe.interceptions.isEmpty)
       #expect(probe.fallback.isEmpty)
     }
@@ -136,7 +141,7 @@ struct WindowInputTests {
     try await session.key(.q, modifiers: [.control, .alt], text: "@")
     #expect(probe.editor.text == "word@")
     #expect(probe.fallback == [.f1, .k])
-    try await session.key(.a, modifiers: .meta)
+    try await session.key(.a, modifiers: .primaryEditing)
     var translator = SDL3EventTranslator(activeWindowID: 1)
     translator.setTextInputActive(true)
     for input in [SDL3DecodedEvent.key(scancode: 54, down: true), .textInput(text: ",")] {

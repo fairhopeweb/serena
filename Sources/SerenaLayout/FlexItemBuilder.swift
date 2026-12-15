@@ -240,6 +240,7 @@ extension LayoutSolver {
   ) -> UInt16 {
     let overflowMain = isRow ? cs.overflowX : cs.overflowY
     var itemFlags: UInt16 = 0
+    if cs.excludesBaseline { itemFlags |= FlexItem.flagExcludesBaseline }
     if clampedHypo { itemFlags |= FlexItem.flagClamped }
     if hasExplicitBasis { itemFlags |= FlexItem.flagHasExplicitBasis }
     if margins.autoMainStart { itemFlags |= FlexItem.flagAutoMainStart }

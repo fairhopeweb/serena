@@ -183,7 +183,8 @@ struct SecureFieldAndPickerTests {
 
     // Single-line paste strips \r/\n in SecureField and never leaks plaintext before commit.
     clipboard.write(.plainText("ab\r\ncd"))
-    try await host.dispatch(.key(KeyEvent(code: .v, modifiers: .meta, timestamp: 0.25)), at: 0.25)
+    try await host.dispatch(
+      .key(KeyEvent(code: .v, modifiers: .primaryEditing, timestamp: 0.25)), at: 0.25)
     #expect(model.boundSecret == "S3cr3t!abcd")
     #expect(host.semanticTree.node(forKey: "sec-field")?.value == String(repeating: "•", count: 11))
     #expect(host.semanticTree.node(forKey: "sec-field")?.textSelection == nil)
@@ -198,7 +199,8 @@ struct SecureFieldAndPickerTests {
     // Single-line TextField also strips \r/\n on paste.
     #expect(await host.invokeSemanticAction(.focus, on: "plain-field"))
     clipboard.write(.plainText("lineA\r\nlineB\nlineC"))
-    try await host.dispatch(.key(KeyEvent(code: .v, modifiers: .meta, timestamp: 0.35)), at: 0.35)
+    try await host.dispatch(
+      .key(KeyEvent(code: .v, modifiers: .primaryEditing, timestamp: 0.35)), at: 0.35)
     #expect(model.singleLineController.text == "lineAlineBlineC")
   }
 

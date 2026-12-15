@@ -24,11 +24,12 @@ package final class RenderPipeline {
   internal let scroll = ScrollCoordinator()
   internal let sceneTree = RetainedSceneTree()
   internal let encoder = SceneEncoder()
+  internal let caretBlink = CaretBlink()
   internal let backend: any RenderPipelineBackend
   internal var surfaceTarget: GPUSurfaceTarget?
   internal var readbackSource: FrameReadback = .offscreen
   internal var surfaceResourcesHidden = false
-  internal var renderedCommitID: UInt64 = 0
+  package internal(set) var renderedCommitID: UInt64 = 0
   internal var renderedScale: Float = 1
   internal var motionTrace: MotionTrace
   internal var profilerRing = FrameProfilerRing(capacity: 120)
@@ -369,11 +370,13 @@ extension RenderPipeline {
 
     sceneTree.nextHitsScratch.removeAll(keepingCapacity: true)
     var traceNodes: [PresentedNode] = []
+    encoder.caretVisible = caretBlink.isVisible
     encoder.encode(
       sceneTree: sceneTree, motionScene: motionScene, scroll: scroll,
       viewport: viewport, scale: scale, timestamp: safeTimestamp,
       recordTrace: recordTrace, hits: &sceneTree.nextHitsScratch, traceNodes: &traceNodes
     )
+    caretBlink.didEncode(hasCaret: encoder.hasCaret)
     swap(&sceneTree.latestHitEntries, &sceneTree.nextHitsScratch)
     sceneTree.hitEntriesNeedRebuild = false
 

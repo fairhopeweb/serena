@@ -1,15 +1,35 @@
-internal import SerenaCore
+package import SerenaCore
 internal import SerenaLayout
 package import SerenaText
 
-/// UTF-8 coordinates in the displayed text, with the primary selection first.
-package struct EditingSelection: Sendable, Equatable {
-  let range: Range<Int>
-  let head: TextCaret
+/// The editor owns this direct reference to its active descendant for scroll reveal.
+package struct EditingHead: Sendable, Equatable {
+  let leaf: NodeID
+  let caret: TextCaret
 
-  package init(range: Range<Int>, head: TextCaret) {
-    self.range = range
+  package init(leaf: NodeID, caret: TextCaret) {
+    self.leaf = leaf
+    self.caret = caret
+  }
+}
+
+/// Leaf-local UTF-8 coordinates. Clause and marked ranges are never selection fills.
+package struct EditingSelection: Sendable, Equatable {
+  let selectionRanges: [Range<Int>]
+  let head: TextCaret
+  let drawsCaret: Bool
+  let markedRange: Range<Int>?
+  let selectedInMarked: Range<Int>?
+
+  package init(
+    selectionRanges: [Range<Int>], head: TextCaret, drawsCaret: Bool = false,
+    markedRange: Range<Int>? = nil, selectedInMarked: Range<Int>? = nil
+  ) {
+    self.selectionRanges = selectionRanges
     self.head = head
+    self.drawsCaret = drawsCaret
+    self.markedRange = markedRange
+    self.selectedInMarked = selectedInMarked
   }
 }
 
@@ -23,15 +43,28 @@ extension AppSession {
     let head = layout.caretRect(for: primary.head)
     var highlights: [LayoutRect] = []
     var carets: [LayoutRect] = []
+    var underlines: [LayoutRect] = []
+    func underline(_ range: Range<Int>?, thickness: Float) {
+      guard let range else { return }
+      for fragment in layout.selectionRects(for: range) {
+        underlines.append(
+          LayoutRect(
+            x: fragment.x, y: fragment.maxY - thickness,
+            width: fragment.width, height: thickness))
+      }
+    }
     for selection in selections {
-      if selection.range.isEmpty {
+      underline(selection.markedRange, thickness: 1)
+      underline(selection.selectedInMarked, thickness: 2)
+      if selection.drawsCaret {
         let caret = selection == primary ? head : layout.caretRect(for: selection.head)
         carets.append(LayoutRect(x: caret.x, y: caret.y, width: caret.width, height: caret.height))
-      } else {
-        let fragments = layout.selectionRects(for: selection.range)
+      }
+      for range in selection.selectionRanges {
+        let fragments = layout.selectionRects(for: range)
         if fragments.isEmpty {
           // Hard breaks and elided wrap spaces have no advancing glyph cell.
-          let start = layout.caretRect(forByteOffset: selection.range.lowerBound)
+          let start = layout.caretRect(forByteOffset: range.lowerBound)
           highlights.append(LayoutRect(x: start.x, y: start.y, width: 4, height: start.height))
         }
         for fragment in fragments {
@@ -44,6 +77,7 @@ extension AppSession {
     let accent = node.visual.selectionHighlightColor
     node.visual.selectionHighlightRects = highlights
     node.visual.selectionHighlightColor = accent.scaledOpacity(by: 0.32)
+    node.visual.imeUnderlineRects = underlines
     node.visual.caretRects = carets
     node.visual.caretColor = accent
     guard node.text?.1.maxLines == 1, let parentID, let field = lastLayoutRect(for: parentID),

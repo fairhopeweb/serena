@@ -16,27 +16,7 @@ package struct SemanticTreeDiff: Sendable, Equatable {
   package let oldFocusedID: SemanticNodeID?
   package let newFocusedID: SemanticNodeID?
 
-  package init(
-    added: [SemanticNode],
-    updated: [SemanticNode],
-    removed: [SemanticNodeID],
-    rootChanged: Bool,
-    oldRootID: SemanticNodeID?,
-    newRootID: SemanticNodeID,
-    focusChanged: Bool,
-    oldFocusedID: SemanticNodeID?,
-    newFocusedID: SemanticNodeID?
-  ) {
-    self.added = added
-    self.updated = updated
-    self.removed = removed
-    self.rootChanged = rootChanged
-    self.oldRootID = oldRootID
-    self.newRootID = newRootID
-    self.focusChanged = focusChanged
-    self.oldFocusedID = oldFocusedID
-    self.newFocusedID = newFocusedID
-  }
+  internal let textDocuments: [SemanticNodeID: AccessKitTextDocument]
 
   /// Whether no reachable nodes, root ID, or focus changed between snapshots.
   package var isEmpty: Bool {
@@ -46,6 +26,7 @@ package struct SemanticTreeDiff: Sendable, Equatable {
   /// Computes a minimal, deterministically ordered diff from `previous` (or `nil`) to `next`.
   package static func diff(from previous: SemanticTree?, to next: SemanticTree) -> Self {
     let nextReachable = canonicalReachableNodes(in: next)
+    var documents = AccessKitTextDocument.project(nextReachable)
     // Virtualized rows may retain logical keyboard focus while outside the materialized
     // tree. AccessKit requires its focus to resolve inside the reachable projection.
     let nextFocus = next.focusedID.flatMap { nextReachable[$0]?.id }
@@ -60,11 +41,13 @@ package struct SemanticTreeDiff: Sendable, Equatable {
         newRootID: next.rootID,
         focusChanged: nextFocus != nil,
         oldFocusedID: nil,
-        newFocusedID: nextFocus
+        newFocusedID: nextFocus,
+        textDocuments: documents
       )
     }
 
     let prevReachable = canonicalReachableNodes(in: previous)
+    let previousDocuments = AccessKitTextDocument.project(prevReachable)
     let previousFocus = previous.focusedID.flatMap { prevReachable[$0]?.id }
     var added: [SemanticNode] = []
     var updated: [SemanticNode] = []
@@ -72,8 +55,10 @@ package struct SemanticTreeDiff: Sendable, Equatable {
 
     for (id, nextNode) in nextReachable {
       if let prevNode = prevReachable[id] {
-        if !nodesEqual(prevNode, nextNode) {
+        if !nodesEqual(prevNode, nextNode) || previousDocuments[id] != documents[id] {
           updated.append(nextNode)
+        } else {
+          documents.removeValue(forKey: id)
         }
       } else {
         added.append(nextNode)
@@ -97,7 +82,8 @@ package struct SemanticTreeDiff: Sendable, Equatable {
       newRootID: next.rootID,
       focusChanged: previousFocus != nextFocus,
       oldFocusedID: previousFocus,
-      newFocusedID: nextFocus
+      newFocusedID: nextFocus,
+      textDocuments: documents
     )
   }
 

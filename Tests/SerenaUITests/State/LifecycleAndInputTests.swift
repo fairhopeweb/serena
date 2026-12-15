@@ -512,7 +512,7 @@ struct LifecycleAndInputTests {
     )
     #expect(!multi.selection.isCollapsed)
     try await host.dispatch(
-      .key(KeyEvent(code: .v, modifiers: .meta, timestamp: 0.13)),
+      .key(KeyEvent(code: .v, modifiers: .primaryEditing, timestamp: 0.13)),
       at: 0.13
     )
     #expect(multi.text.contains("line1\nline2"))
@@ -521,9 +521,12 @@ struct LifecycleAndInputTests {
     #expect(await host.invokeSemanticAction(.focus, on: "secure-field") == true)
     #expect(host.activeTextInputAnchor != nil)
     clipboard.write(.plainText("preserved"))
-    try await host.dispatch(.key(KeyEvent(code: .a, modifiers: .meta, timestamp: 0.2)), at: 0.2)
-    try await host.dispatch(.key(KeyEvent(code: .c, modifiers: .meta, timestamp: 0.21)), at: 0.21)
-    try await host.dispatch(.key(KeyEvent(code: .x, modifiers: .meta, timestamp: 0.22)), at: 0.22)
+    try await host.dispatch(
+      .key(KeyEvent(code: .a, modifiers: .primaryEditing, timestamp: 0.2)), at: 0.2)
+    try await host.dispatch(
+      .key(KeyEvent(code: .c, modifiers: .primaryEditing, timestamp: 0.21)), at: 0.21)
+    try await host.dispatch(
+      .key(KeyEvent(code: .x, modifiers: .primaryEditing, timestamp: 0.22)), at: 0.22)
     #expect(clipboard.read().plainText == "preserved")
     #expect(secure.text == "secret123")
   }

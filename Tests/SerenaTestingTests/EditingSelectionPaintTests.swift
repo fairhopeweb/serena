@@ -115,8 +115,13 @@ struct EditingSelectionPaintTests {
     let second = try await area(session)
     #expect(controller.text == "startにほん")
     #expect(second.x > first.x)
-    #expect(changes(before, after, inside: first) > 40)
-    #expect(changes(before, after, inside: second) > 80)
+    // The clause indicator occupies the baseline strip. Glyphs above it stay untouched.
+    for rect in [first, second] {
+      var body = rect
+      body.height = max(0, rect.height - 3)
+      #expect(changes(before, after, inside: body) == 0)
+      #expect(changes(before, after, inside: rect) >= Int(rect.width * 0.8))
+    }
   }
 
   @Test("Masked graphemes of different lengths paint identical caret and selection geometry")

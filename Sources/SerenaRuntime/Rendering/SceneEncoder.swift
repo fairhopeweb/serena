@@ -20,6 +20,8 @@ internal final class SceneEncoder {
 
   internal var effectPayloads: [GPUEffectPayload] { effectEmitter.payloadsScratch }
   internal var animatingInlineText = false
+  internal var hasCaret = false
+  internal var caretVisible = true
   internal var hasAnimatedEffects: Bool { animatingInlineText || effectEmitter.hasAnimatedEffects }
 
   internal func setPointerPosition(_ position: SIMD2<Float>?) {
@@ -40,6 +42,7 @@ internal final class SceneEncoder {
     instanceBuffer.removeAll()
     effectEmitter.beginFrame()
     animatingInlineText = false
+    hasCaret = false
     let totalNodes = sceneTree.committedNodeIDs.count + sceneTree.exitingNodeIDs.count
     hits.reserveCapacity(totalNodes)
     if recordTrace { traceNodes.reserveCapacity(totalNodes) }

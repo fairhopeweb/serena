@@ -77,9 +77,6 @@
   "Sources/SerenaEdit" : {
     "family TextEdit" : 3
   },
-  "Sources/SerenaEdit/TextEdit+Internal.swift" : {
-    "extension TextEdit" : 391
-  },
   "Sources/SerenaFileWatching" : {
     "family NativeFileWatcher" : 6
   },

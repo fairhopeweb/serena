@@ -39,24 +39,20 @@ internal struct KeyboardRouter {
     writeClipboard: (ClipboardPayload) -> Void,
     markHighlightChanged: () -> Void,
     dispatchEscape: () -> Bool
-  ) {
+  ) async {
     gestureHost.consumesNextTextCommit = false
     guard key.isDown else { return }
     // Candidate navigation, conversion and confirmation belong to the input method. Native
     // platforms can deliver their physical key events alongside preedit / commit events.
-    if focusedTarget?.field?.editBinding.controller.edit.isComposing == true {
-      if key.code == .escape {
-        handleIME(.cancel, at: timestamp)
-      } else if key.code == .tab {
-        stepFocus(key.modifiers.contains(.shift) ? .tabPrevious : .tabNext)
-      }
-      // Explicit paste belongs to the editor even when there is marked text. It must
-      // bypass the window's shortcut handlers along with all other composition input.
-      guard key.code == .v, !key.modifiers.contains(.alt),
-        !key.modifiers.isDisjoint(with: [.meta, .control])
-      else { return }
+    if let target = focusedTarget, let field = target.field,
+      field.editBinding.controller.edit.isComposing
+    {
+      if key.code == .escape { cancelPreedit(in: field, id: target.id) }
+      guard key.code == .v, key.isEditingShortcut else { return }
     } else if dispatchWindowKey(key, priority: .intercept)
-      || dispatchShortcut(key, preempting: true) || dispatchToFocusedAncestors(key)
+      || dispatchShortcut(key, preempting: true)
+      || focusedTarget?.field?.callbacks?.handleKeyDown(key) == true
+      || dispatchToFocusedAncestors(key)
     {
       gestureHost.consumesNextTextCommit = key.awaitsTextInput
       return
@@ -67,15 +63,22 @@ internal struct KeyboardRouter {
     }
 
     // A bubbling handler may have changed focus or rebuilt the commit tables.
+    let payload: ClipboardPayload?
+    if key.code == .v, key.isEditingShortcut {
+      guard let valid = await readPaste(from: clipboard) else { return }
+      payload = valid
+    } else {
+      payload = nil
+    }
     let target = focusedTarget
     if let target, let field = target.field {
       textSelection.routeTextFieldKey(
         key, fieldBinding: field, nodeID: NodeID(target.id.rawValue), at: timestamp,
-        readOnly: isReadOnly(target), clipboard: clipboard,
+        readOnly: isReadOnly(target), payload: payload,
         serialize: serialize, writeClipboard: writeClipboard,
         navigation: TextNavigation(
           session: session, coordinator: textSelection,
-          textNodeID: tables.actionsByNodeID[NodeID(target.id.rawValue)]?.textContentNodeID
+          leaves: tables.actionsByNodeID[NodeID(target.id.rawValue)]?.editableTextLeaves ?? []
         ),
         mutateTextEdit: { binding, id, notify, body in
           TextSelectionCoordinator.mutateTextEdit(
@@ -112,12 +115,38 @@ internal struct KeyboardRouter {
     }
   }
 
+  private func cancelPreedit(in field: TextFieldBinding, id: SemanticNodeID) {
+    let edit = field.editBinding.controller.edit
+    let update = IMECompositionEvent(
+      event: .externalEdit, state: edit.imeState, replacementRange: edit.insertionRange)
+    guard field.callbacks?.handleIME(update) != true else { return }
+    TextSelectionCoordinator.mutateTextEdit(
+      binding: field.editBinding, nodeID: NodeID(id.rawValue), notifyOnChange: false,
+      tables: tables, subtreeCache: subtreeCache
+    ) { $0.resetIMEComposition() }
+  }
+
+  private func readPaste(from clipboard: any ClipboardStore) async -> ClipboardPayload? {
+    guard let before = focusedTarget, !isReadOnly(before), let field = before.field else {
+      return ClipboardPayload()
+    }
+    guard field.callbacks?.needsFreshPaste == true else { return clipboard.read() }
+    let controller = field.editBinding.controller
+    let source = controller.edit
+    let payload = await clipboard.readFresh()
+    guard let current = focusedTarget, current.id == before.id, !isReadOnly(current),
+      current.field?.editBinding.controller === controller, source == controller.edit,
+      source.textRevision == controller.edit.textRevision
+    else { return nil }
+    return payload
+  }
+
   internal func handleIME(_ ime: IMEHostEvent, at timestamp: Double) {
     let consumed = gestureHost.consumesNextTextCommit
     gestureHost.consumesNextTextCommit = false
     if consumed, case .commit = ime { return }
     guard let target = focusedTarget, let field = target.field, !isReadOnly(target) else { return }
-    TextSelectionCoordinator.applyIME(ime, at: timestamp) { notify, body in
+    TextSelectionCoordinator.applyIME(ime, field: field, at: timestamp) { notify, body in
       TextSelectionCoordinator.mutateTextEdit(
         binding: field.editBinding, nodeID: NodeID(target.id.rawValue), notifyOnChange: notify,
         tables: tables, subtreeCache: subtreeCache, mutate: body

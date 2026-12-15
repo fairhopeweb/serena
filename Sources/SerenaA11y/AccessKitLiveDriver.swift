@@ -48,6 +48,7 @@ package struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
   package let hasNodeSetValue: Bool
   package let hasNodeSetDisabled: Bool
   package let hasNodeSetSelected: Bool
+  package let hasTextRunSymbols: Bool
   package let hasTreeNew: Bool
   package let hasTreeUpdateWithCapacityAndFocus: Bool
   package let hasTreeUpdatePushNode: Bool
@@ -70,6 +71,7 @@ package struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
     hasNodeSetValue: false,
     hasNodeSetDisabled: false,
     hasNodeSetSelected: false,
+    hasTextRunSymbols: false,
     hasTreeNew: false,
     hasTreeUpdateWithCapacityAndFocus: false,
     hasTreeUpdatePushNode: false,
@@ -84,12 +86,12 @@ package struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
     requiresPlatformQueuedEventsRaise: AccessKitLibraryLoader.requiresQueuedEventsRaise
   )
 
-  /// True only when all 13 required node and tree builder C symbols are resolved.
+  /// True only when all required text, node and tree builder C symbols are resolved.
   package var hasAllBuilderSymbols: Bool {
     hasNodeNew && hasNodeSetLabel && hasNodePushChild && hasNodeSetBounds && hasNodeAddAction
       && hasNodeSetValue && hasNodeSetDisabled && hasNodeSetSelected && hasTreeNew
       && hasTreeUpdateWithCapacityAndFocus && hasTreeUpdatePushNode && hasTreeUpdateSetTree
-      && hasTreeUpdateFree
+      && hasTreeUpdateFree && hasTextRunSymbols
   }
 
   /// True only when all platform adapter lifecycle hooks (`new`/`update_if_active`/`free` and
@@ -115,6 +117,7 @@ package struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
     hasNodeSetValue: Bool,
     hasNodeSetDisabled: Bool,
     hasNodeSetSelected: Bool,
+    hasTextRunSymbols: Bool,
     hasTreeNew: Bool,
     hasTreeUpdateWithCapacityAndFocus: Bool,
     hasTreeUpdatePushNode: Bool,
@@ -136,6 +139,7 @@ package struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
     self.hasNodeSetValue = hasNodeSetValue
     self.hasNodeSetDisabled = hasNodeSetDisabled
     self.hasNodeSetSelected = hasNodeSetSelected
+    self.hasTextRunSymbols = hasTextRunSymbols
     self.hasTreeNew = hasTreeNew
     self.hasTreeUpdateWithCapacityAndFocus = hasTreeUpdateWithCapacityAndFocus
     self.hasTreeUpdatePushNode = hasTreeUpdatePushNode

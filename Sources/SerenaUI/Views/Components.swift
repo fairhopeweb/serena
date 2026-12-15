@@ -335,13 +335,22 @@ extension LoweringSession {
 @Observable
 public final class TextFieldController {
   @ObservationIgnored private var _edit: TextEdit
+  @ObservationIgnored internal var editorGeometry: EditorGeometry?
+  @ObservationIgnored internal private(set) var platformResetID: UInt64 = 0
 
   public init(text: String = "") { self._edit = TextEdit(text: text) }
-  public init(edit: TextEdit) { self._edit = edit }
+  public init(edit: TextEdit) {
+    self._edit = edit
+    self.platformResetID = edit.platformResetID
+  }
 
   internal func syncExternalTextSilently(_ newText: String) {
     guard !_edit.committedText.utf8.elementsEqual(newText.utf8) else { return }
     var updated = TextEdit(text: newText)
+    if _edit.isComposing {
+      updated.resetIMEComposition()
+      platformResetID = updated.platformResetID
+    }
     updated.setCaret(min(_edit.selection.head, newText.utf8.count))
     _edit = updated
   }
@@ -406,6 +415,8 @@ public final class TextFieldController {
     if redoChanged { _$observationRegistrar.willSet(self, keyPath: \.canRedo) }
     _$observationRegistrar.willSet(self, keyPath: \.edit)
 
+    // Keep a pending native discard alive when replacing the complete document in one turn.
+    platformResetID = max(platformResetID, newValue.platformResetID)
     _edit = newValue
 
     _$observationRegistrar.didSet(self, keyPath: \.edit)

@@ -397,8 +397,16 @@ extension SceneEncoder {
       clipPx: clipState.contentClipPx, clipFade: clipState.contentFade,
       opacity: opacity, scale: scale, reducedMotion: reducedMotion
     )
+    if !visual.imeUnderlineRects.isEmpty {
+      emitTextRects(
+        visual.imeUnderlineRects, color: visual.caretColor,
+        payload: payload, rect: rect, clipState: clipState, opacity: opacity, scale: scale
+      )
+    }
     // The insertion point sits above glyphs, including the prompt of an empty field.
     if !visual.caretRects.isEmpty {
+      hasCaret = true
+      guard caretVisible else { return }
       emitTextRects(
         visual.caretRects, color: visual.caretColor,
         payload: payload, rect: rect, clipState: clipState, opacity: opacity, scale: scale

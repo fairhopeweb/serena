@@ -97,12 +97,12 @@ struct EnduranceFixture {
       "Tab did not move focus")
     try await editor.key(.tab, modifiers: [.shift])
     try check(editor.host.focusedNodeID == focus, "Shift-Tab did not restore focus")
-    try await editor.key(.a, modifiers: [.meta])
+    try await editor.key(.a, modifiers: .primaryEditing)
     try await editor.type("abc")
-    try await editor.key(.a, modifiers: [.meta])
-    try await editor.key(.x, modifiers: [.meta])
+    try await editor.key(.a, modifiers: .primaryEditing)
+    try await editor.key(.x, modifiers: .primaryEditing)
     try check(model.text.isEmpty, "Cut did not clear editor")
-    try await editor.key(.v, modifiers: [.meta])
+    try await editor.key(.v, modifiers: .primaryEditing)
     try check(model.text == "abc", "Paste did not restore text")
 
     let menu = MockNativeMenuDriver()
@@ -130,7 +130,7 @@ struct EnduranceFixture {
     // Window activation wakes the host; the app chooses which field regains keyboard focus.
     try check(try await editor.focus(id: "editor"), "Cannot refocus editor")
     try check(editor.host.focusedNodeID == focus, "Wrong editor after activation")
-    try await editor.key(.a, modifiers: [.meta])
+    try await editor.key(.a, modifiers: .primaryEditing)
     try await editor.type("xyz")
     try check(model.text == "xyz", "Cannot edit after activation")
   }

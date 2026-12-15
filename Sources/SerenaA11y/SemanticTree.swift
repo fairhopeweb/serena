@@ -209,7 +209,9 @@ public struct SemanticNode: Sendable, Equatable {
   public var liveRegion: LiveRegionPoliteness
   public var setIndex: Int?
   public var setSize: Int?
+  /// Ordered UTF-8 byte offsets. Secure fields have no exposed selection.
   public var textSelection: Range<Int>?
+  package var textLayout: SemanticTextLayout?
   package var provenance: SourceProvenance
   public var children: [SemanticNodeID]
 
@@ -227,6 +229,7 @@ public struct SemanticNode: Sendable, Equatable {
     setIndex: Int? = nil,
     setSize: Int? = nil,
     textSelection: Range<Int>? = nil,
+    textLayout: SemanticTextLayout? = nil,
     provenance: SourceProvenance? = nil,
     children: [SemanticNodeID] = [],
     fileID: StaticString = #fileID,
@@ -246,6 +249,7 @@ public struct SemanticNode: Sendable, Equatable {
     self.setIndex = setIndex
     self.setSize = setSize
     self.textSelection = textSelection
+    self.textLayout = textLayout
     self.provenance =
       provenance ?? SourceProvenance(fileID: fileID, line: line, column: column)
     self.children = children

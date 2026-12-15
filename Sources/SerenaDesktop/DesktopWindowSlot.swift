@@ -10,6 +10,7 @@ internal struct DesktopWindowSlot {
   var lastForwardedWindowRedraw = false
   private(set) var workersTask: Task<Void, Never>?
   private(set) var isTextInputActive = false
+  private(set) var appliedTextInputResetID: UInt64 = 0
   private var lastAppliedRevision: UInt64 = 0
   private var lastTextInputArea: TextInputArea?
   private var hasWindowTextInputArea = false
@@ -87,6 +88,14 @@ internal struct DesktopWindowSlot {
 
   private mutating func applyShellControls(_ snapshot: DesktopShellControlSnapshot) {
     let window = context.host
+    if isTextInputActive
+      && (!snapshot.textInputActive || appliedTextInputResetID != snapshot.textInputResetID)
+    {
+      window.stopTextInput()
+      isTextInputActive = false
+      lastTextInputArea = nil
+    }
+    appliedTextInputResetID = snapshot.textInputResetID
     if snapshot.textInputActive {
       let area = snapshot.textInputArea
       if lastTextInputArea != area || (!isTextInputActive && area == nil && hasWindowTextInputArea)
@@ -100,10 +109,6 @@ internal struct DesktopWindowSlot {
         window.startTextInput()
         isTextInputActive = true
       }
-    } else if isTextInputActive {
-      window.stopTextInput()
-      isTextInputActive = false
-      lastTextInputArea = nil
     }
     if snapshot.activeCursorStyle != lastCursorStyle {
       window.setCursor(snapshot.activeCursorStyle)

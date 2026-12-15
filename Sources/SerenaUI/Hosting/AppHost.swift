@@ -405,7 +405,10 @@ extension SerenaAppHost {
   public func commit(at timestamp: Double? = nil) async -> UInt64 {
     // Lowering can clear dirty bits before the render actor accepts this commit.
     commitsInFlight += 1
-    defer { commitsInFlight -= 1 }
+    defer {
+      commitsInFlight -= 1
+      updateEditorGeometry()
+    }
     let resolvedTime = resolveTimestamp(timestamp)
     var loweredRoot: LoweredNode?
     let sceneCommit = buildSceneCommitInternal(

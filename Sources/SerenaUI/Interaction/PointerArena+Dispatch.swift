@@ -341,7 +341,9 @@ extension PointerArena {
       : tables.semanticTree(session: session, subtreeCache: subtreeCache)
     let targets = Self.resolvePointerDownTargets(hits: hits, tables: tables, tree: tree)
 
-    if let focusTarget = targets.focus {
+    if targets.preservesFocus {
+      textSelection.pendingInlineLink = nil
+    } else if let focusTarget = targets.focus {
       tables.stepFocus(
         .focus(SemanticNodeID(focusTarget.rawValue)),
         session: session, subtreeCache: subtreeCache, textSelection: textSelection
@@ -398,7 +400,7 @@ extension PointerArena {
     hits: [PickHit],
     tables: CommitTableIndex,
     tree: SemanticTree
-  ) -> (focus: NodeID?, press: NodeID?, textEdit: NodeID?) {
+  ) -> (focus: NodeID?, press: NodeID?, textEdit: NodeID?, preservesFocus: Bool) {
     var focusTarget: NodeID?
     var pressTarget: NodeID?
     var textEditTarget: NodeID?
@@ -408,13 +410,14 @@ extension PointerArena {
       if focusTarget == nil && semNode.isFocusable { focusTarget = hit.nodeID }
       if let record = tables.actionsByNodeID[hit.nodeID], !record.disabled {
         if pressTarget == nil && (record.onPress != nil || record.multiTap != nil) {
+          if record.preservesFocusOnPress { return (nil, hit.nodeID, nil, true) }
           pressTarget = hit.nodeID
         }
         if textEditTarget == nil && record.textEditBinding != nil { textEditTarget = hit.nodeID }
       }
       if textEditTarget != nil || (focusTarget != nil && pressTarget != nil) { break }
     }
-    return (focusTarget, pressTarget, textEditTarget)
+    return (focusTarget, pressTarget, textEditTarget, false)
   }
 
   private func handlePointerUp(

@@ -14,6 +14,8 @@ package struct AccessKitEncodedUpdate: Sendable, Equatable {
   package let rootID: SemanticNodeID
   package let focusedID: SemanticNodeID?
   package let nodes: [AccessKitNodeRecord]
+  /// Native-only children. The deterministic inspection wire retains document byte offsets.
+  internal let textDocuments: [SemanticNodeID: AccessKitTextDocument]
   package let removedNodeIDs: [SemanticNodeID]
   package let childIDs: [SemanticNodeID]
   package let customActionSlices: [AccessKitStringSlice]
@@ -103,6 +105,7 @@ package struct AccessKitEncodedUpdate: Sendable, Equatable {
       rootID: diff.newRootID,
       focusedID: diff.newFocusedID,
       nodes: records,
+      textDocuments: diff.textDocuments,
       removedNodeIDs: diff.removed,
       childIDs: flatChildren,
       customActionSlices: customActionSlices,
