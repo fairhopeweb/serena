@@ -4,7 +4,11 @@ Measure CPU/GPU stage timings, enforce zero steady-frame allocations at 120 Hz, 
 
 ## Benchmarking with serena-bench and AllocationGate
 
-Run the built-in release benchmark suite and strict zero-allocation steady-frame gate (`SerenaPerf.AllocationGate`):
+For cross-framework comparisons with SwiftUI on macOS, see the separate
+[serena-bench repository](https://github.com/vercel-labs/serena-bench).
+
+Use the `serena-bench` executable in the Serena package to measure Serena's own workloads
+and check for steady-frame allocations with `SerenaPerf.AllocationGate`.
 
 ```bash
 # Build and run release CPU + zero-allocation steady-frame gate
@@ -197,7 +201,10 @@ This lets SDL and WebKitGTK share the Wayland connection. SDL owns the event loo
 
 **Symptom**: You want to verify WebGPU parity on macOS or force deterministic CPU reference rendering.
 
-**Fix**: Set `SERENA_GPU_BACKEND=metal`, `SERENA_GPU_BACKEND=wgpu` (when built with `--traits SerenaMetal,BundledWGPU,BundledSDL3,BundledAccessKit`), or `SERENA_GPU_BACKEND=ref`.
+Select `SERENA_GPU_BACKEND=metal`, `SERENA_GPU_BACKEND=wgpu` or
+`SERENA_GPU_BACKEND=ref` at runtime. For the bundled WebGPU backend on macOS, build with
+`SERENA_BUNDLED_WGPU=1` and the `BundledWGPU` trait. See <doc:MetalAndGPUBackends> for the
+command that tests both hardware backends.
 
 ### macOS: Gatekeeper blocks a downloaded .app or .dmg
 

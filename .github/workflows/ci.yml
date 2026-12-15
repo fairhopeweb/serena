@@ -28,6 +28,10 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+      - name: Check the public source tree
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          bash scripts/check-public-surface.sh
       - name: Verify the isolated development tools
         run: |
           swift format lint --strict --recursive Tools scripts research/22-bidi.swift
@@ -88,6 +92,7 @@ jobs:
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
             ca-certificates libvulkan1 mesa-vulkan-drivers xvfb xauth libx11-6
+          bash scripts/check-native-manifest.sh
 
       - name: Build (bundled SE-0482 deps)
         run: swift build -debug-info-format none
@@ -161,7 +166,9 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Verify --disable-default-traits builds cleanly with zero binary deps
+      - name: Verify the headless build without native downloads
+        env:
+          SERENA_DISABLE_BUNDLED_DEPS: "1"
         run: |
           swift build -debug-info-format none --scratch-path /tmp/serena-notraits --disable-default-traits --target SerenaUI
           rm -rf /tmp/serena-notraits
@@ -249,6 +256,7 @@ jobs:
           fi
           swift --version
           sw_vers
+          bash scripts/check-native-manifest.sh
 
       - name: Lint (swift format)
         run: |
@@ -257,15 +265,20 @@ jobs:
       - name: Build default traits (SerenaMetal, zero wgpu-native download)
         run: swift build
 
-      - name: Verify --disable-default-traits builds cleanly on macOS
+      - name: Verify the headless build without native downloads on macOS
+        env:
+          SERENA_DISABLE_BUNDLED_DEPS: "1"
         run: swift build --scratch-path /tmp/serena-notraits --disable-default-traits --target SerenaUI
 
       - name: Build (SerenaMetal + BundledWGPU + BundledSDL3 + BundledAccessKit)
+        env:
+          SERENA_BUNDLED_WGPU: "1"
         run: swift build --traits SerenaMetal,BundledWGPU,BundledSDL3,BundledAccessKit
 
       - name: Test (SerenaMetal + wgpu-native Metal + SDL3 dummy)
         env:
           SERENA_REQUIRE_GPU: "1"
+          SERENA_BUNDLED_WGPU: "1"
         run: swift test --traits SerenaMetal,BundledWGPU,BundledSDL3,BundledAccessKit
 
       - name: Test isolated Macros sub-package

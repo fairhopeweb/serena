@@ -1,4 +1,4 @@
-# Phase 55: bidirectional text
+# Bidirectional text
 
 SerenaText implements [UAX #9 revision 51](https://www.unicode.org/reports/tr9/tr9-51.html)
 using Unicode 17.0.0 data. It does not link ICU, load a host bidi library, or need a network
@@ -65,4 +65,4 @@ The resolver passes 91,707 code point vectors in
 removal and visual order through L2. Neither corpus tests multi-paragraph splitting, wrapping,
 mark placement, glyph coverage, or live IME behavior. `BidiLayoutTests` and `BidiCaretTests`
 exercise the layout and editing contracts separately. Native composition and static HarfBuzz
-artifact verification are independent gates in the [roadmap](22-pre-release-engineering-roadmap.md).
+artifact verification are separate checks.

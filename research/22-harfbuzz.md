@@ -1,13 +1,8 @@
-# Doc 22: Static HarfBuzz validation
+# Static HarfBuzz validation
 
-**The four-runner private proof passed.** [Run 49028628900](https://github.com/vercel-labs/serena)
-at `b8b6c42` and [run 49041897797](https://github.com/vercel-labs/serena)
-at `39840f9` verified HarfBuzz 15.2.0 on Apple silicon, AArch64 and x86-64 GNU/Linux, and x86-64
-Windows. All four standalone programs matched seven runs by glyph ID, UTF-8 cluster, advance and
-offset. All four Swift adapters passed seven tests with default traits disabled. Intel macOS
-was not executed: this Mac can't run x86-64 code, and the Xcode 27 runner is arm64. Do not
-infer support from another library's artifact manifest or substitute a host library. Public
-distribution belongs to [Doc 23](23-going-public-and-self-hosted-binaries-plan.md).
+The validation suite covers HarfBuzz 15.2.0 on Apple silicon, AArch64 and x86-64 GNU/Linux,
+and x86-64 Windows. It checks glyph IDs, UTF-8 clusters, advances and offsets for seven runs.
+Intel macOS remains unverified.
 
 ## Reproduce the proof
 
@@ -79,7 +74,7 @@ env -u SERENA_BUNDLED_HARFBUZZ swift test --disable-default-traits --filter Harf
 when linked, the version, multilingual runs, logical cluster lengths, and variation coordinates.
 The standalone proof has no external Swift packages. The root tests require Serena's usual
 SwiftPM dependencies. Neither check resolves paragraph levels or reorders wrapped lines. See
-[phase 55](22-pre-release-engineering-roadmap.md#55-text-shaping-and-input) for those tests.
+[bidirectional text](22-bidi.md) for those tests.
 
 ## Inputs and redistribution
 

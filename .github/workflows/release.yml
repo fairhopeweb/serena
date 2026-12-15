@@ -23,6 +23,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  SERENA_DISABLE_BUNDLED_DEPS: "1"
+
 jobs:
   resolve-version:
     name: Resolve Release Version

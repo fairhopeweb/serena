@@ -58,6 +58,10 @@ jobs:
           }
           swift --version
 
+      - name: Check native downloads and link conditions
+        shell: bash
+        run: bash scripts/check-native-manifest.sh
+
       - name: Build all libraries and executables (bundled SE-0482 deps)
         run: swift build --jobs 2
 
@@ -313,6 +317,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          $env:SERENA_DISABLE_BUNDLED_DEPS = "1"
           $scratch = "C:\serena-win-tests"
           $targets = @(
             "SerenaCoreTests", "SerenaLayoutTests", "SerenaMotionTests",

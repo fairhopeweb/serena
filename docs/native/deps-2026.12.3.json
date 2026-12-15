@@ -1,0 +1,14 @@
+{
+  "SerenaAccessKit-all.artifactbundle.zip": "7590d91ebb5fb7b655ec4c3c685d6f86e70bc53ffe68d4929dfe4282f49b003e",
+  "SerenaAccessKit-linux.artifactbundle.zip": "39981c0aa5fc372e3f1100581893f76d2d7563685006ed35cf386913ed1adb47",
+  "SerenaAccessKit-macos.artifactbundle.zip": "45b2ee66446c53d5caf4488eda7ebccca0d538a0b9997f40cf4200ec270a0bf1",
+  "SerenaAccessKit-windows.artifactbundle.zip": "5f6721aed7fd9f6b781ec6728948ae60a894394c3f5a93b6b4c1a63659870e96",
+  "SerenaSDL3-all.artifactbundle.zip": "3aed9024be68ebd8ca0c8c138ebec15d953695af665c9646dd0885bc76c098d6",
+  "SerenaSDL3-linux.artifactbundle.zip": "e05b1e34e3a6f03b1cc8e4656680808d96bdffba330128977fec76b6c070a38a",
+  "SerenaSDL3-macos.artifactbundle.zip": "e95999fa364d22523e2f4e069c9f82c7a5aa0d64b8769c16e376862e9d571882",
+  "SerenaSDL3-windows.artifactbundle.zip": "9cacd293c8ac9147ed304f93696998f3f04a0f0e293c7413d5eb0589faf3d6cf",
+  "SerenaWGPU-all.artifactbundle.zip": "bb87934df50bf4dba245c7027f0ec92c1bfcf9d4112fb454480e03feed845706",
+  "SerenaWGPU-linux.artifactbundle.zip": "7f76e217733f7754c7372ec02c64771688e84472799cc58f142405c8cfd312ae",
+  "SerenaWGPU-macos.artifactbundle.zip": "ae4418b857f10db9c2272e97b7968e54897586c62100a9536745f7d4d572abcf",
+  "SerenaWGPU-windows.artifactbundle.zip": "a47f31fb7ca3865584c2d785a405945ddb7990ae7a7b7bf2981133c1fa743d74"
+}

@@ -372,14 +372,14 @@ struct PackageIconAndAuditTests {
       /tmp/MyApp:
       \t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)
       \t/opt/homebrew/opt/sdl3/lib/libSDL3.0.dylib (compatibility version 1.0.0)
-      \t/Users/dev/project/.build/release/libLocal.dylib (compatibility version 1.0.0)
+      \t/Users/example/project/.build/release/libLocal.dylib (compatibility version 1.0.0)
       """
     let leakyReport = DynamicDependencyAudit.parseOtoolOutput(leakyOtool, binaryPath: "/tmp/MyApp")
     #expect(!leakyReport.isPure)
     #expect(
       leakyReport.externalDependencies == [
         "/opt/homebrew/opt/sdl3/lib/libSDL3.0.dylib",
-        "/Users/dev/project/.build/release/libLocal.dylib",
+        "/Users/example/project/.build/release/libLocal.dylib",
       ])
   }
 

@@ -5,7 +5,8 @@ Create a desktop app from a local Serena checkout, test it, and capture its firs
 ## Requirements and platform support
 
 Use Swift Package Manager with Swift 6.4 or later. Check `swift --version` and make sure
-SwiftPM can fetch the package dependencies and native binary artifacts. Serena is pre-1.0.
+SwiftPM can fetch the package dependencies and native binary artifacts from
+[Serena releases](https://github.com/vercel-labs/serena/releases). Serena is pre-1.0.
 Build the CLI and app from the same checkout to keep their APIs in sync.
 
 | Desktop target | Requirements and defaults | Verification |
@@ -110,8 +111,8 @@ Each generated project includes:
 ## Configure Package.swift manually
 
 If you used the CLI, keep the generated manifest and entry point. To create a package by
-hand, use the following `Package.swift` and `App` example. The manifest requires access to
-the Serena repository and tracks `branch: "main"` without the inspector server or CLI:
+hand, use the following `Package.swift` and `App` example. This manifest tracks the
+`main` branch and links the desktop framework without the inspector server or CLI.
 
 ```swift
 // swift-tools-version: 6.4

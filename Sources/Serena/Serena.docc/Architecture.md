@@ -18,7 +18,9 @@ OS main thread (DesktopWindowLoop and SDL3WindowHost)
 Metal, WebGPU, or the CPU reference renderer
 ```
 
-- The OS main thread pumps window, pointer, keyboard, input method, and resize events.
+- The OS main thread handles window, pointer, keyboard, input method and resize events.
+  In a live desktop app, the event loop also services `@MainActor` work automatically. See
+  <doc:StateAndConcurrency> for how to integrate a main-isolated SDK or store.
 - `AppActor` (also called ``UIActor``) isolates view models, state changes, layout, and the
   semantic tree. ``ObservedSubtree`` scopes observation to a branch of the view hierarchy.
 - `@RenderActor` runs on a dedicated OS thread. It samples spring tracks, scroll physics, and

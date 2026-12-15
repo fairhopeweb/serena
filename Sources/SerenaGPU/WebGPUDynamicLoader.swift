@@ -7,6 +7,12 @@ package import SerenaRender
   internal import Foundation
 #endif
 
+#if BundledWGPU && !SERENA_HAS_BUNDLED_WGPU && (os(macOS) || os(Linux) || os(Windows))
+  #error(
+    "BundledWGPU requires native downloads and SERENA_BUNDLED_WGPU=1 on macOS."
+  )
+#endif
+
 #if canImport(CSerenaWGPUBridge)
   internal import CSerenaWGPUBridge
 #endif

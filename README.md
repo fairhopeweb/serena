@@ -12,7 +12,10 @@ and GPU submission on a dedicated render thread. APIs and tooling can change bet
 ## Requirements and platform support
 
 Use Swift 6.4 or later with Swift Package Manager. Check `swift --version` and make sure
-SwiftPM can fetch the package dependencies and prebuilt native libraries on the first build.
+SwiftPM can fetch package dependencies and the [prebuilt native libraries](https://github.com/vercel-labs/serena/releases/tag/deps-2026.12.3)
+on the first build. The default build fetches SDL3 and AccessKit on macOS and adds
+`wgpu-native` on Linux and Windows. See the [packaging guide](Sources/Serena/Serena.docc/PackagingAndDistribution.md)
+for macOS WebGPU tests, cross-compilation and headless builds without native downloads.
 
 | Desktop target | Default renderer and window requirements | CI coverage and limits |
 | --- | --- | --- |
@@ -39,7 +42,8 @@ artifact requirements.
 
 ## Quickstart
 
-Start at the Serena checkout root in a POSIX shell or PowerShell. Choose a location where
+Clone the repository with `gh repo clone vercel-labs/serena` or use an existing checkout.
+Start at the repository root in a POSIX shell or PowerShell. Choose a location where
 `../HelloSerena` doesn't exist. `--serena-path "$PWD"` writes the checkout's absolute path
 into the app's `Package.swift`. You don't need a separate CLI installation or a Serena tag.
 
@@ -220,7 +224,7 @@ swift run --package-path Examples serena-studio --scene diff-review --snap /tmp/
 swift run --package-path Examples serena-showcase --scene primitives --snap /tmp/showcase.png --settle
 ```
 
-The [Hub reference workspace](Examples/SerenaHubReference) opens a 20,000-message conversation.
+The [reference workspace](Examples/SerenaHubReference) opens a simulated 20,000-message conversation.
 Use **Replay answer** to stream a reply, switch threads to recover a draft, or select **Activity**
 to explore the shared chart cursor.
 
@@ -239,9 +243,13 @@ swift run -c release serena-bench --samples 7 --check-alloc
 swift run serena-metallib
 ```
 
-Set `SERENA_REQUIRE_GPU=1` to require an adapter in GPU tests. On macOS, include both Metal
-and WebGPU for the parity suites. See the [integration commands](PLAN.md#integration-checks)
-and [backend selection guide](Sources/Serena/Serena.docc/MetalAndGPUBackends.md).
+The `serena-bench` executable measures Serena's own workloads and allocations. For a
+comparison with SwiftUI on macOS, use the separate
+[serena-bench repository](https://github.com/vercel-labs/serena-bench).
+
+Set `SERENA_REQUIRE_GPU=1` to require an adapter in GPU tests. On macOS, set
+`SERENA_BUNDLED_WGPU=1` and enable the `BundledWGPU` trait alongside Metal for the parity
+suites. See the [backend selection guide](Sources/Serena/Serena.docc/MetalAndGPUBackends.md).
 
 ## Repository resources
 
@@ -249,7 +257,7 @@ and [backend selection guide](Sources/Serena/Serena.docc/MetalAndGPUBackends.md)
 - [Architecture](ARCHITECTURE.md) and [development plan](PLAN.md)
 - [Packaging recipes, CLI flags, and license notices](docs/building-and-packaging.md)
 - [Agent index](llms.txt), [agent reference](llms-full.txt), and [Serena skill](.agents/skills/serena/SKILL.md)
-- [Engineering guidelines](AGENTS.md), [research notes](research/README.md), and [changelog](CHANGELOG.md)
+- [Engineering guidelines](AGENTS.md) and [changelog](CHANGELOG.md)
 
 ## License
 
@@ -259,4 +267,3 @@ See [third-party notices](THIRD_PARTY_NOTICES.md) for dependencies and bundled a
 Bundled fallback fonts in `Sources/CSerenaFonts/fonts/` (**Inter** and **JetBrains Mono**) are distributed under the SIL Open Font License 1.1 ([`Inter-LICENSE.txt`](Sources/CSerenaFonts/fonts/Inter-LICENSE.txt), [`JetBrainsMono-OFL.txt`](Sources/CSerenaFonts/fonts/JetBrainsMono-OFL.txt)).
 
 Curated starter vector symbols in `SerenaStarterSymbolPack` are derived from **Lucide** (`1.89.0`) under the ISC License ([`docs/licenses/LUCIDE-LICENSE.txt`](docs/licenses/LUCIDE-LICENSE.txt)).
-

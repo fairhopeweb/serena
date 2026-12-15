@@ -4,9 +4,14 @@ Build, strip, audit, sign, and package standalone Serena applications for macOS,
 
 ## SwiftPM traits and binary artifacts
 
-The root package selects native dependencies through SwiftPM traits. `serena-deps` provides
-SDL3 and AccessKit artifacts. `serena-wgpu-deps` provides `wgpu-native`. These build settings
-are separate from the runtime backend preference in <doc:MetalAndGPUBackends>.
+Serena's `Package.swift` pins SDL3, AccessKit and `wgpu-native` to SHA-256 checksums
+from [Serena's native dependency release](https://github.com/vercel-labs/serena/releases/tag/deps-2026.12.3).
+SwiftPM downloads the archives for the build host and verifies them automatically.
+A normal macOS build uses Metal and skips the WebGPU archive. Linux and Windows builds
+download all three libraries by default.
+
+SwiftPM traits control which libraries the build links. They are separate from the runtime
+backend preference in <doc:MetalAndGPUBackends>.
 
 A default trait doesn't guarantee a binary for every architecture. The Linux AccessKit bundle
 contains only `x86_64-unknown-linux-gnu`, not `aarch64-unknown-linux-gnu`. Windows arm64
@@ -20,16 +25,34 @@ package naming doesn't imply bundled SDL3 or WebGPU support. See <doc:GettingSta
 | `BundledAccessKit` | macOS, Linux, Windows | Statically linked `accesskit-c` for VoiceOver, AT-SPI/D-Bus, and Windows UI Automation |
 | `traits: []` | Explicit opt-in | Disable Serena's default traits on a package dependency for a headless build |
 
-Run the following from the Serena repository root. For a downstream app, configure Serena's
-traits on the `.package` dependency in `Package.swift`. The `--traits` and
-`--disable-default-traits` options to `serena dev` and `serena package` apply to the package
-being built, as do `traits` and `disableDefaultTraits` in `serena.json`.
+SwiftPM fetches binary targets when it loads a manifest, even if no enabled trait
+links them. Use an environment variable to control which archives the manifest declares.
+Run these examples from the Serena repository root.
 
 ```bash
-swift build --disable-default-traits --target SerenaUI
+# Default desktop build for the current host
 swift build --target Serena
-swift build --target Serena --traits BundledWGPU,BundledSDL3,BundledAccessKit
+
+# macOS only, with both Metal and WebGPU
+SERENA_BUNDLED_WGPU=1 swift build --target Serena \
+  --traits SerenaMetal,BundledWGPU,BundledSDL3,BundledAccessKit
+
+# Headless build without native artifact downloads
+SERENA_DISABLE_BUNDLED_DEPS=1 swift build --disable-default-traits --target SerenaUI
 ```
+
+For a downstream app, configure traits on the Serena `.package` dependency in
+`Package.swift`. For example, use `traits: []` and set `SERENA_DISABLE_BUNDLED_DEPS=1` when
+building a headless consumer. SwiftPM still needs the Swift source packages. The
+`--traits` and `--disable-default-traits` options to `serena dev` and `serena package` apply
+to the package being built, as do `traits` and `disableDefaultTraits` in `serena.json`.
+
+When the destination differs from the host, set `SERENA_ALL_PLATFORMS_DEPS=1` to fetch
+multi-platform archives. Select the traits for your destination and supply a compatible
+Swift SDK and linker. The archives cover only the architectures listed in <doc:GettingStarted>.
+
+The optional static HarfBuzz build uses a separate local staging step. See
+<doc:TypographyAndSymbols>.
 
 ## Declarative serena.json manifest
 

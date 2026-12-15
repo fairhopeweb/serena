@@ -37,6 +37,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  SERENA_DISABLE_BUNDLED_DEPS: "1"
+
 jobs:
   build-and-verify:
     name: Verify Docs & Build Combined DocC (Swift 6.4)

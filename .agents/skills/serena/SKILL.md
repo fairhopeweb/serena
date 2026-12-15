@@ -22,7 +22,7 @@ products and workflows. `import Serena` re-exports only `SerenaCore`, `SerenaUI`
      internal import Foundation
    #endif
    ```
-3. **`@AppActor`, never `@MainActor`:** Isolate `@Observable` models, view helper methods, and `HeadlessSession` tests to `@AppActor` (aliased `@UIActor`). `@RenderActor` runs animations, `Live<T>` sampling, and GPU submission on a dedicated OS thread.
+3. **UI isolation.** Use `@AppActor` (aliased `@UIActor`) for view state, view helper methods and `HeadlessSession` tests. Keep SDKs and their stores on `@MainActor` and pass sendable snapshots and actions across the boundary. `@RenderActor` runs animations, `Live<T>` sampling, and GPU submission on a dedicated OS thread.
 4. **Stable `.id(...)` and accessibility hooks:** Put `.id("kebab-case-id")` and `.accessibilityLabel(...)` on every interactive control (`Button`, `Toggle`, `Slider`, `Picker`, `TextField`, selectable rows) and root container. MCP `serena_action_invoke`, `serena_layout_explain`, `serena_a11y_audit`, and `HeadlessSession.press(id:)` rely on these hooks.
 5. **Choose `ToolingApp` vs. slim `App` intentionally:**
    - **`ToolingApp`** (`Serena` + `SerenaAppTooling`): Default for active development and agent workflows — unlocks `--snap`, `--tree`, `--script`, `--trace`, `--strip`, `--inspector-sock`, `--hot-tokens`, `--scene`, `--list-scenes`, and `serena dev`.

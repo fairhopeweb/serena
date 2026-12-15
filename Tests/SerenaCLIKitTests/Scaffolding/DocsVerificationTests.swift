@@ -371,11 +371,10 @@ struct DocsVerificationTests {
     .map { PackageFileSystem.joinPath(root, $0) }
     for dir in ["docs", "research", "Sources/Serena/Serena.docc", ".agents/skills/serena"] {
       let fullDir = PackageFileSystem.joinPath(root, dir)
-      if PackageFileSystem.isDirectory(at: fullDir) {
-        files.append(contentsOf: Self.collectMarkdownFiles(in: fullDir))
-      }
+      let documents = Self.collectMarkdownFiles(in: fullDir)
+      #expect(!documents.isEmpty, "Missing documentation in \(dir)")
+      files.append(contentsOf: documents)
     }
-    #expect(files.count >= 40)
 
     var broken: [String] = []
     for filePath in files.sorted() {

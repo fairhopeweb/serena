@@ -5,6 +5,7 @@
 ## Start from a checkout
 
 - From the checkout root, run `swift run serena-cli init HelloSerena --template counter --serena-path "$PWD" --output ../HelloSerena` with an unused output directory. Run `swift test` and `swift run HelloSerena --headless --settle --snap counter.png --tree counter.json` in `../HelloSerena`.
+- SwiftPM verifies native archives from [Serena releases](https://github.com/vercel-labs/serena/releases). Use the default traits for ordinary desktop builds. For WebGPU tests on macOS, set `SERENA_BUNDLED_WGPU=1` and enable `BundledWGPU`.
 - Automatic CI runs tests on macOS 27+ (Metal and WebGPU) and Linux x86_64 (Vulkan via Lavapipe). Linux arm64 lacks bundled AccessKit. Manual Windows x86_64 CI covers the CLI, rendering, packaging, benchmarks, and named-pipe handoff tests. It compiles selected Swift test targets, not the full suite. Windows arm64 packaging names don't imply desktop support.
 - Serena resolves bidirectional paragraphs and reorders wrapped lines using Unicode 17.0. Swift shapes text by default. `SERENA_SHAPER=harfbuzz` requests run shaping via a host library on macOS or Linux, or the linked library in a staged `SERENA_BUNDLED_HARFBUZZ=1` build. Test your fonts and input methods.
 
@@ -19,7 +20,7 @@
 
 ## Key SwiftUI Deltas
 
-- Use `@AppActor` (aliased `@UIActor`), never `@MainActor`, on `@Observable` models and view helpers.
+- Use `@AppActor` (aliased `@UIActor`) for observable view state and view helpers. Existing `@MainActor` stores and SDKs keep their isolation. The live desktop event loop services `@MainActor` automatically. Use `await` and `Sendable` snapshots across actors.
 - Modifiers flatten into 8-byte CoW `StylePatch` with automatic order-preserving layer barriers.
 - `@State` is macro-free and lazy (`@autoclosure @AppActor`), keyed by `StructuralPath`; `@Environment` supports both `\.keyPath` and `@Environment(Model.self)`.
 - Use `Live<T>` / `LiveBars` / `LiveWaveformView` for render-side updates without a new layout pass.
@@ -65,10 +66,11 @@ On `-32002`, delivery is uncertain. Check the effect instead of repeating the ac
 - [Agent Engineering Guidelines](https://github.com/vercel-labs/serena/blob/main/AGENTS.md): Toolchain, safety, and hygiene invariants.
 - [DocC Overview](https://github.com/vercel-labs/serena/blob/main/Sources/Serena/Serena.docc/Serena.md): Framework overview and module summary.
 - [Getting Started](https://github.com/vercel-labs/serena/blob/main/Sources/Serena/Serena.docc/GettingStarted.md): Creating and running Serena apps.
-- [Architecture Guide](https://github.com/vercel-labs/serena/blob/main/Sources/Serena/Serena.docc/Architecture.md): Two-actor runtime, 128B SDF shader, and Windfoil text.
+- [Architecture Guide](https://github.com/vercel-labs/serena/blob/main/Sources/Serena/Serena.docc/Architecture.md): Event loop, actor isolation, 128B SDF shader, and Windfoil text.
 - [Primitives & Lists](https://github.com/vercel-labs/serena/blob/main/Sources/Serena/Serena.docc/PrimitivesAndLists.md): DSL, state, controls, and virtualized lists.
 - [Typography & Symbols](https://github.com/vercel-labs/serena/blob/main/Sources/Serena/Serena.docc/TypographyAndSymbols.md): OpenType, `FontResolutionPolicy`, and `SerenaStarterSymbolPack`.
 - [Metal & GPU Backends](https://github.com/vercel-labs/serena/blob/main/Sources/Serena/Serena.docc/MetalAndGPUBackends.md): `SerenaMetal`, `wgpu-native`, and `SerenaRef`.
 - [Agent Inspection & MCP](https://github.com/vercel-labs/serena/blob/main/Sources/Serena/Serena.docc/AgentInspectionAndMCP.md): Headless CLI flags, JSON-RPC, and MCP bridge.
+- Use [serena-bench](https://github.com/vercel-labs/serena-bench) to compare Serena with SwiftUI on macOS.
 - [Packaging & Distribution](https://github.com/vercel-labs/serena/blob/main/Sources/Serena/Serena.docc/PackagingAndDistribution.md): SwiftPM traits and cross-platform packaging.
 - [Building & Packaging Reference](https://github.com/vercel-labs/serena/blob/main/docs/building-and-packaging.md): CLI flags, signing recipes, CI caches, and license notices.

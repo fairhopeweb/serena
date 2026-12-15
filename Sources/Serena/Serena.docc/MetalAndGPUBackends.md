@@ -22,7 +22,7 @@ has no effect on `serena-bench`.
 SERENA_REQUIRE_GPU=1 swift test
 
 # Exercise wgpu-native alongside SerenaMetal on macOS
-SERENA_GPU_BACKEND=wgpu SERENA_REQUIRE_GPU=1 \
+SERENA_BUNDLED_WGPU=1 SERENA_GPU_BACKEND=wgpu SERENA_REQUIRE_GPU=1 \
   swift test --traits SerenaMetal,BundledWGPU,BundledSDL3,BundledAccessKit
 
 # Deterministic software rendering anywhere
@@ -64,7 +64,11 @@ load a compatible library, it can compile the embedded source at runtime.
 
 ## WebGPU backend (`wgpu-native`)
 
-On Linux (`x86_64`, `aarch64`) and Windows (`x86_64`), the `BundledWGPU` trait statically links prebuilt `wgpu-native` (`CWGPUNativeBin` from `swift-cloud/serena-wgpu-deps`) behind `CWebGPU` and `CSerenaWGPUBridge`.
+On Linux (`x86_64`, `aarch64`) and Windows (`x86_64`), the default `BundledWGPU` trait
+statically links `wgpu-native` from Serena's `CWGPUNativeBin` target behind `CWebGPU`
+and `CSerenaWGPUBridge`. On macOS, set `SERENA_BUNDLED_WGPU=1` when building so SwiftPM
+fetches the WebGPU archive, then link it by enabling `BundledWGPU` in that build.
+See <doc:PackagingAndDistribution> for the build commands.
 
 `SerenaGPU` validates and executes the full WGSL shader suite, manages shader specialization, plans isolated `RGBA16Float` layer passes and scissor damage, uploads through staging rings, presents swapchain frames via `WebGPUSurface`, and samples hardware GPU timing via WebGPU `TimestampQuery` when supported by the adapter.
 

@@ -98,7 +98,8 @@ Pass `--universal` with `--disable-sandbox` to compile both `arm64-apple-macosx`
 swift package --disable-sandbox serena --product HelloSerena --format app --universal
 ```
 
-`serena-deps` bundles both `arm64` and `x86_64` static archives for `SDL3` and `accesskit-c`, and `SerenaMetal` links system `Metal.framework` on both architectures.
+Serena's macOS bundles contain both `arm64` and `x86_64` static archives for `SDL3` and
+`accesskit-c`. `SerenaMetal` links the system `Metal.framework` on both architectures.
 
 ### Code signing, Hardened Runtime, notarization, and `.dmg` creation
 
@@ -275,34 +276,41 @@ Additional Windows formats include `--format msix` (stages `AppxManifest.xml`, s
 
 ## SwiftPM offline builds, CI caching, and private mirrors
 
-**Symptom**: Ephemeral CI runners redownload artifact bundles on every job, or firewalled build machines fail to fetch packages and release assets from `github.com`.
+SwiftPM downloads native archives separately from Swift package source checkouts.
+[Serena's native dependency release](https://github.com/vercel-labs/serena/releases/tag/deps-2026.12.3)
+includes host-specific and multi-platform archives. The root [manifest](../Package.swift)
+pins their SHA-256 checksums. For default builds, allow SDL3 and AccessKit downloads on
+macOS, Linux and Windows. Linux and Windows also use `wgpu-native`. For macOS parity tests
+and cross-compilation, see the [trait and download settings](../Sources/Serena/Serena.docc/PackagingAndDistribution.md#swiftpm-traits-and-binary-artifacts).
 
-**Diagnosis**: Inspect whether SwiftPM is recreating `.build/` without a shared cache or failing HTTPS fetches to `github.com/swift-cloud/serena-deps`.
+To skip native downloads for a headless build, run this from a Serena checkout.
 
-**Fix**:
+```bash
+SERENA_DISABLE_BUNDLED_DEPS=1 swift build --disable-default-traits --target SerenaUI
+```
 
-- Persist SwiftPM's download cache across runs and CI jobs with `--cache-path`:
+Swift source dependencies still need to resolve. Persist SwiftPM's cache between jobs
+and use the same toolchain and target configuration when warming an offline build.
 
-  ```bash
-  swift build --cache-path "$HOME/.cache/swiftpm"
-  ```
+```bash
+swift build --cache-path "$HOME/.cache/swiftpm"
+```
 
-- For air-gapped environments, resolve once on a connected build machine with `--cache-path`, copy the cache directory and `Package.resolved` to the offline host, and build with `--only-use-versions-from-resolved-file`.
-- To route Git clones through an internal mirror, configure SwiftPM mirrors:
+Keep `Package.resolved` with the build inputs. Test the prepared cache offline before
+relying on it. A lock file pins source versions without storing their contents.
 
-  ```bash
-  swift package config set-mirror \
-    --original https://github.com/vercel-labs/serena.git \
-    --mirror https://mirror.internal/vercel-labs/serena.git
-  swift package config set-mirror \
-    --original https://github.com/swift-cloud/serena-deps.git \
-    --mirror https://mirror.internal/swift-cloud/serena-deps.git
-  swift package config set-mirror \
-    --original https://github.com/swift-cloud/serena-wgpu-deps.git \
-    --mirror https://mirror.internal/swift-cloud/serena-wgpu-deps.git
-  ```
+To route the Serena source checkout through an internal mirror, configure SwiftPM in the
+consuming package.
 
-  If outbound access to GitHub Releases is also blocked, host the `.artifactbundle.zip` assets on your internal artifact server and point the mirrored `serena-deps` and `serena-wgpu-deps` manifests at those URLs with identical SHA-256 checksums.
+```bash
+swift package config set-mirror \
+  --original https://github.com/vercel-labs/serena.git \
+  --mirror https://mirror.example.com/vercel-labs/serena.git
+```
+
+The mirror configuration applies to Git checkouts only. If access to GitHub Releases is
+blocked, copy the exact `.artifactbundle.zip` files onto your internal artifact server
+and point the mirrored Serena manifest there. Preserve the SHA-256 checksums.
 
 ## Third-party static library, font, and icon licensing
 

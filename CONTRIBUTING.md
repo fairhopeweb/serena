@@ -36,8 +36,11 @@ Choose additional checks based on what changed:
   `swift test --package-path Examples`. The examples use Serena as an external consumer.
 - Macros: `swift test --package-path Macros`.
 - DocC guides or public symbols: `bash scripts/build-docs.sh --strict`.
-- Rendering: `SERENA_REQUIRE_GPU=1 swift test` requires an adapter. See the
-  [integration checks](PLAN.md#integration-checks) for macOS backend parity and benchmarks.
+- For rendering changes, `SERENA_REQUIRE_GPU=1 swift test` requires an adapter. See the
+  [GPU guide](Sources/Serena/Serena.docc/MetalAndGPUBackends.md) for macOS parity tests.
+- For native dependency changes, check the default build and the
+  [headless build without native downloads](Sources/Serena/Serena.docc/PackagingAndDistribution.md).
+  The package manifest and the archives in Serena's release must agree on SHA-256 checksums.
 
 ## Open a pull request
 

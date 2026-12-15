@@ -18,8 +18,8 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/serena-distribution.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
 mkdir -p AppIcon.icon/Assets payload/nested
-cp "$root/research/23-homepage/preview.png" "Install window.png"
-cp "$root/research/23-homepage/mark.svg" AppIcon.icon/Assets/Mark.svg
+cp "$root/scripts/fixtures/preview.png" "Install window.png"
+cp "$root/scripts/fixtures/mark.svg" AppIcon.icon/Assets/Mark.svg
 cat >AppIcon.icon/icon.json <<'JSON'
 {
   "fill-specializations": [{"value":{"solid":"srgb:0.12,0.13,0.14,1.0"}}],

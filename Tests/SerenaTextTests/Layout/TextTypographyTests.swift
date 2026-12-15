@@ -13,7 +13,7 @@ struct TextTypographyTests {
     let ellipsisGID = face.glyphID(for: "\u{2026}")
     #expect(ellipsisGID != 0)
 
-    let text = "/Users/developer/workspace/serena/Sources/SerenaUI/LayoutContainers.swift"
+    let text = "/Users/example/workspace/serena/Sources/SerenaUI/LayoutContainers.swift"
 
     let tail = system.layout(
       text: text,

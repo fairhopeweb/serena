@@ -2,7 +2,7 @@
 
 Map SwiftUI habits to Serena's Swift 6.4+ runtime, threading model, modifier barriers, reactive state wrappers, and desktop scene types.
 
-## Concurrency: @AppActor instead of @MainActor
+## Concurrency and actor isolation
 
 Serena separates OS window event pumping, application state evaluation, and GPU submission into three execution lanes:
 
@@ -14,8 +14,10 @@ Serena separates OS window event pumping, application state evaluation, and GPU 
 | Cross-actor commit transfer | Implicit main-thread sync | Linear ownership via `consuming` `SceneCommit` (`~Copyable`) |
 | Background work | `Task.detached` / GCD | Structured tasks, `@concurrent` for CPU work, and asynchronous I/O |
 
-Keep view state on `@AppActor`. A Dispatch queue doesn't provide actor isolation, and the
-main queue serves the host rather than your view models. See <doc:StateAndConcurrency>.
+Use `@AppActor` for view state that Serena reads synchronously. Existing `@MainActor` stores
+and native SDKs can keep their isolation. The desktop event loop services `@MainActor`
+automatically. Call into those APIs with `await` and pass `Sendable` snapshots back to view
+state. See <doc:StateAndConcurrency>.
 
 ```swift
 import Observation

@@ -14,9 +14,19 @@ let coreSwiftSettings: [SwiftSetting] = [
   .enableUpcomingFeature("ImmutableWeakCaptures"),
 ]
 
+// SwiftPM fetches every declared binary, including dependencies of disabled traits.
+let noBinaries = Context.environment["SERENA_DISABLE_BUNDLED_DEPS"] == "1"
 #if os(macOS) || os(iOS)
+  let host = "macos"
   let defaultTraits: Set<String> = ["SerenaMetal", "BundledSDL3", "BundledAccessKit"]
 #else
+  #if os(Linux)
+    let host = "linux"
+  #elseif os(Windows)
+    let host = "windows"
+  #else
+    let host = "all"
+  #endif
   let defaultTraits: Set<String> = ["BundledWGPU", "BundledSDL3", "BundledAccessKit"]
 #endif
 
@@ -26,8 +36,7 @@ func module(
 ) -> Target {
   .target(
     name: name, dependencies: dependencies, swiftSettings: coreSwiftSettings,
-    linkerSettings: linkerSettings
-  )
+    linkerSettings: linkerSettings)
 }
 
 func tests(_ name: String, _ dependencies: [Target.Dependency]) -> Target {
@@ -42,24 +51,61 @@ func libraries(_ names: [String], on platforms: Platform...) -> [LinkerSetting] 
   names.map { .linkedLibrary($0, .when(platforms: platforms)) }
 }
 
-let argumentParser = Target.Dependency.product(
+let argumentParser: Target.Dependency = .product(
   name: "ArgumentParser", package: "swift-argument-parser")
 let logging = Target.Dependency.product(name: "Logging", package: "swift-log")
 let configuration = Target.Dependency.product(name: "Configuration", package: "swift-configuration")
 let nioCore = Target.Dependency.product(name: "NIOCore", package: "swift-nio")
 let nioPosix = Target.Dependency.product(name: "NIOPosix", package: "swift-nio")
-let lifecycle = Target.Dependency.product(
+let lifecycle: Target.Dependency = .product(
   name: "ServiceLifecycle", package: "swift-service-lifecycle")
 let unixSignals = Target.Dependency.product(name: "UnixSignals", package: "swift-service-lifecycle")
 let subprocess = Target.Dependency.product(name: "Subprocess", package: "swift-subprocess")
 let systemPackage = Target.Dependency.product(name: "SystemPackage", package: "swift-system")
 
-func bundled(_ name: String, _ trait: String, from package: String? = nil) -> Target.Dependency {
-  let condition = TargetDependencyCondition.when(
-    platforms: [.macOS, .linux, .windows], traits: [trait])
-  if let package { return .product(name: name, package: package, condition: condition) }
-  return .target(name: name, condition: condition)
+func bundled(_ name: String, _ trait: String) -> Target.Dependency {
+  .target(name: name, condition: .when(platforms: [.macOS, .linux, .windows], traits: [trait]))
 }
+
+let platform = Context.environment["SERENA_ALL_PLATFORMS_DEPS"] == "1" ? "all" : host
+let loadWGPU =
+  !noBinaries && (platform != "macos" || Context.environment["SERENA_BUNDLED_WGPU"] == "1")
+let release = "https://github.com/vercel-labs/serena/releases/download/deps-2026.12.3"
+var binaries: [Target] = []
+
+@MainActor
+func native(_ name: String, _ library: String, _ pins: [String: String]) -> [Target.Dependency] {
+  guard !noBinaries, library != "WGPU" || loadWGPU else { return [] }
+  guard let checksum = pins[platform] else { fatalError("Missing native checksum") }
+  let url = "\(release)/Serena\(library)-\(platform).artifactbundle.zip"
+  binaries.append(.binaryTarget(name: name, url: url, checksum: checksum))
+  return [bundled(name, "Bundled" + library)]
+}
+
+let sdl3Binary = native(
+  "CSDL3Bin", "SDL3",
+  [
+    "macos": "e95999fa364d22523e2f4e069c9f82c7a5aa0d64b8769c16e376862e9d571882",
+    "linux": "e05b1e34e3a6f03b1cc8e4656680808d96bdffba330128977fec76b6c070a38a",
+    "windows": "9cacd293c8ac9147ed304f93696998f3f04a0f0e293c7413d5eb0589faf3d6cf",
+    "all": "3aed9024be68ebd8ca0c8c138ebec15d953695af665c9646dd0885bc76c098d6",
+  ])
+let accessKitBinary = native(
+  "CAccessKitBin", "AccessKit",
+  [
+    "macos": "45b2ee66446c53d5caf4488eda7ebccca0d538a0b9997f40cf4200ec270a0bf1",
+    "linux": "39981c0aa5fc372e3f1100581893f76d2d7563685006ed35cf386913ed1adb47",
+    "windows": "5f6721aed7fd9f6b781ec6728948ae60a894394c3f5a93b6b4c1a63659870e96",
+    "all": "7590d91ebb5fb7b655ec4c3c685d6f86e70bc53ffe68d4929dfe4282f49b003e",
+  ])
+let wgpuBinary = native(
+  "CWGPUNativeBin", "WGPU",
+  [
+    "macos": "ae4418b857f10db9c2272e97b7968e54897586c62100a9536745f7d4d572abcf",
+    "linux": "7f76e217733f7754c7372ec02c64771688e84472799cc58f142405c8cfd312ae",
+    "windows": "a47f31fb7ca3865584c2d785a405945ddb7990ae7a7b7bf2981133c1fa743d74",
+    "all": "bb87934df50bf4dba245c7027f0ec92c1bfcf9d4112fb454480e03feed845706",
+  ])
 
 func macOS(_ name: String) -> Target.Dependency {
   .target(name: name, condition: .when(platforms: [.macOS]))
@@ -84,7 +130,7 @@ let package = Package(
     .executable(name: "serena-bench", targets: ["SerenaBench"]),
   ],
   traits: [
-    .default(enabledTraits: defaultTraits),
+    .default(enabledTraits: noBinaries ? [] : defaultTraits),
     .trait(name: "WebKitPrivateSPI", description: "Use private WebKit configuration on macOS."),
     .trait(name: "SerenaMetal", description: "Native Metal rendering on macOS and iOS."),
     .trait(name: "BundledWGPU", description: "Statically linked wgpu-native binary."),
@@ -101,25 +147,19 @@ let package = Package(
     // Environment and in-memory providers only. The JSON trait links full Foundation on Linux.
     .package(url: "https://github.com/apple/swift-configuration.git", from: "1.6.0", traits: []),
     .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.8.0"),
-    .package(url: "https://github.com/swift-cloud/serena-wgpu-deps.git", from: "0.1.1"),
-    .package(url: "https://github.com/swift-cloud/serena-deps.git", from: "0.1.2"),
   ],
   targets: [
-    .target(name: "CSerenaAlloc", publicHeadersPath: "include"),
+    .target(name: "CSerenaAlloc"),
     module(
       "SerenaCore",
       [
-        "CSerenaAlloc",
-        .product(name: "DequeModule", package: "swift-collections"),
-        configuration,
-        logging,
+        "CSerenaAlloc", .product(name: "DequeModule", package: "swift-collections"),
+        configuration, logging,
         .product(
-          name: "SystemPackage",
-          package: "swift-system",
+          name: "SystemPackage", package: "swift-system",
           condition: .when(platforms: [.macOS, .iOS, .linux, .windows, .android])
         ),
-      ]
-    ),
+      ]),
     module("SerenaLayout"),
     module("SerenaMotion", ["SerenaCore", "SerenaLayout"]),
 
@@ -127,8 +167,7 @@ let package = Package(
     module("SerenaRender", ["SerenaCore"]),
     module("SerenaRef", ["SerenaCore", "SerenaRender"]),
     module(
-      "SerenaMetal",
-      ["SerenaCore", "SerenaRender"],
+      "SerenaMetal", ["SerenaCore", "SerenaRender"],
       linkerSettings: ["Metal", "QuartzCore", "CoreGraphics", "IOSurface"].map {
         .linkedFramework($0, .when(platforms: [.macOS, .iOS], traits: ["SerenaMetal"]))
       }
@@ -137,11 +176,9 @@ let package = Package(
       "SerenaMetalInterop", ["SerenaCore", "SerenaRender", macOS("SerenaMetal")],
       linkerSettings: frameworks(["Metal", "IOSurface"], on: .macOS)
     ),
-    .target(name: "CWebGPU", publicHeadersPath: "include"),
+    .target(name: "CWebGPU"),
     .target(
-      name: "CSerenaWGPUBridge",
-      dependencies: [bundled("CWGPUNativeBin", "BundledWGPU", from: "serena-wgpu-deps")],
-      publicHeadersPath: "include",
+      name: "CSerenaWGPUBridge", dependencies: wgpuBinary,
       linkerSettings: frameworks(["Metal", "QuartzCore", "Foundation"], on: .macOS, .iOS)
         + libraries(["objc"], on: .macOS, .iOS)
         + libraries(["m", "dl", "pthread"], on: .linux)
@@ -151,19 +188,19 @@ let package = Package(
             "runtimeobject",
           ], on: .windows)
     ),
-    module(
-      "SerenaGPU",
-      [
+    .target(
+      name: "SerenaGPU",
+      dependencies: [
         "CWebGPU",
         .target(
-          name: "SerenaMetal",
-          condition: .when(platforms: [.macOS, .iOS], traits: ["SerenaMetal"])
+          name: "SerenaMetal", condition: .when(platforms: [.macOS, .iOS], traits: ["SerenaMetal"])
         ),
         bundled("CSerenaWGPUBridge", "BundledWGPU"),
         "SerenaCore", "SerenaRender", "SerenaRef",
-      ]
+      ],
+      swiftSettings: coreSwiftSettings + (loadWGPU ? [.define("SERENA_HAS_BUNDLED_WGPU")] : [])
     ),
-    .target(name: "CSerenaFonts", exclude: ["fonts"], publicHeadersPath: "include"),
+    .target(name: "CSerenaFonts", exclude: ["fonts"]),
     .target(
       name: "SerenaText",
       dependencies: ["CSerenaFonts", "SerenaCore", "SerenaRender"]
@@ -177,14 +214,9 @@ let package = Package(
       ["SerenaCore", "SerenaMotion", "SerenaLayout", "SerenaRender", "SerenaText", "SerenaImage"]),
 
     // MARK: - Accessibility, editing, and desktop hosts
-    .target(name: "CAccessKit", publicHeadersPath: "include"),
+    .target(name: "CAccessKit"),
     .target(
-      name: "CSerenaAccessKitBridge",
-      dependencies: [
-        "CAccessKit",
-        bundled("CAccessKitBin", "BundledAccessKit", from: "serena-deps"),
-      ],
-      publicHeadersPath: "include",
+      name: "CSerenaAccessKitBridge", dependencies: ["CAccessKit"] + accessKitBinary,
       linkerSettings: frameworks(["AppKit", "Foundation", "CoreFoundation"], on: .macOS)
         + libraries(["objc"], on: .macOS)
         + libraries(["m", "dl", "pthread"], on: .linux)
@@ -195,22 +227,18 @@ let package = Package(
     module(
       "SerenaA11y",
       [
-        "CAccessKit",
-        bundled("CSerenaAccessKitBridge", "BundledAccessKit"),
+        "CAccessKit", bundled("CSerenaAccessKitBridge", "BundledAccessKit"),
         "SerenaCore", "SerenaLayout",
-      ]
-    ),
+      ]),
     module("SerenaEdit", ["SerenaCore", "SerenaText"]),
     .target(
-      name: "CSDL3", publicHeadersPath: "include",
+      name: "CSDL3",
       linkerSettings: libraries(
         ["user32", "advapi32", "gdi32", "ole32", "uuid", "comctl32"], on: .windows)
         + libraries(["dl", "pthread"], on: .linux)
     ),
     .target(
-      name: "CSerenaSDL3Bridge",
-      dependencies: [bundled("CSDL3Bin", "BundledSDL3", from: "serena-deps")],
-      publicHeadersPath: "include",
+      name: "CSerenaSDL3Bridge", dependencies: sdl3Binary,
       linkerSettings: frameworks(
         [
           "Cocoa", "AppKit", "CoreFoundation", "CoreGraphics", "CoreVideo", "CoreServices",
@@ -225,9 +253,9 @@ let package = Package(
           ], on: .windows)
     ),
     module("SerenaHostSPI", ["SerenaCore", "SerenaLayout"]),
-    .target(name: "CSerenaMainLoopSignals", publicHeadersPath: "include"),
+    .target(name: "CSerenaMainLoopSignals"),
     .target(
-      name: "CSerenaWindowsMainLoop", publicHeadersPath: "include",
+      name: "CSerenaWindowsMainLoop",
       linkerSettings: libraries(["user32", "bcrypt"], on: .windows)
     ),
     module(
@@ -236,16 +264,13 @@ let package = Package(
         "SerenaCore", "SerenaHostSPI",
         .target(name: "CSerenaMainLoopSignals", condition: .when(platforms: [.linux])),
         .target(name: "CSerenaWindowsMainLoop", condition: .when(platforms: [.windows])),
-      ]
-    ),
+      ]),
     module(
-      "SerenaMacWindow",
-      ["SerenaCore", "SerenaLayout", "SerenaHostSPI"],
+      "SerenaMacWindow", ["SerenaCore", "SerenaLayout", "SerenaHostSPI"],
       linkerSettings: frameworks(["AppKit", "QuartzCore"], on: .macOS)
     ),
     module(
-      "SerenaMacShell",
-      ["SerenaCore", "SerenaHostSPI", macOS("SerenaMacWindow")],
+      "SerenaMacShell", ["SerenaCore", "SerenaHostSPI", macOS("SerenaMacWindow")],
       linkerSettings: frameworks(
         [
           "AppKit", "Carbon", "Security", "UniformTypeIdentifiers", "UserNotifications",
@@ -261,14 +286,12 @@ let package = Package(
     module(
       "SerenaHost",
       [
-        "CSDL3",
-        bundled("CSerenaSDL3Bridge", "BundledSDL3"),
-        "SerenaHostSPI", macOS("SerenaMacWindow"), "SerenaCore", "SerenaLayout",
-      ]
-    ),
+        "CSDL3", bundled("CSerenaSDL3Bridge", "BundledSDL3"), "SerenaHostSPI",
+        macOS("SerenaMacWindow"), "SerenaCore", "SerenaLayout",
+      ]),
 
     // MARK: - View composition and optional UI libraries
-    .target(name: "CSerenaSymbols", exclude: ["data"], publicHeadersPath: "include"),
+    .target(name: "CSerenaSymbols", exclude: ["data"]),
     module("SerenaSymbols", ["CSerenaSymbols"]),
     module(
       "SerenaUI",
@@ -276,8 +299,7 @@ let package = Package(
         "SerenaCore", "SerenaLayout", "SerenaMotion", "SerenaRender", "SerenaSymbols",
         "SerenaText", "SerenaImage", "SerenaRuntime", "SerenaA11y", "SerenaEdit",
         "SerenaHostSPI",
-      ]
-    ),
+      ]),
     module(
       "SerenaDesktop",
       [
@@ -301,32 +323,27 @@ let package = Package(
         "SerenaCore", "SerenaLayout", "SerenaRuntime", "SerenaA11y", "SerenaHostSPI",
         "SerenaUI", "SerenaRender", macOS("SerenaMacWebView"),
         .target(name: "CSerenaWebView", condition: .when(platforms: [.linux, .windows])),
-      ]
-    ),
+      ]),
     module("SerenaCharts", ["SerenaCore", "SerenaLayout", "SerenaUI"]),
     module("SerenaMermaid", ["SerenaCore", "SerenaUI"]),
     module(
       "SerenaCode", ["SerenaCore", "SerenaLayout", "SerenaText", "SerenaRuntime", "SerenaUI"]),
     module(
-      "SerenaMarkdown",
-      ["SerenaCore", "SerenaLayout", "SerenaText", "SerenaRuntime", "SerenaUI"]
-    ),
+      "SerenaMarkdown", ["SerenaCore", "SerenaLayout", "SerenaText", "SerenaRuntime", "SerenaUI"]),
 
     // MARK: - Testing, inspection, and tooling
     module(
       "SerenaTesting",
       [
-        "SerenaCore", "SerenaLayout", "SerenaMotion", "SerenaRender", "SerenaGPU",
-        "SerenaRuntime", "SerenaA11y", "SerenaHostSPI", "SerenaUI",
-      ]
-    ),
+        "SerenaCore", "SerenaLayout", "SerenaMotion", "SerenaRender", "SerenaGPU", "SerenaRuntime",
+        "SerenaA11y", "SerenaHostSPI", "SerenaUI",
+      ]),
     module(
       "SerenaInspector",
       [
-        "SerenaCore", "SerenaLayout", "SerenaMotion", "SerenaRender", "SerenaRuntime",
-        "SerenaA11y", "SerenaHostSPI", "SerenaUI", nioCore, nioPosix, lifecycle, logging,
-      ]
-    ),
+        "SerenaCore", "SerenaLayout", "SerenaMotion", "SerenaRender", "SerenaRuntime", "SerenaA11y",
+        "SerenaHostSPI", "SerenaUI", nioCore, nioPosix, lifecycle, logging,
+      ]),
     module("SerenaFileWatching", ["SerenaCore"]),
     module(
       "SerenaAppTooling",
@@ -334,16 +351,14 @@ let package = Package(
         "SerenaFileWatching", "SerenaCore", "SerenaRender", "SerenaRuntime", "SerenaHostSPI",
         "SerenaHost", "SerenaUI", "SerenaDesktop", "SerenaTesting", "SerenaInspector",
         subprocess, systemPackage, lifecycle, unixSignals, logging,
-      ]
-    ),
+      ]),
     module(
       "SerenaCLIKit",
       [
         "SerenaFileWatching", "SerenaCore", "SerenaRender", "SerenaImage", "SerenaInspector",
         argumentParser, nioCore, nioPosix, subprocess, systemPackage, lifecycle, unixSignals,
         logging,
-      ]
-    ),
+      ]),
     module("SerenaPerf", ["CSerenaAlloc", "SerenaCore", argumentParser, logging]),
     module("SerenaComparison", ["SerenaPerf", argumentParser, subprocess, systemPackage]),
 
@@ -351,32 +366,27 @@ let package = Package(
     .executableTarget(
       name: "serena-metallib",
       dependencies: ["SerenaCore", "SerenaMetal", argumentParser, subprocess],
-      path: "Sources/SerenaMetallib",
-      swiftSettings: coreSwiftSettings
+      path: "Sources/SerenaMetallib", swiftSettings: coreSwiftSettings
     ),
     .executableTarget(
       name: "serena-cli",
       dependencies: [
         "SerenaCLIKit", "SerenaCore", "SerenaPerf", "SerenaComparison", argumentParser, logging,
       ],
-      path: "Sources/SerenaCLI",
-      swiftSettings: coreSwiftSettings
+      path: "Sources/SerenaCLI", swiftSettings: coreSwiftSettings
     ),
     .plugin(
       name: "SerenaPlugin",
       capability: .command(
         intent: .custom(
-          verb: "serena",
-          description: "Package and manage Serena apps (defaults to `package`)."
+          verb: "serena", description: "Package and manage Serena apps (defaults to `package`)."
         ),
         permissions: [
           .writeToPackageDirectory(
             reason: "Write packaged app bundles into the package output directory."
           )
-        ]
-      ),
-      dependencies: ["serena-cli"],
-      path: "Plugins/SerenaPlugin"
+        ]),
+      dependencies: ["serena-cli"], path: "Plugins/SerenaPlugin"
     ),
     .executableTarget(
       name: "SerenaBench",
@@ -384,8 +394,7 @@ let package = Package(
         "SerenaPerf", "SerenaComparison", "SerenaMotion", "SerenaLayout", "SerenaRuntime",
         "SerenaGPU", "SerenaRender", "SerenaCore", "SerenaUI", argumentParser, logging,
       ],
-      path: "Examples/SerenaBench",
-      swiftSettings: coreSwiftSettings
+      path: "Examples/SerenaBench", swiftSettings: coreSwiftSettings
     ),
 
     tests("SerenaCoreTests", ["SerenaCore", configuration, logging]),
@@ -407,15 +416,13 @@ let package = Package(
       [
         "SerenaBench", "SerenaComparison", "SerenaPerf", "SerenaCore", "SerenaRuntime",
         argumentParser,
-      ]
-    ),
+      ]),
     tests(
       "SerenaRuntimeTests",
       [
         "SerenaRuntime", "SerenaRender", "SerenaRef", "SerenaText", "SerenaImage", "SerenaGPU",
         "SerenaLayout", "SerenaMotion", "SerenaCore",
-      ]
-    ),
+      ]),
     tests("SerenaA11yTests", ["SerenaA11y", "SerenaLayout", "SerenaCore"]),
     tests("SerenaEditTests", ["SerenaEdit", "SerenaText", "SerenaCore"]),
     tests("SerenaMainLoopTests", ["SerenaMainLoop", "SerenaHostSPI", "SerenaCore"]),
@@ -463,16 +470,14 @@ let package = Package(
         "SerenaA11y", "SerenaHostSPI", "SerenaMarkdown", "SerenaMermaid", "SerenaCode",
         "SerenaUI", "SerenaRuntime", "SerenaGPU", "SerenaRender", "SerenaText", "SerenaLayout",
         "SerenaCore",
-      ]
-    ),
+      ]),
     tests(
       "SerenaInspectorTests",
       [
         "SerenaLayout", "SerenaInspector", "SerenaUI", "SerenaHostSPI", "SerenaA11y",
         "SerenaRuntime", "SerenaGPU", "SerenaRender", "SerenaCore", logging, nioCore, nioPosix,
         lifecycle,
-      ]
-    ),
+      ]),
     tests(
       "SerenaTestingTests",
       [
@@ -480,8 +485,7 @@ let package = Package(
         "SerenaInspector", "SerenaUI", "SerenaHost", "SerenaHostSPI", "SerenaA11y",
         "SerenaRuntime", "SerenaGPU", "SerenaRender", "SerenaCore", "SerenaEdit", "SerenaText",
         "SerenaRef",
-      ]
-    ),
+      ]),
     tests(
       "SerenaCLIKitTests",
       [
@@ -489,8 +493,7 @@ let package = Package(
         "SerenaTesting", "SerenaDesktop", "SerenaInspector", "SerenaUI", "SerenaHostSPI",
         "SerenaA11y", "SerenaRuntime", "SerenaGPU", "SerenaRender", "SerenaCore",
         argumentParser, logging, nioCore, lifecycle, subprocess, systemPackage,
-      ]
-    ),
+      ]),
     tests(
       "SerenaMetalTests", ["SerenaMetal", "SerenaGPU", "SerenaRef", "SerenaRender", "SerenaCore"]),
 
@@ -501,8 +504,7 @@ let package = Package(
         "SerenaCore", "SerenaHostSPI", "SerenaInspector", "SerenaRender", "SerenaRuntime",
         "SerenaTesting", "SerenaUI", nioCore,
       ],
-      path: "Tests/SerenaEndurance",
-      swiftSettings: coreSwiftSettings
+      path: "Tests/SerenaEndurance", swiftSettings: coreSwiftSettings
     ),
     tests(
       "SerenaSpikeTests",
@@ -514,9 +516,9 @@ let package = Package(
         "SerenaTesting", "SerenaRef", "CSDL3", macOS("SerenaMetal"), macOS("SerenaMacWebView"),
         macOS("SerenaMacWindow"), macOS("SerenaMacShell"), macOS("SerenaMetalInterop"),
         nioCore, nioPosix,
-      ]
-    ),
+      ]),
   ]
+    + binaries
     + (stageHarfBuzz
       ? [.binaryTarget(name: "CHarfBuzzBin", path: ".serena-native/CHarfBuzzBin.artifactbundle")]
       : []),
@@ -536,7 +538,7 @@ if Context.environment["SERENA_LIFECYCLE_PROBE"] == "1" {
   package.targets.append(
     .target(
       name: "CSerenaWindowsProbe", dependencies: ["CSerenaWindowsMainLoop"],
-      path: "Tools/WindowsMainLoopSpike", publicHeadersPath: "include"))
+      path: "Tools/WindowsMainLoopSpike"))
 }
 addProbe(
   "SERENA_LIFECYCLE_PROBE", "serena-lifecycle", "MainThreadLifecycleSpike",

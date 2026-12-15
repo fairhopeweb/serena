@@ -44,6 +44,11 @@ Serena is pre-1.0 and has no compatibility obligations. Prefer clean architectur
 ## Toolchain & Verification
 
 - Toolchain: **Swift 6.4+** pinned via `.swift-version` (`6.4`) and managed by `swiftly`.
+- SwiftPM fetches checksum-pinned native libraries from this repository's releases.
+  The default macOS build uses Metal. To test macOS WebGPU parity, run
+  `SERENA_BUNDLED_WGPU=1 swift test --traits SerenaMetal,BundledWGPU,BundledSDL3,BundledAccessKit`.
+  For a headless build without native downloads, run
+  `SERENA_DISABLE_BUNDLED_DEPS=1 swift build --disable-default-traits --target SerenaUI`.
 - After code changes, run the checks directly (CI runs the same commands as separate steps):
   - `swift format lint --strict --recursive Sources Tests Examples Plugins Macros Package.swift`
   - `swift build`
@@ -84,7 +89,11 @@ Serena is pre-1.0 and has no compatibility obligations. Prefer clean architectur
    SwiftUI, ObjectiveC, AVFoundation, CoreMedia, or CoreVideo imports.
 2. **Strict memory safety**: Every target builds with `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`. Isolate all `unsafe` pointers and C FFI calls inside small leaf types marked `@safe` (and audit Linux Glibc/Musl `UnnecessaryUnsafe` parity).
 3. **Zero-CoW / Zero-ARC hot paths**: Prefer `@frozen` `BitwiseCopyable` structs, `UniqueArray`, `UniqueBox`, `InlineArray`, and `Span`/`MutableSpan` in render, layout, and motion hot paths.
-4. **Two-actor discipline**: App state, layout, and `@Observable` commits stay on `@AppActor`; animations, `Live<T>` sampling, and GPU submission stay on `@RenderActor` (`DedicatedThreadExecutor`). Transfer commits linearly via `~Copyable` `SceneCommit` payloads.
+4. **Actor isolation** keeps Serena view state, layout, and `@Observable` commits on
+   `@AppActor`. The live desktop loop automatically services `@MainActor` SDKs and stores.
+   Use `await` and `Sendable` snapshots across actors. Animations, `Live<T>` sampling, and GPU
+   submission stay on `@RenderActor` (`DedicatedThreadExecutor`). Transfer commits linearly via
+   `~Copyable` `SceneCommit` payloads.
 5. **Explicit state machines**: Modal and timed logic must use `SerenaCore.StateMachine` with `Attempt` fencing tokens and inline `Effects<Effect>`, never ad-hoc boolean/timestamp clusters.
 6. **File & module hygiene**: Keep files `< 550` lines (hard cap `800`), type bodies `< 350` lines, function bodies `< 80` lines, and lines `<= 100` chars. Every C/C++ dependency lives behind a thin replaceable leaf module and a pure-Swift protocol.
 7. **Prove before committing**: New runtime, ABI, GPU, or FFI assumptions get an executable proof in `Tests/SerenaSpikeTests/` (or a dedicated hardware/spike test) and a written record in `research/`.

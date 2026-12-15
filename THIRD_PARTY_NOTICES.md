@@ -7,7 +7,7 @@ in your distribution. Copy the applicable texts, not just the links in this inde
 ## Native libraries and headers
 
 [Package.swift](Package.swift) selects static libraries by platform and trait. The versions
-below come from `serena-deps` 0.1.2 and `serena-wgpu-deps` 0.1.1. Check the `info.json` in
+below are bundled in [deps-2026.12.3](https://github.com/vercel-labs/serena/releases/tag/deps-2026.12.3). Check the `info.json` in
 each resolved artifact bundle if you use a different release.
 
 | Component | SwiftPM trait | License and notices |
@@ -30,6 +30,12 @@ If you redistribute headers, retain their notices:
 
 These are the top-level native library notices. Check the dependencies compiled into each
 platform archive, including Rust crates, before redistributing it.
+
+## Shader sources
+
+The WGSL shaders in [SerenaGPU](Sources/SerenaGPU) incorporate code from
+[Rune](https://github.com/anomalyco/rune), copyright 2026 Anomaly.
+Retain the [Rune MIT notice](docs/licenses/RUNE-MIT.txt) with distributions.
 
 ## Unicode and text shaping
 

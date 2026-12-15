@@ -176,14 +176,14 @@ struct AppPackagerRegressionTests {
     let otoolL = """
       /tmp/My App (Beta)/App (architecture arm64):
       \t/System/Library/Frameworks/Metal.framework/Versions/A/Metal (compatibility version 1.0.0)
-      \t/Users/dev/My App (Beta)/libfoo.dylib (compatibility version 1.0.0, current version 1.0.0)
+      \t/Users/example/My App (Beta)/lib.dylib (compatibility version 1.0.0, current version 1.0.0)
       /tmp/My App (Beta)/App (architecture x86_64):
-      \t/Users/dev/My App (Beta)/libfoo.dylib (compatibility version 1.0.0, current version 1.0.0)
+      \t/Users/example/My App (Beta)/lib.dylib (compatibility version 1.0.0, current version 1.0.0)
       """
     let report = DynamicDependencyAudit.parseOtoolOutput(
       otoolL, binaryPath: "/tmp/My App (Beta)/App")
     #expect(!report.isPure)
-    #expect(report.externalDependencies == ["/Users/dev/My App (Beta)/libfoo.dylib"])
+    #expect(report.externalDependencies == ["/Users/example/My App (Beta)/lib.dylib"])
 
     let otoolLoadCmds = """
       Load command 12

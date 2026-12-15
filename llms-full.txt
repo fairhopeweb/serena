@@ -7,8 +7,9 @@ agent tasks and runnable examples.
 
 ## Start from a checkout
 
-Use SwiftPM with access to the dependencies and native binary artifacts. From the checkout
-root, choose an unused sibling directory `HelloSerena` and run:
+SwiftPM resolves source dependencies and verifies native libraries against the SHA-256
+checksums pinned in Serena's `Package.swift`. From the checkout root, choose an unused
+sibling directory `HelloSerena` and run:
 
 ```sh
 swift run serena-cli init HelloSerena --template counter --serena-path "$PWD" --output ../HelloSerena
@@ -20,7 +21,8 @@ swift run HelloSerena --headless --settle --snap counter.png --tree counter.json
 The generated test presses **Increment** and checks for `Count: 1`. The capture writes a PNG
 and a semantic tree for a fresh counter. Run `swift run HelloSerena --window` to open it.
 
-- macOS 27.0+ defaults to Metal. Automatic Xcode 27 CI tests Metal and WebGPU.
+- macOS 27.0+ defaults to Metal. Automatic Xcode 27 CI tests Metal and WebGPU. To test
+  WebGPU on macOS, set `SERENA_BUNDLED_WGPU=1` and enable the `BundledWGPU` trait.
 - Linux x86_64 (glibc) defaults to WebGPU via Vulkan. Bundled SDL3 uses X11 or XWayland.
   Native Wayland needs a Wayland-enabled SDL3 selected with `SERENA_SDL3_LIB`.
   Automatic CI uses Mesa Lavapipe. Linux arm64 has SDL3 and WebGPU binaries but no bundled
@@ -29,6 +31,13 @@ and a semantic tree for a fresh counter. Run `swift run HelloSerena --window` to
   Manual CI covers the CLI, headless rendering, `portable-win`, benchmarks, and named-pipe
   handoff tests. It compiles selected test targets, not the full suite. Windows arm64 names don't imply
   bundled SDL3 or WebGPU support.
+
+SwiftPM fetches SDL3, AccessKit and, on Linux and Windows, `wgpu-native` from
+[Serena releases](https://github.com/vercel-labs/serena/releases).
+For headless builds with no native archive downloads, set `SERENA_DISABLE_BUNDLED_DEPS=1`
+and pass `--disable-default-traits` in the Serena checkout or set `traits: []` on the
+Serena dependency in an app. For cross-compilation, `SERENA_ALL_PLATFORMS_DEPS=1`
+selects multi-platform archives. Configure the destination traits and Swift SDK separately.
 
 ---
 
@@ -44,7 +53,11 @@ and a semantic tree for a fresh counter. Run `swift run HelloSerena --window` to
      internal import Foundation
    #endif
    ```
-4. **Two-actor discipline:** Isolate `@Observable` models, view state, and `HeadlessSession` tests to `@AppActor` (aliased `@UIActor`), never `@MainActor`. `@RenderActor` executes on a dedicated OS thread (`DedicatedThreadExecutor`) and receives linear ownership via `consuming SceneCommit: ~Copyable`.
+4. **Actor isolation** keeps view state, view evaluation and `HeadlessSession` tests on
+   `@AppActor` (aliased `@UIActor`). The live desktop event loop services `@MainActor`
+   automatically. Keep existing main-isolated SDKs and stores on `@MainActor`. Call them
+   with `await` and transfer `Sendable` snapshots into view state. `@RenderActor` receives
+   ownership of each `SceneCommit` and submits frames on a dedicated thread.
 5. **Testing & formatting:** Use `Swift Testing` (`import Testing`, `@Suite`, `@Test`, `#expect`) exclusively. Format and lint with `swift format lint --strict`.
 6. **Dependency selection:** Use `--serena-path` for local development. Otherwise `serena init` tracks `branch: "main"` unless `--serena-version` specifies a version floor.
 7. **Deterministic agent hooks:** Attach stable `.id("kebab-case-id")` and `.accessibilityLabel(...)` modifiers to interactive controls and key containers so `HeadlessSession` and MCP tools can address them reliably.
@@ -69,7 +82,9 @@ and import that module explicitly:
 - The separate `Macros/` package provides `SerenaMacros` for `@Entry`.
 
 In the Serena checkout, run `swift run --package-path Examples serena-showcase --window` for
-a sample app or `swift run -c release serena-bench --check-alloc` for the benchmark.
+a sample app or `swift run -c release serena-bench --check-alloc` for Serena's allocation
+checks. Use [serena-bench](https://github.com/vercel-labs/serena-bench) for separate
+SwiftUI comparisons on macOS.
 On macOS, `swift run serena-metallib` compiles the unified Metal shader library.
 
 ---
@@ -195,7 +210,7 @@ struct MyApp: ToolingApp {
 
 ## 4. State, layout, and scenes
 
-- **`@AppActor` + `@Observable`:** Always annotate observable view models with `@AppActor @Observable`. Read them via `@State`, `@Bindable`, or `@Environment(Model.self)` (injected via `.environment(model)`).
+- **`@AppActor` + `@Observable`:** Annotate Serena view models with `@AppActor @Observable`. Read them via `@State`, `@Bindable`, or `@Environment(Model.self)` (injected via `.environment(model)`).
 - **Zero-macro lazy `@State`:** `@State private var model = MyModel()` captures an `@autoclosure @AppActor` initializer keyed by `StructuralPath`; it initializes once per mounted identity and resets cleanly on unmount.
 - **`ObservedSubtree`:** Wrap heavy branches in `ObservedSubtree { ... }` to isolate SE-0506 observation tracking so unrelated state changes reuse cached lowered nodes.
 - **Flat `StylePatch` with order barriers:** Commutative modifiers coalesce into one 8-byte CoW `StylePatch`; order-sensitive transitions (e.g. `.padding(12).background(c1).padding(8).border(c2, width: 1)`) insert automatic layer barriers without nested generic types.
@@ -438,6 +453,6 @@ serena package --format tarball --static-swift-stdlib
 # Windows HiDPI portable bundle without console window
 serena package --format portable-win --gui-subsystem
 
-# Custom SwiftPM trait selection (for packages defining these traits)
+# Linux or Windows package that defines these traits
 serena package --disable-default-traits --traits BundledWGPU,BundledSDL3,BundledAccessKit
 ```

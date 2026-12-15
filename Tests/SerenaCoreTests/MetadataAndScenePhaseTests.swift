@@ -182,9 +182,9 @@ struct MetadataAndScenePhaseTests {
     let macPath = AppMetadata.preferencesDirectoryPath(
       identifier: "com.acme.Studio",
       platform: .macOS,
-      environment: ["HOME": "/Users/alice"]
+      environment: ["HOME": "/Users/example"]
     )
-    #expect(macPath == "/Users/alice/Library/Application Support/com.acme.Studio")
+    #expect(macPath == "/Users/example/Library/Application Support/com.acme.Studio")
 
     let linuxXDG = AppMetadata.preferencesDirectoryPath(
       identifier: "com.acme.Studio",

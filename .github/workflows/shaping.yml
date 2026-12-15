@@ -6,6 +6,9 @@ on:
 permissions:
   contents: read
 
+env:
+  SERENA_DISABLE_BUNDLED_DEPS: "1"
+
 jobs:
   inputs:
     runs-on: ubuntu-latest

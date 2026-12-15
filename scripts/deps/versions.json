@@ -1,0 +1,30 @@
+{
+  "versions": {
+    "SDL3": "3.4.22",
+    "AccessKit": "0.23.2",
+    "WGPU": "29.0.1.1",
+    "webgpu-headers": "673658bc2bd70ec39fc55ebe6bb0173cf6d0a603",
+    "rust": "58cf8f9c35b355199727627d07ae34a4e2846d67",
+    "objc2-0.5": "4fc083f1c6d6784577e38b0ee8dbd344481e2fd2",
+    "objc2-0.6": "8852b424193ca41602281b3d7540d7c8ed51e49a"
+  },
+  "sha256": {
+    "libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz": "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427",
+    "AccessKit/accesskit-c/releases/download/0.23.2/accesskit-c-0.23.2.zip": "c7fa84f8f34fca909f662375737a54f98b17cf9eae51fffd94ab3d9f662e3681",
+    "AccessKit/accesskit-c/contents/Cargo.lock?ref=0.23.2": "e1b09ccedaca800c7a3e418005b012e38b0f31a071a80c021e32137965b68500",
+    "gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-macos-aarch64-release.zip": "a5797a37b1adf720bcd5dcffb291edbbd5b7b14be0a3874c28e6393a655a7a3e",
+    "gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-macos-x86_64-release.zip": "8e2f7378548ddd0e2cf21e7d864dda46e953f0af724855a33778b85ead206d41",
+    "gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip": "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a",
+    "gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-aarch64-release.zip": "015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a",
+    "gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-windows-x86_64-msvc-release.zip": "7e67d7445c42aeb85e30f88930fd8d7d83ee769e3390aeb1ada75ebf3cf78132",
+    "gfx-rs/wgpu-native/contents/Cargo.lock?ref=v29.0.1.1": "9f780c3e7e792c19ae22e708cf899eb177b5696c9ab61215c6ae235adcecbdb0",
+    "gfx-rs/wgpu-native/contents/LICENSE.MIT?ref=v29.0.1.1": "c7fea58d1cfe49634cd92e54fc10a9d871f4b275321a4cd8c09e449122caaeb4",
+    "gfx-rs/wgpu-native/contents/LICENSE.APACHE?ref=v29.0.1.1": "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9",
+    "webgpu-native/webgpu-headers/contents/LICENSE?ref=673658bc2bd70ec39fc55ebe6bb0173cf6d0a603": "17420d366df90c474bd70ad474694956cdb7fc64be70387a49a45458c4152d22",
+    "rust-lang/rust/contents/COPYRIGHT?ref=58cf8f9c35b355199727627d07ae34a4e2846d67": "172020dbfd5b53a226dfde77616190a48dcff519b0bc0e6deb91a8450782c4af",
+    "rust-lang/rust/contents/LICENSE-MIT?ref=58cf8f9c35b355199727627d07ae34a4e2846d67": "b71bd43a069ca0641a9ecfe585ca7b3c53b5cc1608f8b68321168698e28b5ea1",
+    "rust-lang/rust/contents/LICENSE-APACHE?ref=58cf8f9c35b355199727627d07ae34a4e2846d67": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+    "madsmtm/objc2/contents/LICENSE.txt?ref=4fc083f1c6d6784577e38b0ee8dbd344481e2fd2": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5",
+    "madsmtm/objc2/contents/LICENSE.md?ref=8852b424193ca41602281b3d7540d7c8ed51e49a": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+  }
+}
