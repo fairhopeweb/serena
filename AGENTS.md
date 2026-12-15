@@ -72,7 +72,7 @@ Serena is pre-1.0 and has no compatibility obligations. Prefer clean architectur
    Keep Apple types out of public and package signatures. Guard Apple frameworks in `SerenaMetal`
    (Metal, QuartzCore, CoreGraphics), `SerenaMacWindow` (AppKit, QuartzCore), `SerenaMacShell`
    (AppKit, Carbon, Security, UniformTypeIdentifiers, UserNotifications), and opt-in
-   `SerenaMacWebView` (AppKit, WebKit). `ImportPolicyAuditTests` enforces import boundaries in
+   `SerenaMacWebView` (AppKit, WebKit, Network). `ImportPolicyAuditTests` enforces import boundaries in
    `Sources/` and `Examples/`. No Objective-C sources, UIKit, CoreText, CoreAnimation, Combine,
    SwiftUI, ObjectiveC, AVFoundation, CoreMedia, or CoreVideo imports.
 2. **Strict memory safety**: Every target builds with `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`. Isolate all `unsafe` pointers and C FFI calls inside small leaf types marked `@safe` (and audit Linux Glibc/Musl `UnnecessaryUnsafe` parity).

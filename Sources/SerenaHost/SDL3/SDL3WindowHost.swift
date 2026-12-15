@@ -188,6 +188,9 @@ extension SDL3WindowHost {
   }
 
   package func pollEvents() -> [HostEvent] {
+    #if os(Linux)
+      NativeEventLoopIntegration.shared.pump(timeoutMilliseconds: 0)
+    #endif
     guard let lease = beginEventPump() else { return [] }
     defer { endEventPump() }
     sdlClipboard.flushPendingWritesOnMainThread(driver: lease.driver)
@@ -252,7 +255,12 @@ extension SDL3WindowHost {
     return finalizeEventBatch(decodedEvents: decodedEvents, lease: lease)
   }
 
-  package func waitEvents(timeoutMilliseconds: Int32) -> [HostEvent] {
+  package func waitEvents(timeoutMilliseconds wait: Int32) -> [HostEvent] {
+    #if os(Linux)
+      let timeoutMilliseconds = NativeEventLoopIntegration.shared.pump(timeoutMilliseconds: wait)
+    #else
+      let timeoutMilliseconds = wait
+    #endif
     guard let lease = beginEventPump() else { return [] }
     defer { endEventPump() }
     sdlClipboard.flushPendingWritesOnMainThread(driver: lease.driver)

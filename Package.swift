@@ -80,6 +80,7 @@ let package = Package(
   ],
   traits: [
     .default(enabledTraits: defaultTraits),
+    .trait(name: "WebKitPrivateSPI", description: "Use private WebKit configuration on macOS."),
     .trait(
       name: "SerenaMetal",
       description:
@@ -114,7 +115,6 @@ let package = Package(
   ],
   targets: [
     // MARK: - Core and layout
-
     .target(name: "CSerenaAlloc", publicHeadersPath: "include"),
     module(
       "SerenaCore",
@@ -134,7 +134,6 @@ let package = Package(
     module("SerenaMotion", ["SerenaCore", "SerenaLayout"]),
 
     // MARK: - Rendering, text, and images
-
     module("SerenaRender", ["SerenaCore"]),
     module("SerenaRef", ["SerenaCore", "SerenaRender"]),
     module(
@@ -197,7 +196,6 @@ let package = Package(
     ),
 
     // MARK: - Accessibility, editing, and desktop hosts
-
     .target(name: "CAccessKit", publicHeadersPath: "include"),
     .target(
       name: "CSerenaAccessKitBridge",
@@ -269,7 +267,7 @@ let package = Package(
     module(
       "SerenaMacWebView",
       ["SerenaCore", "SerenaLayout", "SerenaHostSPI", macOS("SerenaMacWindow")],
-      linkerSettings: frameworks(["AppKit", "WebKit"], on: .macOS)
+      linkerSettings: frameworks(["AppKit", "WebKit", "Network"], on: .macOS)
     ),
     module(
       "SerenaHost",
@@ -284,7 +282,6 @@ let package = Package(
     ),
 
     // MARK: - View composition and optional UI libraries
-
     .target(name: "CSerenaSymbols", exclude: ["data"], publicHeadersPath: "include"),
     module("SerenaSymbols", ["CSerenaSymbols"]),
     module(
@@ -306,11 +303,16 @@ let package = Package(
       linkerSettings: libraries(["comdlg32", "shell32"], on: .windows)
     ),
     module("SerenaI18n", ["SerenaCore", "SerenaLayout", "SerenaUI"]),
+    .target(
+      name: "CSerenaWebView",
+      linkerSettings: libraries(["dl"], on: .linux) + libraries(["ole32", "user32"], on: .windows)
+    ),
     module(
       "SerenaWebView",
       [
         "SerenaCore", "SerenaLayout", "SerenaRuntime", "SerenaA11y", "SerenaHostSPI",
-        "SerenaUI", macOS("SerenaMacWebView"),
+        "SerenaUI", "SerenaRender", macOS("SerenaMacWebView"),
+        .target(name: "CSerenaWebView", condition: .when(platforms: [.linux, .windows])),
       ]
     ),
     module("SerenaMermaid", ["SerenaCore", "SerenaUI"]),
@@ -322,7 +324,6 @@ let package = Package(
     ),
 
     // MARK: - Testing, inspection, and tooling
-
     module(
       "SerenaTesting",
       [
@@ -357,7 +358,6 @@ let package = Package(
     module("SerenaPerf", ["CSerenaAlloc", "SerenaCore", argumentParser, logging]),
 
     // MARK: - Umbrella, executables, and plugin
-
     module("Serena", ["SerenaCore", "SerenaUI", "SerenaDesktop"]),
     .executableTarget(
       name: "serena-metallib",
@@ -398,7 +398,6 @@ let package = Package(
     ),
 
     // MARK: - Swift Testing suites
-
     tests("SerenaCoreTests", ["SerenaCore", configuration, logging]),
     tests("SerenaMotionTests", ["SerenaMotion", "SerenaLayout", "SerenaCore"]),
     tests("SerenaLayoutTests", ["SerenaLayout", "SerenaCore"]),
@@ -503,7 +502,6 @@ let package = Package(
     ),
 
     // MARK: - Architecture and endurance probes
-
     .target(
       name: "SerenaEndurance",
       dependencies: [
@@ -520,7 +518,7 @@ let package = Package(
         "SerenaA11y", "SerenaMotion", "SerenaRender", "SerenaGPU", "SerenaRuntime",
         "SerenaEndurance", "SerenaText", "SerenaImage", "SerenaHost", "SerenaHostSPI",
         "SerenaTesting", macOS("SerenaMacWebView"), macOS("SerenaMacWindow"),
-        macOS("SerenaMacShell"),
+        macOS("SerenaMacShell"), nioCore, nioPosix,
       ]
     ),
   ]

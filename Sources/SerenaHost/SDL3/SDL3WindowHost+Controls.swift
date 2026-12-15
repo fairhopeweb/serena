@@ -406,6 +406,9 @@ extension SDL3WindowHost {
   }
 
   internal static func performTeardown(_ resources: TeardownResources) {
+    #if os(Linux)
+      NativeEventLoopIntegration.shared.prepareWindowClose()
+    #endif
     resources.liveResizeWatcher?.uninstall(from: resources.driver)
     resources.hitTestRegistration.uninstall(from: resources.window, driver: resources.driver)
     resources.macScrollBridge?.uninstall()

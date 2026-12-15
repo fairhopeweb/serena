@@ -1,9 +1,10 @@
 import SerenaCore
 import SerenaHostSPI
 import SerenaLayout
-import SerenaWebView
 import Synchronization
 import Testing
+
+@testable import SerenaWebView
 
 @Suite("NativeSurfaceDriver & Cross-Platform WebViewDriver")
 struct NativeSurfaceAndWebViewTests {
@@ -326,6 +327,28 @@ struct WebViewDriverBackendTests {
     }
     driver.evaluateJavaScript("console.log('ignored')", in: handle)
     #expect(driver.evaluatedScripts(for: handle).isEmpty)
+  }
+
+  @Test("Native browsers distinguish frame navigations and reject unsupported response policies")
+  func nativeBrowserPolicies() throws {
+    let delegates = WebViewDelegates(
+      decideNavigation: { $0.isMainFrame ? .allow : .cancel },
+      decideNavigationResponse: { _ in .cancel }
+    )
+    let configuration = WebViewConfiguration(delegates: delegates)
+    let callbacks = NativeBrowserCallbacks(configuration: configuration, wake: nil)
+    #expect(callbacks.allows("https://example.org/", isMainFrame: true))
+    #expect(!callbacks.allows("https://example.org/", isMainFrame: false))
+    #expect(!WebViewDelegates.default.hasCustomResponsePolicy)
+    let drivers: [any NativeBrowserDriver] = [LinuxWebKitGTKDriver(), Win32WebViewDriver()]
+    for driver in drivers {
+      #expect(
+        throws: NativeSurfaceError.unavailable(
+          "The browser cannot enforce a custom navigation response policy")
+      ) {
+        _ = try driver.createWebView(parentWindow: nil, configuration: configuration, wake: nil)
+      }
+    }
   }
 
   @Test("LinuxWebKitGTKDriver & Win32WebViewDriver probe cleanly and return crisp errors")

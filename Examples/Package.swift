@@ -96,10 +96,19 @@ let package = Package(
   ],
   targets: apps.map { appTarget($0.1) } + appTests + [
     .testTarget(
+      name: "SerenaBrowserTests",
+      dependencies: [
+        .product(name: "Serena", package: "serena"),
+        .product(name: "SerenaWebView", package: "serena"),
+        .product(name: "SerenaTesting", package: "serena"),
+      ],
+      swiftSettings: strictSettings
+    ),
+    .testTarget(
       name: "SerenaConsumerTests",
       dependencies: [.product(name: "Serena", package: "serena")],
       swiftSettings: strictSettings
-    )
+    ),
   ],
   swiftLanguageModes: [.v6]
 )

@@ -8,6 +8,7 @@ private import Synchronization
 private enum WebViewLifecycle: StateMachine {
   enum State: Sendable {
     case creating(WebViewContent)
+    case compilingRules(WebViewSurface.Resource, Attempt, pendingContent: WebViewContent)
     case initialLoad
     case failed(NativeSurfaceError)
     case ready(WebViewSurface.Resource, NativeSurfaceError?)
@@ -23,6 +24,8 @@ private enum WebViewLifecycle: StateMachine {
   }
 
   enum Event: Sendable {
+    case beginRules(WebViewSurface.Resource)
+    case compiled(Attempt, Bool)
     case beginInitialLoad
     case created(WebViewSurface.Resource, NativeSurfaceError?)
     case failed(NativeSurfaceError)
@@ -32,6 +35,7 @@ private enum WebViewLifecycle: StateMachine {
   }
 
   enum Effect: Sendable {
+    case compile(Attempt)
     case initialLoad(WebViewContent)
     case publish
     case navigation(WebViewSurface.Navigation)
@@ -45,6 +49,21 @@ private enum WebViewLifecycle: StateMachine {
     case (.creating, .request(let content)):
       state = .creating(content)
       return .one(.navigation(.coalesced))
+    case (.creating(let content), .beginRules(let resource)):
+      let attempt = sequence.next()
+      state = .compilingRules(resource, attempt, pendingContent: content)
+      return .one(.compile(attempt))
+    case (.compilingRules(let resource, let active, _), .request(let content)):
+      state = .compilingRules(resource, active, pendingContent: content)
+      return .one(.navigation(.coalesced))
+    case (.compilingRules(let resource, let active, let content), .compiled(let attempt, let ok))
+    where active == attempt:
+      guard ok else {
+        state = .failed(.ruleCompilationFailed)
+        return .one(.release(resource))
+      }
+      state = .initialLoad
+      return .one(.initialLoad(content))
     case (.creating(let content), .beginInitialLoad):
       state = .initialLoad
       return .one(.initialLoad(content))
@@ -59,6 +78,9 @@ private enum WebViewLifecycle: StateMachine {
     case (.loading(let resource, let active), .loaded(let attempt, let error))
     where active == attempt:
       state = .ready(resource, error)
+    case (.compilingRules(let resource, _, _), .retire):
+      state = .retired
+      return .one(.release(resource))
     case (_, .retire):
       let resource = state.resource
       state = .retired
@@ -118,9 +140,22 @@ internal final class WebViewSurface: NativeSurfaceDriver {
     self.lifecycle = Mutex(StateMachineRunner(initialState: .creating(initialContent)))
   }
 
+  init(
+    id: NativeSurfaceID, adopting resource: Resource, configuration: WebViewConfiguration,
+    parentWindow: NativeSurfaceHandle?
+  ) {
+    self.id = id
+    self.driver = resource.driver
+    self.configuration = configuration
+    self.parentWindow = parentWindow
+    self.lifecycle = Mutex(StateMachineRunner(initialState: .ready(resource, nil)))
+  }
+
   var backendName: String { driver.backendName }
   var isAvailable: Bool { driver.isAvailable }
-  var requiresThread0: Bool { backendName == "macos-wkwebview" }
+  var requiresThread0: Bool {
+    backendName == "macos-wkwebview" || driver is any NativeBrowserDriver
+  }
   var resource: Resource? { lifecycle.withLock { $0.state.resource } }
 
   var settledResource: Resource? {
@@ -142,20 +177,59 @@ internal final class WebViewSurface: NativeSurfaceDriver {
 
   @discardableResult
   func create(
-    reconciler: NativeSurfaceReconciler?, wake: @escaping @Sendable () -> Void
+    reconciler: NativeSurfaceReconciler?, wake: @escaping @Sendable () -> Void,
+    popup: (@Sendable (EmbeddedSurfaceHandle, WebViewNavigationRequest) -> Void)? = nil
   ) -> Bool {
     guard case .creating = lifecycle.withLock({ $0.state }) else { return false }
     let handle: EmbeddedSurfaceHandle
     do {
-      handle = try driver.createWebView(
-        parentWindow: parentWindow, configuration: configuration, wake: wake
-      )
+      try configuration.validate(for: driver.capabilities)
+      if let browser = driver as? any NativeBrowserDriver {
+        handle = try browser.createEmbedded(
+          descriptor: reconciler?.parentDescriptor, parentWindow: parentWindow,
+          configuration: configuration, wake: wake
+        )
+      } else {
+        handle = try driver.createWebView(
+          parentWindow: parentWindow, configuration: configuration, wake: wake
+        )
+      }
     } catch {
       return publish(.failed(error))
     }
     guard handle.isValid else { return publish(.failed(.invalidHandle)) }
     let resource = Resource(driver: driver, handle: handle)
-    let initial = lifecycle.withLock { $0.send(.beginInitialLoad) }
+    if let popup { driver.installPopupHandler(in: handle, handler: popup) }
+    if let rules = configuration.contentRuleList {
+      let effects = lifecycle.withLock { $0.send(.beginRules(resource)) }
+      guard case .one(.compile(let attempt)) = effects else { return false }
+      // The window owns the pending resource during compilation. It is not yet renderable.
+      reconciler?.bind(id: id, driver: self, handle: handle)
+      guard case .compilingRules = lifecycle.withLock({ $0.state }) else {
+        reconciler?.unbind(id: id)
+        return false
+      }
+      driver.compileRules(rules, in: handle) { [weak self, weak resource, weak reconciler] ok in
+        guard let self, let resource else { return }
+        let initial = self.lifecycle.withLock { $0.send(.compiled(attempt, ok)) }
+        if case .one(.release) = initial {
+          reconciler?.unbind(id: self.id)
+          wake()
+        } else if self.finishCreation(initial, resource: resource, reconciler: reconciler) {
+          wake()
+        }
+      }
+      return false
+    }
+    let effects = lifecycle.withLock { $0.send(.beginInitialLoad) }
+    return finishCreation(effects, resource: resource, reconciler: reconciler)
+  }
+
+  private func finishCreation(
+    _ initial: Effects<WebViewLifecycle.Effect>, resource: Resource,
+    reconciler: NativeSurfaceReconciler?
+  ) -> Bool {
+    let handle = resource.handle
     guard case .one(.initialLoad(let content)) = initial else { return false }
     let error = resource.load(content)
     guard case .initialLoad = lifecycle.withLock({ $0.state }) else { return false }

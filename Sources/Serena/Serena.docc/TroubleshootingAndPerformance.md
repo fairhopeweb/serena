@@ -120,10 +120,23 @@ Portal access alone doesn't provide the commands.
   `org.a11y.Bus` is available on the session bus and accessibility is enabled. Capturing a
   semantic tree doesn't verify native delivery.
 
-Installing helpers won't enable native menus, system tray items, or global shortcuts. The
-Linux drivers don't support them. `SerenaWebView` probes `libwebkitgtk-6.0.so.4` and
-`libwebkit2gtk-4.1.so.0` and their unversioned `.so` names, but creating an embedded surface
-fails with `.unavailable` even when the probe succeeds.
+Linux drivers have no native menus, system tray items or global shortcuts.
+
+### Embedded browser windows
+
+Add the optional `SerenaWebView` product and import its module. On Linux, call
+`WebView.installPlatformIntegration()` in your app initializer before opening a window.
+This lets SDL and WebKitGTK share the Wayland connection. SDL owns the event loop.
+
+- Wayland needs WebKitGTK 4.1 and a compositor with subsurfaces. X11 can use WebKitGTK 4.1
+  or 6.0. The driver loads the system libraries at runtime.
+- Windows needs the Microsoft Edge WebView2 runtime and a matching `WebView2Loader.dll`
+  next to the executable.
+- Check driver capabilities before choosing scripts, data stores and file permissions.
+  WebKitGTK and WebView2 reject unsupported isolation requests. A privileged handler
+  cannot fall back to the page world.
+- On macOS, supply a read directory for local documents. Content rules compile before
+  the first navigation. Keep the `WebKitPrivateSPI` trait disabled for App Store builds.
 
 ### Linux: fonts, recordings, and example data
 

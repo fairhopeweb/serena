@@ -357,6 +357,32 @@ extension DesktopWindowLoop {
     return (appState, isHardware)
   }
 
+  /// SDL window properties are borrowed on Thread 0 even for software-rendered windows.
+  /// A Cocoa window already has its parent handle and needs no Metal layer for embedding.
+  internal static func surfaceHost(
+    for host: any LiveWindowHost, session: SessionState
+  ) -> NativeSurfaceReconciler {
+    let descriptor: NativeSurfaceDescriptor?
+    #if os(Linux) || os(Windows)
+      switch host.videoDriverName {
+      case "x11", "wayland", "windows":
+        descriptor = extractNativeSurfaceOrNil(window: host)
+      default:
+        descriptor = nil
+      }
+    #else
+      descriptor = nil
+    #endif
+    return NativeSurfaceReconciler(
+      wakeHandle: session.activeWakeProxy, parentDescriptor: descriptor)
+  }
+
+  internal static func swapchainSurface(
+    _ host: any LiveWindowHost, _ reconciler: NativeSurfaceReconciler
+  ) -> NativeSurfaceDescriptor? {
+    reconciler.parentDescriptor ?? extractNativeSurfaceOrNil(window: host)
+  }
+
   internal static func bootstrapWindow(
     context: DesktopWindowContext,
     surfaceDescriptor: NativeSurfaceDescriptor?,

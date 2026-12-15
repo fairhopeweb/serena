@@ -222,6 +222,27 @@ struct NativeSurfaceUITests {
     #expect(host.nativeSurfacePlacements.isEmpty)
   }
 
+  @Test("Child surfaces retain a typed display and window pair only while the host is alive")
+  func typedWindowParent() {
+    let display = NativeSurfaceHandle(bitPattern: 31)
+    let window = NativeSurfaceHandle(bitPattern: 32)
+    let x11 = NativeSurfaceDescriptor.xlib(display: display, window: 32)
+    let xHost = NativeSurfaceReconciler(parentDescriptor: x11)
+    #expect(xHost.parentDescriptor == x11)
+    #expect(xHost.parentWindow == nil)
+    xHost.destroyAll()
+    #expect(xHost.parentDescriptor == nil)
+    for parent in [
+      NativeSurfaceDescriptor.win32(hinstance: display, hwnd: window),
+      .wayland(display: display, surface: window),
+    ] {
+      let host = NativeSurfaceReconciler(parentDescriptor: parent)
+      #expect(host.parentWindow == window)
+      host.destroyAll()
+      #expect(host.parentWindow == nil)
+    }
+  }
+
   @Test("NativeSurfaceReconciler diffs placements in O(surfaces) and destroys all on teardown")
   func reconcilerDiffsAndDestroysAll() throws {
     let driver = MockCustomSurfaceDriver()

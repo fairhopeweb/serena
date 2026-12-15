@@ -2,6 +2,7 @@
   internal import AppKit
   internal import SerenaCore
   internal import SerenaHostSPI
+  internal import SerenaLayout
   private import SerenaMacWindow
   private import Synchronization
   internal import WebKit
@@ -12,7 +13,10 @@
   internal final class MacWebViewDelegateProxy: NSObject, WKNavigationDelegate,
     WKScriptMessageHandler
   {
-    private weak var surface: MacWebViewSurface?
+    weak var surface: MacWebViewSurface?
+
+    var downloads: [ObjectIdentifier: WebViewDownload] = [:]
+    var decisions: [ObjectIdentifier: @MainActor () -> Void] = [:]
 
     init(surface: MacWebViewSurface) {
       self.surface = surface
@@ -21,6 +25,10 @@
 
     func detach() {
       surface = nil
+      for cancel in decisions.values { cancel() }
+      decisions.removeAll()
+      for download in downloads.values { download.cancel() }
+      downloads.removeAll()
     }
 
     func userContentController(
@@ -43,6 +51,19 @@
       }
       let isMain =
         (navigationAction.targetFrame == nil || navigationAction.targetFrame?.isMainFrame == true)
+      guard let request = navigationAction.portable else { return decisionHandler(.cancel) }
+      let decision = surface.configuration.delegates.decideNavigation(request)
+      if decision == .cancel { return decisionHandler(.cancel) }
+      if decision == .openExternal {
+        if request.isLinkActivated, OpenURLValidator.validate(request.url.absoluteString) != nil {
+          if let open = surface.configuration.delegates.onOpenExternal {
+            open(request.url)
+          } else if (try? WebViewHostValidator.validateURL(request.url.absoluteString)) != nil {
+            NSWorkspace.shared.open(request.url)
+          }
+        }
+        return decisionHandler(.cancel)
+      }
       let allowed = surface.isNavigationAllowed(
         url: navigationAction.request.url,
         isMainFrame: isMain,
@@ -55,7 +76,7 @@
           : "Subframe navigation blocked by scheme policy"
         surface.syncNavigationState(from: webView, error: message, setError: true, notifyWake: true)
       }
-      decisionHandler(allowed ? .allow : .cancel)
+      decisionHandler(allowed ? (decision == .download ? .download : .allow) : .cancel)
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation _: WKNavigation!) {
@@ -108,6 +129,23 @@
 
   extension MacWebViewSurface {
     @MainActor
+    internal func observeNavigation(_ view: WKWebView, resources: UIResources) {
+      let changed: @Sendable () -> Void = { [weak self] in
+        MacThread0Trampoline.performOnMainThread {
+          guard let self, let view = self.uiBox.resources?.webView else { return }
+          self.syncNavigationState(from: view, error: nil, setError: false, notifyWake: true)
+        }
+      }
+      resources.observations = [
+        view.observe(\.estimatedProgress) { _, _ in changed() },
+        view.observe(\.title) { _, _ in changed() },
+        view.observe(\.url) { _, _ in changed() },
+        view.observe(\.isLoading) { _, _ in changed() },
+        view.observe(\.underPageBackgroundColor) { _, _ in changed() },
+      ]
+    }
+
+    @MainActor
     internal func syncNavigationState(
       from webView: WKWebView,
       error: String?,
@@ -119,12 +157,23 @@
       let canGoForward = webView.canGoForward
       let currentURL = webView.url?.absoluteString
       let title = webView.title ?? ""
+      let progress = webView.estimatedProgress
+      let zoom = webView.pageZoom
+      let color = webView.underPageBackgroundColor.usingColorSpace(.sRGB).map {
+        Color.srgb(
+          red: Float($0.redComponent), green: Float($0.greenComponent),
+          blue: Float($0.blueComponent), alpha: Float($0.alphaComponent)
+        )
+      }
       let wakeToFire: (@Sendable () -> Void)? = state.withLock { current in
         current.navigation.isLoading = isLoading
         current.navigation.canGoBack = canGoBack
         current.navigation.canGoForward = canGoForward
         current.navigation.currentURL = currentURL
         current.navigation.title = title
+        current.navigation.estimatedProgress = progress
+        current.navigation.pageZoom = zoom
+        current.navigation.underPageBackgroundColor = color
         if setError {
           current.navigation.lastError = error
         }
@@ -153,6 +202,7 @@
       wakeToFire?()
     }
 
+    @MainActor
     internal func isNavigationAllowed(
       url: URL?,
       isMainFrame: Bool,
@@ -160,6 +210,10 @@
     ) -> Bool {
       guard let url, let rawScheme = url.scheme else { return false }
       let scheme = rawScheme.lowercasedASCII()
+      if scheme == "file" {
+        guard let scope = uiBox.resources?.fileScope else { return false }
+        return (try? scope.validate(url)) != nil
+      }
       if scheme == "about" {
         let abs = url.absoluteString.lowercasedASCII()
         if isMainFrame {
@@ -200,7 +254,7 @@
 
     internal func captureSnapshot(
       maxWidth: Int,
-      maxHeight: Int
+      maxHeight: Int, rect: LayoutRect? = nil
     ) async -> NativeSurfaceSnapshot? {
       let capW = Self.clampedDimension(maxWidth)
       let capH = Self.clampedDimension(maxHeight)
@@ -242,7 +296,15 @@
               gate.finish(nil)
               return
             }
-            let bounds = webView.bounds
+            var bounds = webView.bounds
+            if let rect {
+              bounds = bounds.intersection(
+                CGRect(
+                  x: CGFloat(rect.x), y: CGFloat(rect.y),
+                  width: CGFloat(rect.width), height: CGFloat(rect.height)
+                )
+              )
+            }
             guard bounds.size.width >= 1.0, bounds.size.height >= 1.0 else {
               cleanup()
               gate.finish(nil)

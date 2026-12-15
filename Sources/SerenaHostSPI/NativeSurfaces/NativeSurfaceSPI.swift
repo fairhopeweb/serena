@@ -130,6 +130,7 @@ public enum NativeSurfaceError: Error, Sendable, Equatable, CustomStringConverti
   case invalidURL(String)
   case hostNotAllowed(String)
   case creationFailed(String)
+  case ruleCompilationFailed
   case snapshotFailed(String)
 
   public var description: String {
@@ -144,6 +145,8 @@ public enum NativeSurfaceError: Error, Sendable, Equatable, CustomStringConverti
       return "Navigation host '\(host)' is not permitted by allowedHosts"
     case .creationFailed(let detail):
       return "Native surface creation failed: \(detail)"
+    case .ruleCompilationFailed:
+      return "WebView content rule compilation failed"
     case .snapshotFailed(let detail):
       return "Native surface snapshot failed: \(detail)"
     }

@@ -29,7 +29,11 @@ those APIs. Check [Package.swift](Package.swift) for direct dependencies and pla
   the SwiftSyntax dependency.
 - Keep platform-specific Swift imports in `SerenaMetal` (Metal, QuartzCore, CoreGraphics),
   `SerenaMacWindow` (AppKit, QuartzCore), `SerenaMacShell` (desktop services), and
-  `SerenaMacWebView` (AppKit, WebKit, opt-in). Keep platform types out of shared signatures.
+  `SerenaMacWebView` (AppKit, WebKit, Network, opt-in). Keep platform types out of shared signatures.
+- The optional `SerenaWebView` product loads WebKitGTK and WebView2 through `CSerenaWebView`.
+  The desktop loop supplies a typed parent descriptor even on the software renderer. Linux
+  registers a bounded GTK pump and an optional shared Wayland display through `SerenaHostSPI`.
+  SDL owns the event loop. The host has no dependency on a browser library.
   Isolate C interop behind narrow Swift wrappers and guard portable `FoundationEssentials` imports.
 - Use structured tasks for background work. `SerenaCore` runs local `AsyncImage` reads and
   background font discovery on bounded Dispatch workers. Render submission requires a stable

@@ -1,18 +1,25 @@
 package import SerenaCore
 package import SerenaHostSPI
-private import SerenaLayout
-private import Synchronization
+package import SerenaLayout
+internal import Synchronization
+
+#if canImport(FoundationEssentials)
+  private import FoundationEssentials
+#else
+  private import Foundation
+#endif
 
 /// Deterministic, thread-safe in-memory `WebViewDriver` for headless tests, golden snapshots,
 /// and cross-platform CI without OS browser runtime dependencies.
 package final class HeadlessWebViewDriver: WebViewDriver {
-  private struct HistoryEntry: Sendable {
+  internal struct HistoryEntry: Sendable {
     var url: String?
     var title: String
     var contentHash: UInt64
+    var scope: WebViewFileScope?
   }
 
-  private struct SurfaceRecord: Sendable {
+  internal struct SurfaceRecord: Sendable {
     var parentWindow: NativeSurfaceHandle?
     var configuration: WebViewConfiguration
     var wake: (@Sendable () -> Void)?
@@ -21,18 +28,24 @@ package final class HeadlessWebViewDriver: WebViewDriver {
     var historyIndex: Int = -1
     var lastError: String?
     var reloadCount: Int = 0
+    var rules: [HeadlessContentRule]?
+    var pageZoom: Double = 1
+    var insets = EdgeInsets()
+    var drawsBackground = true
+    var worldValues: [WebViewContentWorld: [String: WebViewJSValue]] = [:]
+    var popup: (@Sendable (EmbeddedSurfaceHandle, WebViewNavigationRequest) -> Void)?
     var evaluatedScripts: [String] = []
     var messages: [WebViewScriptMessage] = []
   }
 
-  private struct State: Sendable {
+  internal struct State: Sendable {
     var nextRawHandle: UInt64 = 1
     var surfaces: [EmbeddedSurfaceHandle: SurfaceRecord] = [:]
   }
 
   private static let maxQueuedMessages = 64
 
-  private let state = Mutex(State())
+  internal let state = Mutex(State())
 
   package init() {}
 
@@ -74,7 +87,8 @@ package final class HeadlessWebViewDriver: WebViewDriver {
     configuration: WebViewConfiguration,
     wake: (@Sendable () -> Void)?
   ) throws(NativeSurfaceError) -> EmbeddedSurfaceHandle {
-    state.withLock { current in
+    try configuration.validate(for: capabilities)
+    return state.withLock { current in
       let raw = current.nextRawHandle
       current.nextRawHandle &+= 1
       if current.nextRawHandle == 0 {
@@ -104,15 +118,30 @@ package final class HeadlessWebViewDriver: WebViewDriver {
     _ content: WebViewContent,
     in handle: EmbeddedSurfaceHandle
   ) throws(NativeSurfaceError) {
-    let config: WebViewConfiguration = try state.withLock { current throws(NativeSurfaceError) in
+    let record: SurfaceRecord = try state.withLock { current throws(NativeSurfaceError) in
       guard let record = current.surfaces[handle] else {
         throw .invalidHandle
       }
-      return record.configuration
+      guard record.configuration.contentRuleList == nil || record.rules != nil else {
+        throw .ruleCompilationFailed
+      }
+      return record
     }
+    let config = record.configuration
     let entry: HistoryEntry
-    do {
-      entry = try Self.resolveContentEntry(content, configuration: config)
+    do throws(NativeSurfaceError) {
+      let canonical = try content.validated(for: config)
+      if case .url(let url) = canonical, let rules = record.rules,
+        HeadlessContentRule.blocks(url, rules: rules)
+      {
+        throw .invalidURL("Navigation blocked by content rules")
+      }
+      entry = try Self.resolveContentEntry(canonical)
+      if let string = entry.url, let url = URL(string: string),
+        config.delegates.decideNavigation(.init(url: url)) != .allow
+      {
+        throw NativeSurfaceError.invalidURL("Navigation cancelled by delegate")
+      }
     } catch let err {
       state.withLock { current in
         current.surfaces[handle]?.lastError = err.description
@@ -126,6 +155,7 @@ package final class HeadlessWebViewDriver: WebViewDriver {
       if record.historyIndex + 1 < record.history.count {
         record.history.removeSubrange((record.historyIndex + 1)..<record.history.count)
       }
+      record.worldValues.removeAll()
       record.history.append(entry)
       record.historyIndex = record.history.count - 1
       record.lastError = nil
@@ -136,6 +166,7 @@ package final class HeadlessWebViewDriver: WebViewDriver {
   package func goBack(in handle: EmbeddedSurfaceHandle) {
     state.withLock { current in
       guard var record = current.surfaces[handle], record.historyIndex > 0 else { return }
+      record.worldValues.removeAll()
       record.historyIndex -= 1
       record.lastError = nil
       current.surfaces[handle] = record
@@ -150,6 +181,7 @@ package final class HeadlessWebViewDriver: WebViewDriver {
       else {
         return
       }
+      record.worldValues.removeAll()
       record.historyIndex += 1
       record.lastError = nil
       current.surfaces[handle] = record
@@ -159,6 +191,7 @@ package final class HeadlessWebViewDriver: WebViewDriver {
   package func reload(in handle: EmbeddedSurfaceHandle) {
     state.withLock { current in
       guard var record = current.surfaces[handle] else { return }
+      record.worldValues.removeAll()
       record.reloadCount += 1
       record.lastError = nil
       current.surfaces[handle] = record
@@ -189,7 +222,7 @@ package final class HeadlessWebViewDriver: WebViewDriver {
           isLoading: false,
           canGoBack: record.historyIndex > 0,
           canGoForward: record.historyIndex + 1 < record.history.count,
-          lastError: record.lastError
+          lastError: record.lastError, estimatedProgress: 1, pageZoom: record.pageZoom
         )
       }
       return WebViewNavigationState(lastError: record.lastError)
@@ -249,13 +282,14 @@ package final class HeadlessWebViewDriver: WebViewDriver {
     let info: (width: Int, height: Int, hash: UInt64)? = state.withLock { current in
       guard let record = current.surfaces[handle] else { return nil }
       let rect = record.lastPlacement?.rect ?? LayoutRect(x: 0, y: 0, width: 320, height: 240)
-      let baseW = max(Int(rect.width.rounded()), 1)
-      let baseH = max(Int(rect.height.rounded()), 1)
+      guard rect.width.isFinite, rect.height.isFinite else { return nil }
+      let baseW = max(Double(rect.width.rounded()), 1)
+      let baseH = max(Double(rect.height.rounded()), 1)
       let capW = (maxWidth > 0) ? min(maxWidth, 4_096) : 4_096
       let capH = (maxHeight > 0) ? min(maxHeight, 4_096) : 4_096
-      let scale = min(Double(capW) / Double(baseW), Double(capH) / Double(baseH), 1.0)
-      let w = min(capW, max(1, Int((Double(baseW) * scale).rounded())))
-      let h = min(capH, max(1, Int((Double(baseH) * scale).rounded())))
+      let scale = min(Double(capW) / baseW, Double(capH) / baseH, 1.0)
+      let w = min(capW, max(1, Int((baseW * scale).rounded())))
+      let h = min(capH, max(1, Int((baseH * scale).rounded())))
       let hash: UInt64
       if record.historyIndex >= 0 && record.historyIndex < record.history.count {
         hash = record.history[record.historyIndex].contentHash
@@ -278,29 +312,27 @@ package final class HeadlessWebViewDriver: WebViewDriver {
 
 extension HeadlessWebViewDriver {
   private static func resolveContentEntry(
-    _ content: WebViewContent,
-    configuration: WebViewConfiguration
+    _ content: WebViewContent
   ) throws(NativeSurfaceError) -> HistoryEntry {
     switch content {
-    case .url(let raw):
-      let valid = try WebViewHostValidator.validateURL(
-        raw, allowedHosts: configuration.allowedHosts
-      )
+    case .url(let valid):
       let title = WebViewHostValidator.extractHost(from: valid) ?? valid
       return HistoryEntry(url: valid, title: title, contentHash: fnv1a64("url:" + valid))
-    case .html(let html, let baseURL):
-      guard configuration.allowLocalHTML else {
-        throw .unavailable("Local HTML loading is disabled by WebViewConfiguration")
-      }
-      let validBase = try WebViewHostValidator.validateBaseURL(
-        baseURL, allowedHosts: configuration.allowedHosts
+    case .localFile(let url, let directory):
+      let html = (try? POSIXFileIO.readUTF8(at: url.path)) ?? ""
+      return HistoryEntry(
+        url: url.absoluteString, title: extractHTMLTitle(from: html), contentHash: fnv1a64(html),
+        scope: try WebViewFileScope(directory: directory)
       )
+    case .html(let html, let validBase, let root):
       let title = extractHTMLTitle(from: html)
       let hashInput = "html:" + (validBase ?? "about:blank") + "\n" + html
       return HistoryEntry(
         url: validBase ?? "about:blank",
         title: title,
-        contentHash: fnv1a64(hashInput)
+        contentHash: fnv1a64(hashInput),
+        scope: try root.map { url throws(NativeSurfaceError) in try WebViewFileScope(directory: url)
+        }
       )
     }
   }

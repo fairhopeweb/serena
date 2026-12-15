@@ -86,7 +86,8 @@ public struct WebView: View {
   private enum Source {
     case urlBinding(Binding<URL>)
     case urlStringBinding(Binding<String>)
-    case html(String, baseURL: String?)
+    case content(WebViewContent)
+    case controller(WebViewController)
   }
 
   package let configuration: WebViewConfiguration
@@ -134,6 +135,7 @@ public struct WebView: View {
   public init(
     html: String,
     baseURL: URL? = nil,
+    readAccessDirectory: URL? = nil,
     configuration: WebViewConfiguration = .init(),
     onNavigationChange: (@AppActor (WebViewNavigationState) -> Void)? = nil,
     onScriptMessage: (@AppActor (WebViewScriptMessage) -> Void)? = nil,
@@ -141,10 +143,32 @@ public struct WebView: View {
     line: UInt = #line,
     column: UInt = #column
   ) {
-    self.source = .html(html, baseURL: baseURL?.absoluteString)
+    self.source = .content(
+      .html(html, baseURL: baseURL?.absoluteString, readAccessDirectory: readAccessDirectory)
+    )
     self.configuration = configuration
     self.onNavigationChange = onNavigationChange
     self.onScriptMessage = onScriptMessage
+    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
+  }
+
+  /// Mounts a reusable controller, preserving its live page across disappearance.
+  @AppActor
+  public init(
+    controller: WebViewController, fileID: StaticString = #fileID,
+    line: UInt = #line, column: UInt = #column
+  ) {
+    self.source = .controller(controller)
+    self.configuration = controller.configuration
+    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
+  }
+
+  public init(
+    content: WebViewContent, configuration: WebViewConfiguration = .init(),
+    fileID: StaticString = #fileID, line: UInt = #line, column: UInt = #column
+  ) {
+    self.source = .content(content)
+    self.configuration = configuration
     self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
   }
 
@@ -171,9 +195,12 @@ public struct WebView: View {
     let navHandler = onNavigationChange
     let localScriptHandler = onScriptMessage
     let urlSync = makeURLSyncHandler()
+    let external: WebViewController?
+    if case .controller(let controller) = source { external = controller } else { external = nil }
     return NativeSurfaceView(
-      makeController: { WebViewController() },
-      syncAndDescribe: { controller, commitContext in
+      makeController: { WebViewMount() },
+      syncAndDescribe: { mount, commitContext in
+        let controller = mount.select(external, committing: commitContext != nil)
         if var ctx = commitContext {
           let driver = Self.resolveDriver(in: ctx)
           let combinedScriptHandler = Self.resolveCombinedScriptHandler(
@@ -198,7 +225,8 @@ public struct WebView: View {
         let fallbackURL: String? =
           switch desiredContent {
           case .url(let u): u
-          case .html(_, let base): base ?? "about:blank"
+          case .html(_, let base, _): base ?? "about:blank"
+          case .localFile(let url, _): url.absoluteString
           }
         let resolvedURL = nav.currentURL ?? fallbackURL
         let semanticLabel = nav.title.isEmpty ? (resolvedURL ?? "WebView") : nav.title
@@ -218,7 +246,7 @@ public struct WebView: View {
             return (activeDriver, controller.handle)
           },
           onPollEvents: { [weak controller] in controller?.pollEventsNow() },
-          onDisappear: { [weak controller] in controller?.dismantleIfNeeded() }
+          onDisappear: { [weak mount, weak controller] in mount?.disappear(controller) }
         )
       },
       provenance: provenance
@@ -261,8 +289,8 @@ extension WebView {
       return .url(binding.wrappedValue.absoluteString)
     case .urlStringBinding(let binding):
       return .url(binding.wrappedValue)
-    case .html(let html, let baseURL):
-      return .html(html, baseURL: baseURL)
+    case .content(let content): return content
+    case .controller(let controller): return controller.desiredContent
     }
   }
 
@@ -302,7 +330,7 @@ extension WebView {
           binding.wrappedValue = next
         }
       }
-    case .html:
+    case .content, .controller:
       return nil
     }
   }

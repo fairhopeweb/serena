@@ -161,6 +161,8 @@ internal struct SDL3NativeProcs: Sendable {
   let hideWindow: SerenaSDLProcHideWindow
   let getWindowFlags: SerenaSDLProcGetWindowFlags
   let getWindowProperties: SerenaSDLProcGetWindowProperties
+  let getGlobalProperties: SerenaSDLProcGetGlobalProperties
+  let setPointerProperty: SerenaSDLProcSetPointerProperty
   let getPointerProperty: SerenaSDLProcGetPointerProperty
   let getNumberProperty: SerenaSDLProcGetNumberProperty
   let getSystemTheme: SerenaSDLProcGetSystemTheme
@@ -220,6 +222,8 @@ internal struct SDL3NativeProcs: Sendable {
       hideWindow: window.hideWindow,
       getWindowFlags: window.getWindowFlags,
       getWindowProperties: window.getWindowProperties,
+      getGlobalProperties: window.getGlobalProperties,
+      setPointerProperty: window.setPointerProperty,
       getPointerProperty: window.getPointerProperty,
       getNumberProperty: window.getNumberProperty,
       getSystemTheme: window.getSystemTheme,
@@ -294,6 +298,8 @@ private struct SDL3WindowProcs: Sendable {
   let hideWindow: SerenaSDLProcHideWindow
   let getWindowFlags: SerenaSDLProcGetWindowFlags
   let getWindowProperties: SerenaSDLProcGetWindowProperties
+  let getGlobalProperties: SerenaSDLProcGetGlobalProperties
+  let setPointerProperty: SerenaSDLProcSetPointerProperty
   let getPointerProperty: SerenaSDLProcGetPointerProperty
   let getNumberProperty: SerenaSDLProcGetNumberProperty
   let getSystemTheme: SerenaSDLProcGetSystemTheme
@@ -350,6 +356,8 @@ extension SDL3NativeProcs {
       hideWindow: requireSym(box, "SDL_HideWindow"),
       getWindowFlags: requireSym(box, "SDL_GetWindowFlags"),
       getWindowProperties: requireSym(box, "SDL_GetWindowProperties"),
+      getGlobalProperties: requireSym(box, "SDL_GetGlobalProperties"),
+      setPointerProperty: requireSym(box, "SDL_SetPointerProperty"),
       getPointerProperty: requireSym(box, "SDL_GetPointerProperty"),
       getNumberProperty: requireSym(box, "SDL_GetNumberProperty"),
       getSystemTheme: requireSym(box, "SDL_GetSystemTheme")

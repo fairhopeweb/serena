@@ -40,7 +40,7 @@ struct ImportPolicyAuditTests {
     "SerenaMacShell": [
       "AppKit", "Carbon", "Security", "UniformTypeIdentifiers", "UserNotifications",
     ],
-    "SerenaMacWebView": ["AppKit", "WebKit"],
+    "SerenaMacWebView": ["AppKit", "WebKit", "Network"],
   ]
 
   private static let cStdlibModules: Set<String> = [
@@ -48,7 +48,7 @@ struct ImportPolicyAuditTests {
   ]
 
   private static let restrictedAppleModules: Set<String> = [
-    "AppKit", "Metal", "QuartzCore", "CoreGraphics", "WebKit",
+    "AppKit", "Metal", "QuartzCore", "CoreGraphics", "WebKit", "Network",
     "Carbon", "Security", "UniformTypeIdentifiers", "UserNotifications",
   ]
 
@@ -93,7 +93,7 @@ struct ImportPolicyAuditTests {
 
   private static let cLeaves: Set<Substring> = [
     "CAccessKit", "CSDL3", "CWebGPU", "CSerenaAccessKitBridge", "CSerenaAlloc", "CSerenaFonts",
-    "CSerenaSDL3Bridge", "CSerenaSymbols", "CSerenaWGPUBridge",
+    "CSerenaSDL3Bridge", "CSerenaSymbols", "CSerenaWebView", "CSerenaWGPUBridge",
   ]
 
   private static let resourceExtensions: Set<String> = [

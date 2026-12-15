@@ -1,4 +1,11 @@
-package import SerenaCore
+public import SerenaCore
+package import SerenaLayout
+
+#if canImport(FoundationEssentials)
+  public import FoundationEssentials
+#else
+  public import Foundation
+#endif
 
 /// Configuration applied when creating an embedded `WebView` native surface.
 public struct WebViewConfiguration: Sendable, Equatable, Hashable {
@@ -7,26 +14,66 @@ public struct WebViewConfiguration: Sendable, Equatable, Hashable {
   public var allowedHosts: [String]
   public var scriptMessageNames: [String]
   public var allowLocalHTML: Bool
+  public var dataStore: WebViewDataStore
+  public var contentRuleList: String?
+  /// Removes peer-connection APIs at document start in every frame. Without WebKitPrivateSPI,
+  /// synchronous access to a newly created blank frame can precede script injection. Combine with
+  /// CSP, content rules and network isolation for untrusted documents.
+  public var disableWebRTC: Bool
+  public var userScripts: [WebViewUserScript]
+  public var scriptMessageHandlers: [WebViewScriptMessageHandler]
+  public var popupPolicy: WebViewPopupPolicy
+  public var delegates: WebViewDelegates
+  public var isInspectable: Bool
+  public var allowsBackForwardNavigationGestures: Bool
+  public var allowsMagnification: Bool
+  public var tabFocusesLinks: Bool
+  public var applicationNameForUserAgent: String?
 
   public init(
     javaScriptEnabled: Bool = true,
     customUserAgent: String? = nil,
     allowedHosts: [String] = [],
     scriptMessageNames: [String] = [],
-    allowLocalHTML: Bool = true
+    allowLocalHTML: Bool = true,
+    dataStore: WebViewDataStore = .default,
+    contentRuleList: String? = nil,
+    disableWebRTC: Bool = false,
+    userScripts: [WebViewUserScript] = [],
+    scriptMessageHandlers: [WebViewScriptMessageHandler] = [],
+    popupPolicy: WebViewPopupPolicy = .block,
+    delegates: WebViewDelegates = .default,
+    isInspectable: Bool = false,
+    allowsBackForwardNavigationGestures: Bool = false,
+    allowsMagnification: Bool = false,
+    tabFocusesLinks: Bool = false,
+    applicationNameForUserAgent: String? = nil
   ) {
     self.javaScriptEnabled = javaScriptEnabled
     self.customUserAgent = customUserAgent
     self.allowedHosts = allowedHosts
     self.scriptMessageNames = scriptMessageNames
     self.allowLocalHTML = allowLocalHTML
+    self.dataStore = dataStore
+    self.contentRuleList = contentRuleList
+    self.disableWebRTC = disableWebRTC
+    self.userScripts = userScripts
+    self.scriptMessageHandlers = scriptMessageHandlers
+    self.popupPolicy = popupPolicy
+    self.delegates = delegates
+    self.isInspectable = isInspectable
+    self.allowsBackForwardNavigationGestures = allowsBackForwardNavigationGestures
+    self.allowsMagnification = allowsMagnification
+    self.tabFocusesLinks = tabFocusesLinks
+    self.applicationNameForUserAgent = applicationNameForUserAgent
   }
 }
 
 /// Content source loaded into an embedded `WebView`.
-package enum WebViewContent: Sendable, Equatable, Hashable {
+public enum WebViewContent: Sendable, Equatable, Hashable {
   case url(String)
-  case html(String, baseURL: String? = nil)
+  case html(String, baseURL: String? = nil, readAccessDirectory: URL? = nil)
+  case localFile(url: URL, readAccessDirectory: URL)
 }
 
 /// Observable navigation snapshot reported by a `WebViewDriver`.
@@ -37,6 +84,9 @@ public struct WebViewNavigationState: Sendable, Equatable {
   public var canGoBack: Bool
   public var canGoForward: Bool
   public var lastError: String?
+  public var estimatedProgress: Double
+  public var underPageBackgroundColor: Color?
+  public var pageZoom: Double
 
   public init(
     currentURL: String? = nil,
@@ -44,7 +94,10 @@ public struct WebViewNavigationState: Sendable, Equatable {
     isLoading: Bool = false,
     canGoBack: Bool = false,
     canGoForward: Bool = false,
-    lastError: String? = nil
+    lastError: String? = nil,
+    estimatedProgress: Double = 0,
+    underPageBackgroundColor: Color? = nil,
+    pageZoom: Double = 1
   ) {
     self.currentURL = currentURL
     self.title = title
@@ -52,6 +105,9 @@ public struct WebViewNavigationState: Sendable, Equatable {
     self.canGoBack = canGoBack
     self.canGoForward = canGoForward
     self.lastError = lastError
+    self.estimatedProgress = estimatedProgress
+    self.underPageBackgroundColor = underPageBackgroundColor
+    self.pageZoom = pageZoom
   }
 }
 
@@ -276,6 +332,22 @@ package enum WebViewHostValidator {
 /// Platform-neutral driver protocol extending `NativeSurfaceDriver` with embedded web content
 /// navigation, JavaScript evaluation, and script message bridging.
 package protocol WebViewDriver: NativeSurfaceDriver {
+  var capabilities: WebViewCapabilities { get }
+  func compileRules(
+    _ rules: String, in handle: EmbeddedSurfaceHandle,
+    completion: @escaping @Sendable (Bool) -> Void
+  )
+  func perform(_ command: WebViewCommand, in handle: EmbeddedSurfaceHandle)
+  func evaluate(
+    _ script: String, arguments: [String: WebViewJSValue]?, world: WebViewContentWorld,
+    in handle: EmbeddedSurfaceHandle
+  ) async throws -> WebViewJSValue
+  func snapshot(rect: LayoutRect?, in handle: EmbeddedSurfaceHandle) async -> NativeSurfaceSnapshot?
+  func setWake(_ wake: @escaping @Sendable () -> Void, in handle: EmbeddedSurfaceHandle)
+  func installPopupHandler(
+    in handle: EmbeddedSurfaceHandle,
+    handler: @escaping @Sendable (EmbeddedSurfaceHandle, WebViewNavigationRequest) -> Void
+  )
   func createWebView(
     parentWindow: NativeSurfaceHandle?,
     configuration: WebViewConfiguration,
@@ -295,7 +367,50 @@ package protocol WebViewDriver: NativeSurfaceDriver {
   func pollScriptMessages(for handle: EmbeddedSurfaceHandle) -> [WebViewScriptMessage]
 }
 
+package enum WebViewCommand: Sendable {
+  case back, forward
+  case reload(ignoreCache: Bool)
+  case stopLoading
+  case pageZoom(Double)
+  case obscuredInsets(EdgeInsets)
+  case background(Bool)
+  case detach
+}
+
 extension WebViewDriver {
+  package var capabilities: WebViewCapabilities { [] }
+  package func compileRules(
+    _ rules: String, in handle: EmbeddedSurfaceHandle,
+    completion: @escaping @Sendable (Bool) -> Void
+  ) { completion(false) }
+  package func perform(_ command: WebViewCommand, in handle: EmbeddedSurfaceHandle) {
+    switch command {
+    case .back: goBack(in: handle)
+    case .forward: goForward(in: handle)
+    case .reload: reload(in: handle)
+    default: break
+    }
+  }
+  package func evaluate(
+    _ script: String, arguments: [String: WebViewJSValue]?, world: WebViewContentWorld,
+    in handle: EmbeddedSurfaceHandle
+  ) async throws -> WebViewJSValue {
+    throw NativeSurfaceError.unavailable("JavaScript evaluation is unavailable")
+  }
+  package func snapshot(rect: LayoutRect?, in handle: EmbeddedSurfaceHandle) async
+    -> NativeSurfaceSnapshot?
+  {
+    guard rect == nil else { return nil }
+    return await captureSnapshot(for: handle, maxWidth: 4096, maxHeight: 4096)
+  }
+  package func setWake(
+    _ wake: @escaping @Sendable () -> Void, in handle: EmbeddedSurfaceHandle
+  ) {}
+  package func installPopupHandler(
+    in handle: EmbeddedSurfaceHandle,
+    handler: @escaping @Sendable (EmbeddedSurfaceHandle, WebViewNavigationRequest) -> Void
+  ) {}
+
   package func createSurface(
     parentWindow: NativeSurfaceHandle?
   ) throws(NativeSurfaceError) -> EmbeddedSurfaceHandle {

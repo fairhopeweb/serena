@@ -71,6 +71,28 @@ jobs:
             throw 'Windows handoff tests did not complete'
           }
 
+      - name: Exercise WebView2 in a live SDL window
+        shell: pwsh
+        timeout-minutes: 12
+        run: |
+          swift build --jobs 2 --target SerenaSpikeTests-test-runner
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $bin = (swift build --show-bin-path | Select-Object -Last 1).Trim()
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          nuget install Microsoft.Web.WebView2 -Version 1.0.2210.55 -ExcludeVersion `
+            -Source https://api.nuget.org/v3/index.json -OutputDirectory $env:RUNNER_TEMP `
+            -NonInteractive -DirectDownload
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $sdk = Join-Path $env:RUNNER_TEMP "Microsoft.Web.WebView2"
+          Copy-Item (Join-Path $sdk "build\native\x64\WebView2Loader.dll") $bin
+          $env:SERENA_BROWSER_SPIKE = "windows"
+          swift test --skip-build --test-product SerenaSpikeTests --filter NativeBrowserSpikeTests `
+            2>&1 | Tee-Object -Variable spike
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (($spike -join "`n") -notmatch 'Test run with 1 test in 1 suite passed') {
+            throw 'The WebView2 browser test did not complete'
+          }
+
       - name: Run Windows end-to-end CLI, rendering, and portable-win checks
         shell: pwsh
         run: |

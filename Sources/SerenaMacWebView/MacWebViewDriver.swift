@@ -2,6 +2,7 @@
   private import AppKit
   package import SerenaCore
   package import SerenaHostSPI
+  package import SerenaLayout
   private import SerenaMacWindow
   private import Synchronization
 
@@ -32,6 +33,9 @@
 
     package var backendName: String { "macos-wkwebview" }
     package var isAvailable: Bool { true }
+    package var capabilities: WebViewCapabilities {
+      [.isolatedContentWorlds, .contentRules, .socks5Proxy]
+    }
 
     /// Pumps the macOS main RunLoop briefly on OS Thread 0 to process pending WebKit IPC callbacks.
     package static func pumpMainRunLoop(milliseconds: Int32 = 10) {
@@ -56,6 +60,7 @@
       configuration: WebViewConfiguration,
       wake: (@Sendable () -> Void)?
     ) throws(NativeSurfaceError) -> EmbeddedSurfaceHandle {
+      try configuration.validate(for: capabilities)
       let created = MacThread0Trampoline.runIfMainThread {
         () -> Result<MacWebViewSurface, NativeSurfaceError> in
         do throws(NativeSurfaceError) {
@@ -75,7 +80,11 @@
         )
       }
       let surface = try created.get()
-      return table.withLock { current in
+      return register(surface)
+    }
+
+    private func register(_ surface: MacWebViewSurface) -> EmbeddedSurfaceHandle {
+      table.withLock { current in
         let raw = current.nextRawHandle
         current.nextRawHandle &+= 1
         if current.nextRawHandle == 0 {
@@ -104,31 +113,74 @@
       guard let surface = lookupSurface(handle) else {
         throw .invalidHandle
       }
-      let config = surface.configuration
-      switch content {
-      case .url(let raw):
-        let valid = try WebViewHostValidator.validateURL(raw, allowedHosts: config.allowedHosts)
-        let loaded =
-          MacThread0Trampoline.runIfMainThread {
-            surface.loadURLOnMainThread(valid)
-          } ?? false
-        guard loaded else {
-          throw .creationFailed("macOS WKWebView rejected URL load (must run on main thread)")
-        }
+      let validated = try content.validated(for: surface.configuration)
+      guard MacThread0Trampoline.runIfMainThread({ surface.load(validated) }) == true else {
+        if surface.configuration.contentRuleList != nil { throw .ruleCompilationFailed }
+        throw .creationFailed("WKWebView rejected load (requires main thread)")
+      }
+    }
 
-      case .html(let html, let baseURL):
-        guard config.allowLocalHTML else {
-          throw .unavailable("Local HTML loading is disabled by WebViewConfiguration")
-        }
-        let validBase = try WebViewHostValidator.validateBaseURL(
-          baseURL, allowedHosts: config.allowedHosts
-        )
-        let loaded =
-          MacThread0Trampoline.runIfMainThread {
-            surface.loadHTMLOnMainThread(html, baseURL: validBase)
-          } ?? false
-        guard loaded else {
-          throw .creationFailed("macOS WKWebView rejected HTML load (must run on main thread)")
+    package func compileRules(
+      _ rules: String, in handle: EmbeddedSurfaceHandle,
+      completion: @escaping @Sendable (Bool) -> Void
+    ) {
+      guard let surface = lookupSurface(handle) else { return completion(false) }
+      MacThread0Trampoline.performOnMainThread {
+        surface.compileRules(rules, completion: completion)
+      }
+    }
+
+    package func perform(_ command: WebViewCommand, in handle: EmbeddedSurfaceHandle) {
+      guard let surface = lookupSurface(handle) else { return }
+      MacThread0Trampoline.performOnMainThread { surface.perform(command) }
+    }
+
+    package func evaluate(
+      _ script: String, arguments: [String: WebViewJSValue]?, world: WebViewContentWorld,
+      in handle: EmbeddedSurfaceHandle
+    ) async throws -> WebViewJSValue {
+      try world.validate(for: capabilities)
+      guard let surface = lookupSurface(handle) else { throw NativeSurfaceError.invalidHandle }
+      return try await surface.evaluate(script, arguments: arguments, world: world)
+    }
+
+    package func snapshot(rect: LayoutRect?, in handle: EmbeddedSurfaceHandle) async
+      -> NativeSurfaceSnapshot?
+    {
+      guard let surface = lookupSurface(handle) else { return nil }
+      return await surface.captureSnapshot(maxWidth: 4096, maxHeight: 4096, rect: rect)
+    }
+
+    package func setWake(
+      _ wake: @escaping @Sendable () -> Void, in handle: EmbeddedSurfaceHandle
+    ) {
+      lookupSurface(handle)?.state.withLock { state in
+        if !state.isDestroyed { state.wake = wake }
+      }
+    }
+
+    package func installPopupHandler(
+      in handle: EmbeddedSurfaceHandle,
+      handler: @escaping @Sendable (EmbeddedSurfaceHandle, WebViewNavigationRequest) -> Void
+    ) {
+      guard let surface = lookupSurface(handle) else { return }
+      MacThread0Trampoline.performOnMainThread { [weak self, surface] in
+        surface.uiBox.resources?.popup = { [weak self, weak surface] configuration, request in
+          guard let self, let surface, !surface.isDestroyed,
+            let resources = surface.uiBox.resources,
+            surface.configuration.contentRuleList == nil || resources.rules != nil,
+            let parent = unsafe resources.containerView?.superview,
+            let child = try? MacWebViewSurface.createOnMainThread(
+              parentWindow: nil, configuration: surface.configuration,
+              wake: surface.state.withLock({ $0.wake }),
+              hostView: resources.offscreenWindow == nil ? parent : nil,
+              popupConfiguration: configuration,
+              inheritedRules: resources.rules
+            ), let view = child.uiBox.resources?.webView
+          else { return nil }
+          child.uiBox.resources?.fileScope = resources.fileScope
+          handler(self.register(child), request)
+          return view
         }
       }
     }
@@ -179,7 +231,7 @@
       removed?.destroy()
     }
 
-    private func lookupSurface(_ handle: EmbeddedSurfaceHandle) -> MacWebViewSurface? {
+    internal func lookupSurface(_ handle: EmbeddedSurfaceHandle) -> MacWebViewSurface? {
       table.withLock { $0.entries[handle] }
     }
   }

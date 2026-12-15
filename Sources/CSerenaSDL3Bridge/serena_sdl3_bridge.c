@@ -36,6 +36,8 @@ static const SerenaSDL3SymEntry kSerenaSDL3Symbols[] = {
   SERENA_SDL3_SYM(SDL_HideWindow),
   SERENA_SDL3_SYM(SDL_GetWindowFlags),
   SERENA_SDL3_SYM(SDL_GetWindowProperties),
+  SERENA_SDL3_SYM(SDL_GetGlobalProperties),
+  SERENA_SDL3_SYM(SDL_SetPointerProperty),
   SERENA_SDL3_SYM(SDL_GetPointerProperty),
   SERENA_SDL3_SYM(SDL_GetNumberProperty),
   SERENA_SDL3_SYM(SDL_GetSystemTheme),

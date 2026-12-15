@@ -20,13 +20,27 @@ package final class NativeSurfaceReconciler: Sendable {
     var bindings: [NativeSurfaceID: BindingEntry] = [:]
     var pendingCommands: [@Sendable () -> Void] = []
     var isClosed: Bool = false
+    var parentDescriptor: NativeSurfaceDescriptor?
   }
 
-  private let state = Mutex(State())
+  private let state: Mutex<State>
   private let wakeHandle: (any WindowWakeHandle)?
 
-  package init(wakeHandle: (any WindowWakeHandle)? = nil) {
+  package init(
+    wakeHandle: (any WindowWakeHandle)? = nil, parentDescriptor: NativeSurfaceDescriptor? = nil
+  ) {
     self.wakeHandle = wakeHandle
+    state = Mutex(State(parentDescriptor: parentDescriptor))
+  }
+
+  /// Borrowed until window teardown. X11 requires the display and XID as a pair.
+  /// Drivers must keep both on the window thread and release children before close.
+  package var parentDescriptor: NativeSurfaceDescriptor? {
+    state.withLock { $0.parentDescriptor }
+  }
+
+  package var parentWindow: NativeSurfaceHandle? {
+    Self.resolveParentWindowHandle(from: parentDescriptor)
   }
 
   /// Number of currently bound embedded native surfaces.
@@ -154,6 +168,7 @@ package final class NativeSurfaceReconciler: Sendable {
   package func destroyAll() {
     let remaining: [BindingEntry] = state.withLock { current in
       current.isClosed = true
+      current.parentDescriptor = nil
       current.pendingCommands.removeAll(keepingCapacity: false)
       let values = Array(current.bindings.values)
       current.bindings.removeAll(keepingCapacity: false)

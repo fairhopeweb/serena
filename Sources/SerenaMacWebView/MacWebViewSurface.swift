@@ -64,6 +64,7 @@
       var wake: (@Sendable () -> Void)?
       var navigation = WebViewNavigationState()
       var messages: [WebViewScriptMessage] = []
+      var replies: [ObjectIdentifier: ReplyOnceGate] = [:]
       var nextSnapshotToken: UInt64 = 1
       var pendingSnapshots: [UInt64: SnapshotOnceContinuation] = [:]
     }
@@ -74,7 +75,11 @@
       var containerView: NSView?
       var webView: WKWebView?
       var delegateProxy: MacWebViewDelegateProxy?
-      var handlerNames: [String] = []
+      var registrations: [(String, WKContentWorld)] = []
+      var rules: WKContentRuleList?
+      var fileScope: WebViewFileScope?
+      var observations: [NSKeyValueObservation] = []
+      var popup: (@MainActor (WKWebViewConfiguration, WebViewNavigationRequest) -> WKWebView?)?
     }
 
     /// Separate `@MainActor` holder so `destroy()` / `deinit` schedules main-thread UI teardown
@@ -91,8 +96,12 @@
         if let webView = resources.webView {
           webView.stopLoading()
           webView.navigationDelegate = nil
-          for name in resources.handlerNames {
-            webView.configuration.userContentController.removeScriptMessageHandler(forName: name)
+          webView.uiDelegate = nil
+          resources.observations.removeAll()
+          for (name, world) in resources.registrations {
+            webView.configuration.userContentController.removeScriptMessageHandler(
+              forName: name, contentWorld: world
+            )
           }
           webView.removeFromSuperview()
         }
@@ -105,7 +114,7 @@
         resources.containerView = nil
         resources.offscreenWindow = nil
         resources.delegateProxy = nil
-        resources.handlerNames.removeAll(keepingCapacity: false)
+        resources.registrations.removeAll(keepingCapacity: false)
       }
     }
 
@@ -147,12 +156,16 @@
     internal static func createOnMainThread(
       parentWindow: NativeSurfaceHandle?,
       configuration: WebViewConfiguration,
-      wake: (@Sendable () -> Void)?
+      wake: (@Sendable () -> Void)?,
+      hostView: NSView? = nil, popupConfiguration: WKWebViewConfiguration? = nil,
+      inheritedRules: WKContentRuleList? = nil
     ) throws(NativeSurfaceError) -> MacWebViewSurface {
       _ = NSApplication.shared
       var offscreenWindow: NSWindow?
       let parentView: NSView
-      if let parentWindow, !parentWindow.isNull {
+      if let hostView {
+        parentView = hostView
+      } else if let parentWindow, !parentWindow.isNull {
         guard let nsWin = Self.checkedNSWindow(from: parentWindow),
           let contentView = nsWin.contentView
         else {
@@ -177,7 +190,6 @@
 
       let enforceHosts = !configuration.allowedHosts.isEmpty
       let normalizedHosts = Self.deduplicatedNormalizedHosts(configuration.allowedHosts)
-      let handlerNames = Self.deduplicatedHandlerNames(configuration.scriptMessageNames)
 
       let surface = MacWebViewSurface(
         configuration: configuration,
@@ -187,18 +199,22 @@
       )
 
       let proxy = MacWebViewDelegateProxy(surface: surface)
-      let wkConfig = WKWebViewConfiguration()
-      wkConfig.defaultWebpagePreferences.allowsContentJavaScript = configuration.javaScriptEnabled
-      for name in handlerNames {
-        wkConfig.userContentController.add(proxy, name: name)
-      }
-
+      let wkConfig = popupConfiguration ?? WKWebViewConfiguration()
+      let resources = UIResources()
+      surface.configure(
+        wkConfig, proxy: proxy, resources: resources, inheritedRules: inheritedRules)
       let initialRect = NSRect(x: 0, y: 0, width: 320, height: 240)
       let container = NSView(frame: initialRect)
       container.wantsLayer = true
       container.layer?.masksToBounds = true
 
-      let webView = WKWebView(frame: initialRect, configuration: wkConfig)
+      let webView = PooledWebView(frame: initialRect, configuration: wkConfig)
+      webView.isInspectable = configuration.isInspectable
+      webView.allowsMagnification = configuration.allowsMagnification
+      webView.allowsBackForwardNavigationGestures =
+        configuration.allowsBackForwardNavigationGestures
+      webView.uiDelegate = proxy
+      container.isHidden = true
       if let ua = configuration.customUserAgent, !ua.isEmpty, !ua.utf8.contains(0) {
         webView.customUserAgent = ua
       }
@@ -206,16 +222,18 @@
       container.addSubview(webView)
       parentView.addSubview(container)
 
-      let resources = UIResources()
       resources.offscreenWindow = offscreenWindow
       resources.containerView = container
       resources.webView = webView
       resources.delegateProxy = proxy
-      resources.handlerNames = handlerNames
+      surface.observeNavigation(webView, resources: resources)
       surface.uiBox.resources = resources
       return surface
     }
 
+  }
+
+  extension MacWebViewSurface {
     @MainActor
     internal func updatePlacementOnMainThread(_ placement: NativeSurfacePlacement) {
       guard !isDestroyed, let resources = uiBox.resources,
@@ -258,6 +276,27 @@
       container.layer?.masksToBounds = true
       container.layer?.cornerRadius = cr
       NSAnimationContext.endGrouping()
+    }
+
+    @MainActor
+    internal func load(_ content: WebViewContent) -> Bool {
+      guard !isDestroyed, let resources = uiBox.resources, let view = resources.webView,
+        configuration.contentRuleList == nil || resources.rules != nil
+      else { return false }
+      if let root = content.readAccessDirectory {
+        guard let scope = try? WebViewFileScope(directory: root) else { return false }
+        resources.fileScope = scope
+      } else {
+        resources.fileScope = nil
+      }
+      switch content {
+      case .url(let value): return loadURLOnMainThread(value)
+      case .html(let html, let base, _): return loadHTMLOnMainThread(html, baseURL: base)
+      case .localFile(let url, let root):
+        guard view.loadFileURL(url, allowingReadAccessTo: root) != nil else { return false }
+        markLoading(url: url.absoluteString)
+        return true
+      }
     }
 
     @MainActor
@@ -339,15 +378,17 @@
     }
 
     internal func destroy() {
-      let (needsTeardown, pendingSnapshots) = state.withLock {
-        current -> (Bool, [SnapshotOnceContinuation]) in
-        guard !current.isDestroyed else { return (false, []) }
+      let (needsTeardown, pendingSnapshots, replies) = state.withLock {
+        current -> (Bool, [SnapshotOnceContinuation], [ReplyOnceGate]) in
+        guard !current.isDestroyed else { return (false, [], []) }
         current.isDestroyed = true
         current.wake = nil
         current.messages.removeAll(keepingCapacity: false)
         let inFlight = Array(current.pendingSnapshots.values)
         current.pendingSnapshots.removeAll(keepingCapacity: false)
-        return (true, inFlight)
+        let replies = Array(current.replies.values)
+        current.replies.removeAll()
+        return (true, inFlight, replies)
       }
       for gate in pendingSnapshots {
         gate.finish(nil)
@@ -355,6 +396,7 @@
       guard needsTeardown else { return }
       let box = uiBox
       MacThread0Trampoline.performOnMainThread {
+        for reply in replies { reply.cancel() }
         box.teardownOnMainThread()
       }
     }
@@ -382,16 +424,5 @@
       return result
     }
 
-    private static func deduplicatedHandlerNames(_ rawNames: [String]) -> [String] {
-      var seen: Set<String> = []
-      var result: [String] = []
-      for raw in rawNames.prefix(256) {
-        guard !raw.isEmpty, !raw.utf8.contains(0) else { continue }
-        if seen.insert(raw).inserted {
-          result.append(raw)
-        }
-      }
-      return result
-    }
   }
 #endif

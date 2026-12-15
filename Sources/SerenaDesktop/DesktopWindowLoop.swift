@@ -201,14 +201,14 @@ extension DesktopWindowLoop {
     let shellControls = DesktopShellControlStore(
       initialWindowState: ws, wakeHandle: session.activeWakeProxy
     )
-    let nativeSurfaceReconciler = NativeSurfaceReconciler(wakeHandle: session.activeWakeProxy)
+    let nativeSurfaceReconciler = Self.surfaceHost(for: host, session: session)
     let drops = installNativeTransfers(host)
     let preferNativeWebGPU = session.options.preferNativeWebGPU
     let openWindowAction = session.openWindowAction
     let panelController = session.daemon.panelController
     let togglePanelAction = session.daemon.togglePanelAction
     let globalShortcuts = session.daemon.shortcutCenter
-    let window = host.nativeWindowHandle
+    let window = host.nativeWindowHandle ?? nativeSurfaceReconciler.parentWindow
     let pacer =
       session.options.displayLinkPacerFactory?(window)
       ?? DisplayLinkPacer(useNativeDisplayLink: host.videoDriverName == "cocoa", window: window)
@@ -230,7 +230,7 @@ extension DesktopWindowLoop {
       )
     }
     let surfaceDescriptor: NativeSurfaceDescriptor? =
-      isHardware ? Self.extractNativeSurfaceOrNil(window: host) : nil
+      isHardware ? Self.swapchainSurface(host, nativeSurfaceReconciler) : nil
     let a11yBridge = Self.makeAccessibilityBridge(
       enableAccessibility: session.options.enableAccessibility,
       driverFactory: session.accessKitDriverFactory,

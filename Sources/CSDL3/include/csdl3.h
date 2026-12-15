@@ -310,6 +310,9 @@ typedef bool (*SerenaSDLProcShowWindow)(void *window);
 typedef bool (*SerenaSDLProcHideWindow)(void *window);
 typedef SerenaSDLWindowFlags (*SerenaSDLProcGetWindowFlags)(void *window);
 typedef SerenaSDLPropertiesID (*SerenaSDLProcGetWindowProperties)(void *window);
+typedef SerenaSDLPropertiesID (*SerenaSDLProcGetGlobalProperties)(void);
+typedef bool (*SerenaSDLProcSetPointerProperty)(
+  SerenaSDLPropertiesID properties, const char *name, void *value);
 typedef void *(*SerenaSDLProcGetPointerProperty)(
     SerenaSDLPropertiesID props,
     const char *name,

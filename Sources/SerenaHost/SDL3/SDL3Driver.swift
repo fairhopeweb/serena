@@ -61,6 +61,11 @@ private final class SDL3SessionRegistry: Sendable {
           "SDL_KEYCODE_OPTIONS", value: "none", priority: UInt32(SERENA_SDL_HINT_OVERRIDE),
           procs: procs
         )
+        #if os(Linux)
+          if videoDriverOverride?.isEmpty != false || videoDriverOverride == "wayland" {
+            Self.shareWaylandConnection(procs)
+          }
+        #endif
         guard procs.`init`(UInt32(SERENA_SDL_INIT_VIDEO)) else {
           let detail = Self.readError(procs: procs)
           procs.quit()
@@ -117,6 +122,19 @@ private final class SDL3SessionRegistry: Sendable {
     // `boxToClose` drops here outside the lock, invoking `dlclose` strictly AFTER `SDL_Quit()`.
     boxToClose = nil
     _ = boxToClose
+  }
+
+  /// A Wayland subsurface and its parent must belong to the same display connection.
+  /// The optional native provider owns this connection for the life of the process.
+  private static func shareWaylandConnection(_ procs: SDL3NativeProcs) {
+    let display = NativeEventLoopIntegration.shared.waylandDisplay()
+    guard let pointer = unsafe UnsafeMutableRawPointer(bitPattern: display) else { return }
+    let properties = procs.getGlobalProperties()
+    guard properties != 0 else { return }
+    "SDL.video.wayland.wl_display".withCString { key in
+      guard unsafe procs.getPointerProperty(properties, key, nil) == nil else { return }
+      _ = unsafe procs.setPointerProperty(properties, key, pointer)
+    }
   }
 
   private static func setHint(
