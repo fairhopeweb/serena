@@ -456,7 +456,8 @@ struct RichTextAndImageTests {
     host.semanticTree.nodes[SemanticNodeID(fieldID.rawValue)]?.states.insert(.readOnly)
     try await Phase9TestHelpers.click(host, at: p13, clickCount: 2, at: 0.3)
     #expect(model.primary.edit.selectedText == "Gamma")
-    try await host.dispatch(.key(KeyEvent(code: .c, modifiers: .meta, timestamp: 0.35)), at: 0.35)
+    try await host.dispatch(
+      .key(KeyEvent(code: .c, modifiers: .primaryEditing, timestamp: 0.35)), at: 0.35)
     #expect(clipboard.readPlainText() == "Gamma")
     try await host.dispatch(.key(KeyEvent(code: .unknown, text: "!", timestamp: 0.36)), at: 0.36)
     #expect(model.primary.text == "Alpha Beta Gamma")
