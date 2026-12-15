@@ -107,6 +107,8 @@ struct DocsVerificationTests {
         }
       }
     }
+    #expect(rewrites.keys.allSatisfy { $0 == "/docs" || $0.hasPrefix("/docs/") })
+    #expect(rewrites["/docs"] == "/docs/index.html")
     #expect(rewrites["/docs/documentation/:path*"] == "/docs/index.html")
     #expect(rewrites["/docs/tutorials/:path*"] == "/docs/index.html")
     #expect(rewrites["/docs/index"] == "/docs/index.html")
@@ -165,40 +167,6 @@ struct DocsVerificationTests {
               run: echo ${{ inputs.tag }}
       """
     #expect(Self.workflowRunBlockIssues(brokenYAML).count == 3)
-  }
-
-  @Test("Docs release scratch space before archiving and deploy only with explicit opt-in")
-  func docsArtifactAndProductionGate() throws {
-    let path = PackageFileSystem.joinPath(Self.repoRootDirectory(), ".github/workflows/docs.yml")
-    let workflow = try POSIXFileIO.readUTF8(at: path)
-    #expect(!workflow.contains("include-hidden-files"))
-    #expect(!workflow.contains("exit 0"))
-    let gate = """
-          if: >-
-            vars.DOCS_DEPLOY_ENABLED == 'true' && github.ref == 'refs/heads/main' &&
-            (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-          runs-on:
-      """
-    let setup = "run: |\n          scratch=$(mktemp -d)\n          trap 'rm -rf \"$scratch\"' EXIT"
-    let flags = #"--disable-default-traits --scratch-path "$scratch""#
-    var rest = workflow[...]
-    for token in [
-      setup, "swift build \(flags)", "-debug-info-format none",
-      "--target SerenaCLIKitTests-test-runner", "swift test --skip-build \(flags)",
-      "-debug-info-format none", "--test-product SerenaCLIKitTests --filter DocsVerificationTests",
-      setup, "bash scripts/build-docs.sh", #"--scratch-path "$scratch""#, "--strict",
-      "--vercel-prebuilt", "run: |", "tar -cf serena-docs-site.tar .vercel/output\n",
-      "tar -xf serena-docs-site.tar -C", "diff -r .vercel/output", "actions/upload-artifact",
-      "name: serena-docs-site\n", "path: serena-docs-site.tar\n", "if-no-files-found: error",
-      "deploy-vercel:", "needs: build-and-verify", gate,
-      "actions/download-artifact", "name: serena-docs-site\n", "tar -xf serena-docs-site.tar\n",
-      "test -f .vercel/output/config.json", "test -f .vercel/output/static/docs/index.html",
-      "${VERCEL_TOKEN:?", "${VERCEL_ORG_ID:?", "${VERCEL_PROJECT_ID:?",
-      "vercel@41", "vercel deploy --prebuilt --prod",
-    ] {
-      let range = try #require(rest.firstRange(of: token), "Missing or misplaced: \(token)")
-      rest = rest[range.upperBound...]
-    }
   }
 
   @Test("All 16 DocC catalog files exist, resolve <doc:...> links, and are curated in Serena.md")
@@ -397,7 +365,7 @@ struct DocsVerificationTests {
 }
 
 extension DocsVerificationTests {
-  private static func repoRootDirectory(filePath: StaticString = #filePath) -> String {
+  static func repoRootDirectory(filePath: StaticString = #filePath) -> String {
     URL(fileURLWithPath: "\(filePath)")
       .deletingLastPathComponent()
       .deletingLastPathComponent()

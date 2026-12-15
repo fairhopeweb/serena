@@ -10,10 +10,10 @@ import Testing
 
 @Suite
 struct DocsTests {
-  private let files = FileManager.default
-  private let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let files = FileManager.default
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
 
-  private func write(_ text: String, _ name: String) throws {
+  func write(_ text: String, _ name: String) throws {
     let url = root.appending(path: name)
     try files.createDirectory(
       at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -41,6 +41,7 @@ struct DocsTests {
       {"headers":[{"source":"/llms.txt","headers":[{"key":"X-Test","value":"yes"}]}],
       "rewrites":[{"source":"/docs/documentation/:path*","destination":"/docs/index.html"}]}
       """, "vercel.json")
+    try homepageFixture()
     try write("keep", "site/other")
     try write("keep", "external/Other.symbols.json")
     try write("stale", "external/Guide@Extra.symbols.json")
@@ -60,6 +61,8 @@ struct DocsTests {
     ] {
       #expect(kind(root.appending(path: name)) == .typeRegular, "Missing \(name)")
     }
+    try checkHomepage()
+    try checkDocumentationEntry()
     let config = try String(
       contentsOf: root.appending(path: ".vercel/output/config.json"), encoding: .utf8)
     #expect(config.contains(#"^/api/v1\\.0/documentation(?:/.*)?/?$"#))
@@ -84,7 +87,10 @@ struct DocsTests {
     #expect(marker == "sentinel")
   }
 
-  @Test(arguments: ["site", "site/api", "site/api/docs", "site/llms.txt", "site/vercel.json"])
+  @Test(arguments: [
+    "site", "site/api", "site/api/docs", "site/llms.txt", "site/vercel.json", "site/index.html",
+    "site/home",
+  ])
   func danglingSymlinks(_ path: String) throws {
     defer { try? files.removeItem(at: root) }
     let site = Site(directory: root.appending(path: "site"), base: "api/docs")
@@ -98,7 +104,7 @@ struct DocsTests {
 
   @Test func protectsUnrecognizedDirectoriesAndSidecars() throws {
     defer { try? files.removeItem(at: root) }
-    for base in ["llms.txt", "LLMS-full.TXT/test", "vercel.json"] {
+    for base in ["llms.txt", "LLMS-full.TXT/test", "vercel.json", "index.html", "home/x"] {
       #expect(throws: Failure.self) { try Site(directory: root, base: base).check() }
     }
     try write("user-owned", "docs/linkable-entities.json")
@@ -194,7 +200,10 @@ struct DocsTests {
     #expect(Set(names) == ["Guide.symbols.json", "Guide@Swift.symbols.json"])
   }
 
-  @Test(arguments: ["/", "//docs", "a//b", "./x", "a/../x", "a%20b", "a#b", "a?b", "a*"])
+  @Test(arguments: [
+    "/", "//docs", "a//b", "./x", "a/../x", "a%20b", "a#b", "a?b", "a*", "home", "/Home/guide/",
+    "index.html", "INDEX.HTML/nested", "vercel.json", "llms.txt/x",
+  ])
   func unsafeBase(_ path: String) {
     #expect(throws: Failure.self) {
       try Docs(root: URL(filePath: "."), arguments: ["--hosting-base-path", path])

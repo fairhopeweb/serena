@@ -15,3 +15,4 @@ Package.resolved
 !research/**/*.png
 !docs/assets/*.png
 !scripts/fixtures/preview.png
+!docs/home/social.png

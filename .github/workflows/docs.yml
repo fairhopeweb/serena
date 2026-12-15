@@ -7,6 +7,9 @@ on:
       - "Package.swift"
       - "Sources/**"
       - "docs/**"
+      - "Examples/**"
+      - "LICENSE"
+      - "Tests/SerenaCLIKitTests/Scaffolding/*DocsVerificationTests.swift"
       - "llms.txt"
       - "llms-full.txt"
       - ".agents/skills/serena/**"
@@ -20,6 +23,9 @@ on:
       - "Package.swift"
       - "Sources/**"
       - "docs/**"
+      - "Examples/**"
+      - "LICENSE"
+      - "Tests/SerenaCLIKitTests/Scaffolding/*DocsVerificationTests.swift"
       - "llms.txt"
       - "llms-full.txt"
       - ".agents/skills/serena/**"
@@ -42,7 +48,9 @@ env:
 
 jobs:
   build-and-verify:
-    name: Verify Docs & Build Combined DocC (Swift 6.4)
+    name: Build and verify the homepage and DocC (Swift 6.4)
+    outputs:
+      archive_sha256: ${{ steps.archive.outputs.sha256 }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container:
@@ -65,7 +73,7 @@ jobs:
             -debug-info-format none \
             --test-product SerenaCLIKitTests --filter DocsVerificationTests
 
-      - name: Build combined static DocC site and llms.txt bundle
+      - name: Build the homepage, combined DocC and text files
         run: |
           scratch=$(mktemp -d)
           trap 'rm -rf "$scratch"' EXIT
@@ -75,26 +83,72 @@ jobs:
             --strict \
             --vercel-prebuilt
 
-      - name: Verify generated static site outputs
+      - name: Check both static sites against the homepage and source files
         run: |
-          test -f .serena-docs-site/llms.txt
-          test -f .serena-docs-site/llms-full.txt
-          test -f .serena-docs-site/docs/index.html
-          test -f .serena-docs-site/docs/documentation/serena/index.html
-          test -f .vercel/output/config.json
-          test -f .vercel/output/static/docs/index.html
-          test -f .vercel/output/static/llms.txt
+          site=.serena-docs-site
+          static=.vercel/output/static
+          test -s .vercel/output/config.json
+          test -z "$(find "$static" -mindepth 1 -maxdepth 1 ! -name docs ! -name home \
+            ! -name index.html ! -name llms.txt ! -name llms-full.txt -print -quit)"
+          test -z "$(find "$static" -type l -print -quit)"
+          for file in index.html docs/index.html llms.txt llms-full.txt; do
+            test -s "$site/$file"
+            cmp "$site/$file" "$static/$file"
+          done
+          sed "s|{{REVISION}}|$GITHUB_SHA|g; s|{{DOCS_BASE}}|/docs|g" docs/home/index.html \
+            | cmp - "$site/index.html"
+          cmp llms.txt "$site/llms.txt"
+          cmp llms-full.txt "$site/llms-full.txt"
+
+          # Only the approved artwork and captures belong under /home.
+          set -- style.css mark.svg ribbon.svg social.png press-overprint.png trail-ridge.png \
+            beat-groove.png mail-mimestream.png voice-hud-hex.png launcher-raycast.png \
+            workspace-agent.png showcase-primitives.png
+          test "$(find "$site/home" -mindepth 1 | wc -l)" -eq "$#"
+          for file do
+            case "$file" in
+              social.png|*.svg|*.css) src=docs/home ;;
+              *) src=docs/assets ;;
+            esac
+            test -s "$site/home/$file"
+            cmp "$src/$file" "$site/home/$file"
+          done
+          diff -r "$site/home" "$static/home"
+
+          # DocC can leave root-relative assets in its fallback shell after transformation.
+          shell="$site/docs/index.html"
+          grep -Eq 'baseUrl[[:space:]]*=[[:space:]]*"/docs/"' "$shell"
+          scripts=$(grep -Eo 'src="[^"]+\.js"' "$shell")
+          styles=$(grep -Eo 'href="[^"]+\.css"' "$shell")
+          printf '%s\n' "$scripts" "$styles" | cut -d '"' -f2 | while IFS= read -r asset; do
+            case "$asset" in
+              /docs/js/*.js|/docs/css/*.css) ;;
+              *) echo "Unexpected DocC asset URL: $asset" >&2; exit 1 ;;
+            esac
+            test -s "$site$asset"
+            cmp "$site$asset" "$static$asset"
+          done
+
+          # Check the article files themselves. A rewrite can mask a missing guide.
+          for guide in serena serena/gettingstarted serena/comingfromswiftui serena/testingandverification; do
+            for file in "documentation/$guide/index.html" "data/documentation/$guide.json"; do
+              test -s "$site/docs/$file"
+              cmp "$site/docs/$file" "$static/docs/$file"
+            done
+          done
 
       # DocC symbol paths contain colons, which upload-artifact rejects as filenames.
       - name: Archive and verify the prebuilt site
+        id: archive
         run: |
           tar -cf serena-docs-site.tar .vercel/output
           check=$(mktemp -d)
           trap 'rm -rf "$check"' EXIT
           tar -xf serena-docs-site.tar -C "$check"
           diff -r .vercel/output "$check/.vercel/output"
+          echo "sha256=$(shasum -a 256 serena-docs-site.tar | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
 
-      - name: Upload built documentation bundle
+      - name: Upload prebuilt site
         uses: actions/upload-artifact@v4
         with:
           name: serena-docs-site
@@ -102,7 +156,7 @@ jobs:
           if-no-files-found: error
 
   deploy-vercel:
-    name: Deploy /docs & /llms.txt to Vercel
+    name: Deploy the homepage, DocC and text files to Vercel
     needs: build-and-verify
     if: >-
       vars.DOCS_DEPLOY_ENABLED == 'true' && github.ref == 'refs/heads/main' &&
@@ -119,15 +173,20 @@ jobs:
           path: .
 
       - name: Restore and verify the prebuilt site
+        env:
+          ARCHIVE_SHA256: ${{ needs.build-and-verify.outputs.archive_sha256 }}
         run: |
+          printf '%s  serena-docs-site.tar\n' "$ARCHIVE_SHA256" | shasum -a 256 --strict --check
           tar -xf serena-docs-site.tar
           test -f .vercel/output/config.json
+          test -f .vercel/output/static/index.html
+          test -f .vercel/output/static/home/style.css
           test -f .vercel/output/static/docs/index.html
           test -f .vercel/output/static/docs/documentation/serena/index.html
           test -f .vercel/output/static/llms.txt
           test -f .vercel/output/static/llms-full.txt
 
-      - name: Deploy prebuilt DocC site to Vercel
+      - name: Deploy prebuilt site to Vercel
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
@@ -138,4 +197,5 @@ jobs:
           : "${VERCEL_ORG_ID:?Missing VERCEL_ORG_ID}"
           : "${VERCEL_PROJECT_ID:?Missing VERCEL_PROJECT_ID}"
           npm install --global vercel@41
-          vercel deploy --prebuilt --prod --token "${VERCEL_TOKEN}"
+          # Send DocC's tens of thousands of symbol files as a compressed archive.
+          vercel deploy --prebuilt --prod --archive=tgz --token "${VERCEL_TOKEN}"

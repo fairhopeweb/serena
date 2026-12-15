@@ -23,7 +23,7 @@ struct Docs {
   static let usage = """
     Usage: scripts/build-docs.sh [options]
 
-    Build a combined static DocC site for the targets in .spi.yml with llms.txt and llms-full.txt.
+    Build the Serena homepage, the combined DocC site, llms.txt and llms-full.txt.
 
       --out-dir <dir>             Output site directory (default: .serena-docs-site)
       --scratch-path <dir>        SwiftPM scratch path (default: .build/docc-scratch)
@@ -86,7 +86,9 @@ struct Docs {
     }
     let segment = /[A-Za-z0-9_-][A-Za-z0-9._-]*/
     let parts = base.split(separator: "/", omittingEmptySubsequences: false)
-    guard parts.allSatisfy({ $0.wholeMatch(of: segment) != nil }) else {
+    guard let first = parts.first, !Site.reserved.contains(first.lowercased()),
+      parts.allSatisfy({ $0.wholeMatch(of: segment) != nil })
+    else {
       throw Failure("Invalid hosting base path: \(base)")
     }
   }

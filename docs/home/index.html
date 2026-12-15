@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Serena — Desktop apps, written in Swift</title>
+  <meta name="description" content="Serena is a GPU-rendered UI framework for macOS, Linux, and Windows. Explore desktop apps and the Swift code behind them.">
+  <meta name="theme-color" content="#faf9f6">
+  <link rel="canonical" href="https://serena.vercel.sh/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Serena">
+  <meta property="og:url" content="https://serena.vercel.sh/">
+  <meta property="og:title" content="Serena — Desktop apps, written in Swift">
+  <meta property="og:description" content="A GPU-rendered UI framework for macOS, Linux, and Windows.">
+  <meta property="og:image" content="https://serena.vercel.sh/home/social.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Serena. Desktop apps, written in Swift. A ribbon of vermilion lines folds into an S.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://serena.vercel.sh/home/social.png">
+  <link rel="icon" href="/home/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/home/style.css">
+</head>
+<body id="top">
+  <a class="skip" href="#examples">Skip to examples</a>
+  <header>
+    <a class="brand" href="#top"><img src="/home/mark.svg" width="34" height="34" alt="">Serena</a>
+    <nav aria-label="Main">
+      <a href="#examples">Examples</a>
+      <a href="{{DOCS_BASE}}/documentation/serena/">Docs</a>
+      <a href="https://github.com/vercel-labs/serena">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="hero">
+      <div>
+        <h1>Desktop apps,<br>written in <em>Swift.</em></h1>
+        <p>Serena is a GPU-rendered UI framework for macOS, Linux, and Windows.</p>
+        <div class="actions">
+          <a class="primary" href="{{DOCS_BASE}}/documentation/serena/gettingstarted/">
+            Get started <span aria-hidden="true">→</span>
+          </a>
+          <a href="#examples">View examples <span aria-hidden="true">↓</span></a>
+        </div>
+      </div>
+      <img class="ribbon" src="/home/ribbon.svg" width="560" height="460" fetchpriority="high" alt="">
+    </div>
+
+    <section id="examples" tabindex="-1" aria-labelledby="examples-heading">
+      <div class="switcher">
+        <h2 id="examples-heading">Built with Serena</h2>
+        <fieldset aria-label="Choose an example">
+          <label>
+            <input type="radio" name="example" value="press" aria-controls="press" checked>
+            Press
+          </label>
+          <label>
+            <input type="radio" name="example" value="trail" aria-controls="trail">
+            Trail
+          </label>
+          <label>
+            <input type="radio" name="example" value="beat" aria-controls="beat">
+            Beat
+          </label>
+          <label>
+            <input type="radio" name="example" value="mail" aria-controls="mail">
+            Mail
+          </label>
+          <label>
+            <input type="radio" name="example" value="voice" aria-controls="voice">
+            Voice HUD
+          </label>
+          <label>
+            <input type="radio" name="example" value="launcher" aria-controls="launcher">
+            Launcher
+          </label>
+          <label>
+            <input type="radio" name="example" value="workspace" aria-controls="workspace">
+            Workspace
+          </label>
+          <label>
+            <input type="radio" name="example" value="controls" aria-controls="controls">
+            Controls
+          </label>
+        </fieldset>
+      </div>
+
+      <article id="press" aria-label="Press">
+        <a class="preview" href="/home/press-overprint.png">
+          <img src="/home/press-overprint.png" width="1280" height="800"
+               alt="Press with a two-color wave poster and print controls">
+          <span class="caption">
+            <span>App capture · 1280 × 800</span>
+            <span>Full size <span aria-hidden="true">↗</span></span>
+          </span>
+        </a>
+        <div>
+          <h3>A two-ink poster studio</h3>
+          <p>Shift one set of lines against the other to change the pattern. The print preview and
+            the composition thumbnails use the same Swift drawing code.</p>
+          <figure>
+            <figcaption>
+              Swift excerpt
+              <a href="https://github.com/vercel-labs/serena/blob/{{REVISION}}/Examples/SerenaPress/Poster.swift#L11-L16">
+                View source <span aria-hidden="true">→</span>
+              </a>
+            </figcaption>
+            <pre><code>let scale = size.x / <span class="value">540</span>
+context.<span class="call">fillRect</span>(
+  .zero, size: size, color: <span class="type">Bench</span>.paper
+)
+<span class="call">lettering</span>(in: &amp;context, scale: scale)
+design.<span class="call">draw</span>(
+  in: &amp;context,
+  origin: <span class="type">SIMD2</span>(<span class="value">0, 207</span>) * scale,
+  size: <span class="type">SIMD2</span>(<span class="value">540, 365</span>) * scale
+)</code></pre>
+          </figure>
+          <figure>
+            <figcaption>Run from the repo root · Swift 6.4+</figcaption>
+            <code class="command">swift run --package-path Examples serena-press --scene overprint --size 1280x800 --snap press.png --settle</code>
+          </figure>
+        </div>
+      </article>
+
+      <article id="trail" aria-label="Trail">
+        <a class="preview" href="/home/trail-ridge.png">
+          <img src="/home/trail-ridge.png" width="1280" height="800"
+               loading="lazy" fetchpriority="low"
+               alt="Trail with contour map, numbered stops and elevation profile">
+          <span class="caption">
+            <span>App capture · 1280 × 800</span>
+            <span>Full size <span aria-hidden="true">↗</span></span>
+          </span>
+        </a>
+        <div>
+          <h3>One trail, three views</h3>
+          <p>Select a waypoint on the map, in the route list, or on the elevation profile.
+            All three views follow the same selection in the fictional Alder Basin.</p>
+          <figure>
+            <figcaption>
+              Swift excerpt
+              <a href="https://github.com/vercel-labs/serena/blob/{{REVISION}}/Examples/SerenaTrail/TrailMap.swift#L72-L77">
+                View source <span aria-hidden="true">→</span>
+              </a>
+            </figcaption>
+            <pre><code><span class="type">ForEach</span>(guide.trail.stops.indices,
+        id: \.self) { index in
+  let mark = camera.<span class="call">project</span>(
+    guide.trail.stops[index].point
+  )
+  if camera.<span class="call">contains</span>(mark) {
+    <span class="call">mapButton</span>(index, at: mark)
+  }
+}</code></pre>
+          </figure>
+          <figure>
+            <figcaption>Run from the repo root · Swift 6.4+</figcaption>
+            <code class="command">swift run --package-path Examples serena-trail --scene ridge --size 1280x800 --snap trail.png --settle</code>
+          </figure>
+        </div>
+      </article>
+
+      <article id="beat" aria-label="Beat">
+        <a class="preview" href="/home/beat-groove.png">
+          <img src="/home/beat-groove.png" width="1280" height="800"
+               loading="lazy" fetchpriority="low"
+               alt="Beat with a rhythm display above six rows of drum pads">
+          <span class="caption">
+            <span>App capture · 1280 × 800</span>
+            <span>Full size <span aria-hidden="true">↗</span></span>
+          </span>
+        </a>
+        <div>
+          <h3>A visual drum sequencer</h3>
+          <p>Toggle pads to build a 16-step pattern. Press Play to watch the playhead cross
+            the grid at the tempo you set. The demo runs without audio.</p>
+          <figure>
+            <figcaption>
+              Swift excerpt
+              <a href="https://github.com/vercel-labs/serena/blob/{{REVISION}}/Examples/SerenaBeat/BeatSurface.swift#L199-L206">
+                View source <span aria-hidden="true">→</span>
+              </a>
+            </figcaption>
+            <pre><code><span class="type">Button</span> {
+  model.<span class="call">edit</span> { $0.<span class="call">toggle</span>(drum, step) }
+} label: {
+  <span class="type">Box</span>().<span class="call">frame</span>(width: <span class="value">13</span>, height: <span class="value">3</span>)
+    .<span class="call">background</span>(on ? <span class="type">Ink</span>.recess
+      .scaledOpacity(by: <span class="value">0.45</span>) : <span class="type">Color</span>.clear)
+    .<span class="call">cornerRadius</span>(<span class="value">2</span>)
+}
+.<span class="call">buttonStyle</span>(.plain)</code></pre>
+          </figure>
+          <figure>
+            <figcaption>Run from the repo root · Swift 6.4+</figcaption>
+            <code class="command">swift run --package-path Examples serena-beat --scene groove --size 1280x800 --snap beat.png --settle</code>
+          </figure>
+        </div>
+      </article>
+
+      <article id="mail" aria-label="Mail">
+        <a class="preview" href="/home/mail-mimestream.png">
+          <img src="/home/mail-mimestream.png" width="1280" height="800"
+               loading="lazy" fetchpriority="low"
+               alt="Mail showing an architecture studio inbox and two attachment previews">
+          <span class="caption">
+            <span>App capture · 1280 × 800</span>
+            <span>Full size <span aria-hidden="true">↗</span></span>
+          </span>
+        </a>
+        <div>
+          <h3>A studio inbox</h3>
+          <p>Read a thread alongside the message list. Reply in a separate window or swipe a
+            message to archive it. The mailbox uses local sample data.</p>
+          <figure>
+            <figcaption>
+              Swift excerpt
+              <a href="https://github.com/vercel-labs/serena/blob/{{REVISION}}/Examples/SerenaMail/MailView.swift#L51-L55">
+                View source <span aria-hidden="true">→</span>
+              </a>
+            </figcaption>
+            <pre><code>if openWindow != .default {
+  <span class="call">openWindow</span>(
+    id: <span class="value">"composer"</span>,
+    value: model.<span class="call">makeComposeDraft</span>(
+      replyingTo: message
+    )
+  )
+} else {
+  model.<span class="call">openComposerSheet</span>(replyingTo: message)
+}</code></pre>
+          </figure>
+          <figure>
+            <figcaption>Run from the repo root · Swift 6.4+</figcaption>
+            <code class="command">swift run --package-path Examples serena-mail --scene inbox-light --size 1280x800 --snap mail.png --settle</code>
+          </figure>
+        </div>
+      </article>
+
+      <article id="voice" aria-label="Voice HUD">
+        <a class="preview" href="/home/voice-hud-hex.png">
+          <img src="/home/voice-hud-hex.png" width="960" height="540"
+               loading="lazy" fetchpriority="low"
+               alt="Voice HUD with transcript, waveform and recording controls over a lake">
+          <span class="caption">
+            <span>App capture · 960 × 540</span>
+            <span>Full size <span aria-hidden="true">↗</span></span>
+          </span>
+        </a>
+        <div>
+          <h3>A floating dictation panel</h3>
+          <p>This panel shows a sample transcript and a waveform over an illustrated landscape.
+            The renderer reads simulated speech levels directly from <code>LiveBars</code>.</p>
+          <figure>
+            <figcaption>
+              Swift excerpt
+              <a href="https://github.com/vercel-labs/serena/blob/{{REVISION}}/Examples/SerenaVoiceHUD/VoiceHUDView.swift#L118-L122">
+                View source <span aria-hidden="true">→</span>
+              </a>
+            </figcaption>
+            <pre><code><span class="type">LiveWaveformView</span>(
+  bars: model.audioBars,
+  color: recording ? <span class="type">Ink</span>.ivory : <span class="type">Ink</span>.muted,
+  gapRatio: <span class="value">0.52</span>
+)
+.<span class="call">frame</span>(width: recording ? <span class="value">160</span> : <span class="value">88</span>, height: <span class="value">40</span>)
+.<span class="call">flexShrink</span>(<span class="value">0</span>)</code></pre>
+          </figure>
+          <figure>
+            <figcaption>Run from the repo root · Swift 6.4+</figcaption>
+            <code class="command">swift run --package-path Examples serena-voice-hud --scene recording-dark --size 960x540 --snap voice.png --settle</code>
+          </figure>
+        </div>
+      </article>
+
+      <article id="launcher" aria-label="Launcher">
+        <a class="preview" href="/home/launcher-raycast.png">
+          <img src="/home/launcher-raycast.png" width="1080" height="700"
+               loading="lazy" fetchpriority="low"
+               alt="Launcher with translucent command palette and calculator">
+          <span class="caption">
+            <span>App capture · 1080 × 700</span>
+            <span>Full size <span aria-hidden="true">↗</span></span>
+          </span>
+        </a>
+        <div>
+          <h3>A floating command palette</h3>
+          <p>A tinted glass panel keeps the backdrop visible behind search results
+            and an inline calculator.</p>
+          <figure>
+            <figcaption>
+              Swift excerpt
+              <a href="https://github.com/vercel-labs/serena/blob/{{REVISION}}/Examples/SerenaLauncher/LauncherView.swift#L173-L177">
+                View source <span aria-hidden="true">→</span>
+              </a>
+            </figcaption>
+            <pre><code>.frame(width: <span class="value">680</span>)
+.<span class="call">glassEffect</span>(
+  .regular.tint(paletteTint).interactive(),
+  in: <span class="type">RoundedRectangle</span>(
+    cornerRadius: <span class="value">16</span>, style: .continuous
+  )
+)</code></pre>
+          </figure>
+          <figure>
+            <figcaption>Run from the repo root · Swift 6.4+</figcaption>
+            <code class="command">swift run --package-path Examples serena-launcher --scene palette-dark --size 1080x700 --theme dark --snap launcher.png --settle</code>
+          </figure>
+        </div>
+      </article>
+
+      <article id="workspace" aria-label="Workspace">
+        <a class="preview" href="/home/workspace-agent.png">
+          <img src="/home/workspace-agent.png" width="1280" height="800"
+               loading="lazy" fetchpriority="low"
+               alt="Workspace with changed files, Swift diff and agent log">
+          <span class="caption">
+            <span>App capture · 1280 × 800</span>
+            <span>Full size <span aria-hidden="true">↗</span></span>
+          </span>
+        </a>
+        <div>
+          <h3>Code review and agent logs</h3>
+          <p>Select a file to see its Swift diff and related entries in a simulated 50,000-row log.
+            The list builds only the rows in and around the visible range.</p>
+          <figure>
+            <figcaption>
+              Swift excerpt
+              <a href="https://github.com/vercel-labs/serena/blob/{{REVISION}}/Examples/SerenaAgentWorkspace/WorkspacePanes.swift#L241-L249">
+                View source <span aria-hidden="true">→</span>
+              </a>
+            </figcaption>
+            <pre><code><span class="type">List</span>(
+  count: <span class="type">WorkspaceModel</span>.totalLogRows,
+  estimatedRowHeight: <span class="type">Double</span>(
+    <span class="type">WorkspaceModel</span>.logRowHeight
+  ),
+  overscan: <span class="value">2</span>,
+  scrollOffset: model.logScrollOffset,
+  onScroll: { model.<span class="call">scrollLogs</span>(by: $0) }
+) { index in
+  <span class="call">logRow</span>(index: index)
+}</code></pre>
+          </figure>
+          <figure>
+            <figcaption>Run from the repo root · Swift 6.4+</figcaption>
+            <code class="command">swift run --package-path Examples serena-agent-workspace --scene diff-review --size 1280x800 --theme dark --snap workspace.png --settle</code>
+          </figure>
+        </div>
+      </article>
+
+      <article id="controls" aria-label="Controls">
+        <a class="preview" href="/home/showcase-primitives.png">
+          <img src="/home/showcase-primitives.png" width="1280" height="800"
+               loading="lazy" fetchpriority="low"
+               alt="Controls with inputs, shapes, chart and a million-row list">
+          <span class="caption">
+            <span>App capture · 1280 × 800</span>
+            <span>Full size <span aria-hidden="true">↗</span></span>
+          </span>
+        </a>
+        <div>
+          <h3>Controls bound to state</h3>
+          <p>The slider and label share a value. Drag the slider to update the exposure percentage.</p>
+          <figure>
+            <figcaption>
+              Swift excerpt
+              <a href="https://github.com/vercel-labs/serena/blob/{{REVISION}}/Examples/SerenaShowcase/PrimitivesScene.swift#L208-L211">
+                View source <span aria-hidden="true">→</span>
+              </a>
+            </figcaption>
+            <pre><code><span class="type">Slider</span>(
+  value: $model.exposure,
+  in: <span class="value">0...100</span>, step: <span class="value">1</span>
+) {
+  <span class="type">Text</span>(<span class="value">"Exposure (\(Int(model.exposure))%)"</span>)
+}
+.<span class="call">fillCrossAxis</span>()</code></pre>
+          </figure>
+          <figure>
+            <figcaption>Run from the repo root · Swift 6.4+</figcaption>
+            <code class="command">swift run --package-path Examples serena-showcase --scene primitives --size 1280x800 --theme dark --snap controls.png --settle</code>
+          </figure>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <footer>
+    <p>Serena · <a href="https://github.com/vercel-labs/serena/blob/{{REVISION}}/LICENSE">Apache-2.0</a></p>
+    <nav aria-label="Guides">
+      <a href="{{DOCS_BASE}}/documentation/serena/gettingstarted/">Getting started</a>
+      <a href="{{DOCS_BASE}}/documentation/serena/comingfromswiftui/">Coming from SwiftUI</a>
+      <a href="{{DOCS_BASE}}/documentation/serena/testingandverification/">Testing</a>
+    </nav>
+  </footer>
+</body>
+</html>

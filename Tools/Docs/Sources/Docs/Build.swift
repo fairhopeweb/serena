@@ -56,8 +56,40 @@ extension Docs {
       docc, "process-archive", "transform-for-static-hosting", combined,
       "--hosting-base-path", base, "--output-path", work.appending(path: "site").path,
     ])
+    try prepareEntry(in: work.appending(path: "site"))
     try site.publish(from: work, root: root, prebuilt: prebuilt)
     print("Documentation site built successfully at \(output.path)")
+  }
+
+  // DocC leaves the archive root untransformed. Reuse its base-aware package shell
+  // for rewrites so each deep link loads the same assets as a static article.
+  func prepareEntry(in archive: URL) throws {
+    let shell = archive.appending(path: "documentation/index.html")
+    guard kind(shell) == .typeRegular,
+      kind(archive.appending(path: "documentation/serena/index.html")) == .typeRegular,
+      kind(archive.appending(path: "data/documentation/serena.json")) == .typeRegular
+    else { throw Failure("Missing DocC package or Serena module page") }
+    var html = try String(contentsOf: shell, encoding: .utf8)
+    guard let script = html.firstRange(of: "<script"),
+      html.contains("src=\"/\(base)/js/"), html.contains("href=\"/\(base)/css/")
+    else { throw Failure("Missing DocC assets under /\(base)/") }
+
+    // The DocC router only handles documentation and tutorial paths. Normalize
+    // the base URL before it starts, preserving deep links, queries and fragments.
+    let landing = """
+      <script>
+      (() => {
+        const root = "/\(base)";
+        const path = location.pathname.replace(/\\/$/, "");
+        if (path === root || path === root + "/index" || path === root + "/index.html") {
+          const destination = root + "/documentation/serena/" + location.search + location.hash;
+          history.replaceState(history.state, "", destination);
+        }
+      })();
+      </script>
+      """
+    html.insert(contentsOf: landing, at: script.lowerBound)
+    try Data(html.utf8).write(to: archive.appending(path: "index.html"), options: .atomic)
   }
 
   func stageGraphs(_ modules: [String], in work: URL) throws {

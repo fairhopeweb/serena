@@ -42,6 +42,22 @@ Choose additional checks based on what changed:
   [headless build without native downloads](Sources/Serena/Serena.docc/PackagingAndDistribution.md).
   The package manifest and the archives in Serena's release must agree on SHA-256 checksums.
 
+## Preview the website
+
+Edit the [homepage](docs/home/index.html) and [stylesheet](docs/home/style.css) in a Git
+checkout. The build fills in the DocC base path and pins source links to the current commit.
+To preview the complete site locally with Swift 6.4 and Python 3, run
+
+```sh
+bash scripts/build-docs.sh --strict --vercel-prebuilt
+python3 -m http.server 8000 --bind 127.0.0.1 --directory .vercel/output/static
+```
+
+Open [the homepage](http://127.0.0.1:8000/), follow **Get started**, and switch examples with
+the arrow keys. To update a capture, run the command shown alongside it and put the PNG in
+[`docs/assets/`](docs/assets/) under the filename used by the page. Check the Swift excerpt
+and its line numbers with `swift test --filter DocsVerificationTests`.
+
 ## Open a pull request
 
 Push your branch to your fork and open a pull request against `main`. Explain the user-visible
