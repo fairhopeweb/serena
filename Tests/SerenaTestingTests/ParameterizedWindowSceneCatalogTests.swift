@@ -152,6 +152,7 @@ struct ParameterizedWindowSceneCatalogTests {
         LiveOpenApp.self,
         arguments: ["--window"],
         dropExecutableName: false,
+        useMockLaunchContext: true,
         windowFactory: { cfg in
           titles.withLock { $0.append(cfg.title) }
           return MockLiveWindowHost(config: cfg)
@@ -188,6 +189,7 @@ struct ParameterizedWindowSceneCatalogTests {
         DaemonPayloadOnlyApp.self,
         arguments: ["--window"],
         dropExecutableName: false,
+        useMockLaunchContext: true,
         windowFactory: { cfg in
           hostsCreated.withLock { $0 += 1 }
           return MockLiveWindowHost(config: cfg)

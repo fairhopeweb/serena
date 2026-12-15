@@ -35,9 +35,13 @@ extension DesktopAppLauncher {
     resolve: @escaping @Sendable () async throws -> DesktopLaunchPlan<Output>
   ) throws -> Output {
     try DesktopWindowLoop.validateOptions(options)
-    let nativeSession =
-      !options.useMockLaunchContext && MainThreadAwaiter.canBlockForLaunch(nativeWindow: true)
-    let mainLoop = try makeNativeMainLoopIfNeeded(nativeSession: nativeSession)
+    let nativeSession = !options.useMockLaunchContext
+    if nativeSession {
+      try validateLaunchContext(nativeWindow: true)
+      try DesktopMainLoopPlatform.validateRequestedDriver(options.videoDriverOverride)
+    }
+    let mainLoop = try makeNativeMainLoopIfNeeded(
+      nativeSession: nativeSession, controller: controller)
     defer { mainLoop?.shutdown() }
     SerenaGPUBackend.registerAsDefaultPipelineBackend()
     DesktopOSDrivers.registerDefaultFactories()
@@ -89,7 +93,6 @@ internal final class DesktopLifecycle<Output: Sendable> {
   var deferredCloseHosts: [any LiveWindowHost] = []
   var deferredLeaseReleaseHosts: [any DesktopDisplaySourceHost] = []
   var retirementInitiatedThisTurn = false
-  var mainLoopUnavailable = false
 
   init(
     options: DesktopLaunchOptions, controller: DesktopAppController,
@@ -99,9 +102,7 @@ internal final class DesktopLifecycle<Output: Sendable> {
     nativeSession: Bool? = nil,
     mainLoop: (any DesktopMainLoopOwner)? = nil
   ) {
-    self.nativeSession =
-      nativeSession
-      ?? (!options.useMockLaunchContext && MainThreadAwaiter.canBlockForLaunch(nativeWindow: true))
+    self.nativeSession = nativeSession ?? !options.useMockLaunchContext
     self.mainLoop = mainLoop
     useLiveOSDrivers =
       options.videoDriverOverride == nil && windowFactory == nil
@@ -132,7 +133,7 @@ internal final class DesktopLifecycle<Output: Sendable> {
     // Share the bounded native inbox with the shell and defer validation until resolution.
     launchURLBridge?.install { [commands] in commands.wake.wake() }
     attachControllerToSessionWake()
-    startup = Task(priority: .userInitiated) { [commands] in
+    startup = commands.launchTask { [commands] in
       do {
         let plan = try await resolve()
         commands.enqueue { $0.prepare(plan, token: token) }
@@ -153,14 +154,14 @@ internal final class DesktopLifecycle<Output: Sendable> {
     retirementInitiatedThisTurn = false
 
     publishActiveWakeDestination(initialPrimary)
-    if let mainLoop, !mainLoopUnavailable {
+    if let mainLoop {
       if case .modeUnavailable = mainLoop.serviceReadyMainJobs() {
         handleMainLoopModeUnavailable()
       }
     }
-    let turnEpoch =
-      (mainLoop != nil && !mainLoopUnavailable)
-      ? mainLoop?.captureEpochAndConsumeReasons().epoch : nil
+    let turnEpoch = mainLoop?.captureEpochAndConsumeReasons().epoch
+    // Commands and advancement can enter nested native loops (e.g. menu tracking).
+    // Only SDK operations and the tasks we launch inherit this session.
     for command in commands.drainSlice(maxCount: DesktopTurnPlanner.defaultCommandSliceLimit) {
       command(self)
     }
@@ -173,16 +174,6 @@ internal final class DesktopLifecycle<Output: Sendable> {
     closeDeferredHostsIfReady()
 
     let providerTimeoutCap = serviceDueProviders()
-    if mainLoopUnavailable {
-      if let outcome {
-        closeDeferredHostsIfReady()
-        return outcome
-      }
-      if !commands.hasQueuedCommands {
-        gate.wait(timeoutMilliseconds: -1)
-      }
-      return nil
-    }
     if let outcome, commands.finish(), !hasPendingRetirements {
       closeDeferredHostsIfReady()
       return outcome
@@ -191,6 +182,9 @@ internal final class DesktopLifecycle<Output: Sendable> {
     var nativeBatchHasMore = false
     if mainLoop != nil {
       nativeBatchHasMore = drainNativeEventBatch(expectedPrimary: initialIdentity)
+      #if os(Windows) && canImport(Dispatch)
+        finishWindowsMessages()
+      #endif
       closeDeferredHostsIfReady()
     }
     waitForEvents(
@@ -203,9 +197,7 @@ internal final class DesktopLifecycle<Output: Sendable> {
   }
 
   private func publishActiveWakeDestination(_ primary: PumpTarget?) {
-    if mainLoopUnavailable {
-      commands.wake.setPrimary(gate)
-    } else if let mainLoop {
+    if let mainLoop {
       commands.wake.setPrimary(MainLoopReasonWakeHandle(sink: mainLoop.wakeSink, reason: .command))
     } else {
       commands.wake.setPrimary(primary?.host.wakeHandle ?? idleWakeHandle)
@@ -276,10 +268,15 @@ internal final class DesktopLifecycle<Output: Sendable> {
 
   func report(_ stats: DesktopWindowStats) {
     guard let plan else { return }
-    Task(priority: .userInitiated) { [commands] in
+    commands.launchTask { [commands] in
       let result = await plan.report(stats)
       commands.enqueue { $0.outcome = .success(result) }
     }
+  }
+
+  /// Deliver app actions in their session only after native tracking has returned.
+  private func deliver(_ handler: () -> Void) {
+    MainThreadBridge.$local.withValue(commands, operation: handler)
   }
 
   private func advance(_ session: Session) {
@@ -294,7 +291,7 @@ internal final class DesktopLifecycle<Output: Sendable> {
       startup?.cancel()
     }
     if phase.isLive && !stopping {
-      DesktopWindowLoop.pumpDaemonSources(slots: activeSlots, session: session)
+      DesktopWindowLoop.pumpDaemonSources(slots: activeSlots, session: session, deliver: deliver)
     }
     if phase.isLive || stopping || phase == .available(.startup) {
       updateSlots(session, closingAll: stopping)
@@ -333,7 +330,8 @@ internal final class DesktopLifecycle<Output: Sendable> {
   private func startServices(_ session: Session) {
     let daemon = session.daemon
     daemon.installMenuBarExtras(
-      activeWakeProxy: commands.wake, controller: controller, hasSettings: session.hasSettings)
+      activeWakeProxy: commands.wake, controller: controller, hasSettings: session.hasSettings,
+      deliver: deliver)
     if !daemon.menuBarExtras.isEmpty && !daemon.trayCenter.hasInstalledItems,
       !activeSlots.contains(where: { $0.context.host.windowState.isVisible })
     {
@@ -348,7 +346,7 @@ internal final class DesktopLifecycle<Output: Sendable> {
     }
     guard case .one(.startServices(let token)) = machine.send(.startServices) else { return }
     let handles = activeSlots.map { $0.context.makeHandle() }
-    startup = Task(priority: .userInitiated) { [commands, controller] in
+    startup = commands.launchTask { [commands, controller] in
       do {
         try await session.hooks.onBeforeEventLoopStart?(handles, controller)
         commands.enqueue { $0.startWorkers(session, token: token) }
@@ -373,10 +371,12 @@ internal final class DesktopLifecycle<Output: Sendable> {
     for index in activeSlots.indices {
       activate(&activeSlots[index], session: session)
     }
-    callback = DesktopWindowLoop.launchReadyCallbackIfNeeded(
-      slots: activeSlots, controller: controller,
-      onPrimaryHostReady: session.hooks.onPrimaryHostReady,
-      onWindowsReady: plan?.onWindowsReady, callbackErrorBox: session.callbackErrorBox)
+    callback = MainThreadBridge.$local.withValue(commands) {
+      DesktopWindowLoop.launchReadyCallbackIfNeeded(
+        slots: activeSlots, controller: controller,
+        onPrimaryHostReady: session.hooks.onPrimaryHostReady,
+        onWindowsReady: plan?.onWindowsReady, callbackErrorBox: session.callbackErrorBox)
+    }
   }
 }
 
@@ -469,7 +469,7 @@ extension DesktopLifecycle {
   ) {
     let workers = draining.compactMap(\.workersTask)
     let states = draining.map(\.context.appState)
-    Task(priority: .userInitiated) { [commands] in
+    commands.launchTask { [commands] in
       // A cancelled callback may need service shutdown to return.
       await afterExit?()
       await callback?.value

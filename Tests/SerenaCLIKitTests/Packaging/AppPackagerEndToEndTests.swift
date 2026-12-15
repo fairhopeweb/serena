@@ -307,8 +307,8 @@ struct AppPackagerEndToEndTests {
     let binDir = "\(root)/build"
     let outDir = "\(root)/dist"
     try PackagerTestSupport.makeDirectory(binDir)
-    let fakeExe = "\(binDir)/demo-win"
-    try POSIXFileIO.writeBytes([0x4D, 0x5A, 0x90, 0x00], to: fakeExe)
+    let fakeExe = "\(binDir)/demo-win.exe"
+    try await PackagingTestSupport.writeWindowsExecutable(at: fakeExe)
     try PackagerTestSupport.createSampleResourceBundle(in: binDir)
 
     let options = PackageOptions(
@@ -326,14 +326,20 @@ struct AppPackagerEndToEndTests {
     let result = try await AppPackager.package(options)
     #expect(result.format == .portableWin)
     #expect(result.artifactPath == "\(outDir)/DemoWin-windows-\(WindowsPackager.windowsArchLabel)")
-    #expect(result.binarySizeBytes == 4)
+    #expect(result.binarySizeBytes == PackageFileSystem.fileSize(at: fakeExe))
     #expect(result.copiedResourceBundles == ["SampleAssets.bundle"])
     #expect(!result.signed)
     #expect(!result.verified)
 
     let stagedExe = "\(result.artifactPath)/demo-win.exe"
     let manifestPath = "\(stagedExe).manifest"
-    #expect(try POSIXFileIO.readBytes(at: stagedExe) == [0x4D, 0x5A, 0x90, 0x00])
+    let original = try POSIXFileIO.readBytes(at: fakeExe)
+    #expect(try POSIXFileIO.readBytes(at: stagedExe) == original)
+    #if os(Windows)
+      #expect(result.embeddedLibraries.contains("swiftDispatch.dll"))
+      #expect(result.embeddedLibraries.contains("dispatch.dll"))
+      #expect(!result.embeddedLibraries.contains("Foundation.dll"))
+    #endif
     let manifest = try POSIXFileIO.readUTF8(at: manifestPath)
     #expect(manifest.contains("PerMonitorV2"))
     #expect(manifest.contains("UTF-8"))

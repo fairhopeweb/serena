@@ -156,7 +156,8 @@ public final class NativeMenuCenter: Sendable {
     _ spec: NativeMenuSpec,
     in windowHandle: NativeSurfaceHandle,
     at position: SIMD2<Float>,
-    handlers: [String: @Sendable () -> Void] = [:]
+    handlers: [String: @Sendable () -> Void] = [:],
+    deliver: (() -> Void) -> Void = { $0() }
   ) -> Bool {
     guard !spec.items.isEmpty && position.x.isFinite && position.y.isFinite else { return false }
     guard !storage.withLock({ $0.isShutDown }),
@@ -164,8 +165,10 @@ public final class NativeMenuCenter: Sendable {
     else { return false }
     // Popup handlers are scoped to one tracking loop, including IDs shared with the main menu.
     let (observer, fallback) = storage.withLock { ($0.eventObserver, $0.explicitHandlers[id]) }
-    observer?(.itemSelected(id: id))
-    (handlers[id] ?? fallback)?()
+    deliver {
+      observer?(.itemSelected(id: id))
+      (handlers[id] ?? fallback)?()
+    }
     return true
   }
 
@@ -179,17 +182,19 @@ public final class NativeMenuCenter: Sendable {
   }
 
   @discardableResult
-  package func pollEvents() -> [NativeMenuEvent] {
+  package func pollEvents(deliver: (() -> Void) -> Void = { $0() }) -> [NativeMenuEvent] {
     let events = driver.drainEvents()
     guard !events.isEmpty else { return [] }
     let (mainHandlers, explicit, observer) = storage.withLock {
       ($0.mainMenuHandlers, $0.explicitHandlers, $0.eventObserver)
     }
     for event in events {
-      observer?(event)
-      if case .itemSelected(let id) = event {
-        let action = mainHandlers[id] ?? explicit[id]
-        action?()
+      deliver {
+        observer?(event)
+        if case .itemSelected(let id) = event {
+          let action = mainHandlers[id] ?? explicit[id]
+          action?()
+        }
       }
     }
     return events

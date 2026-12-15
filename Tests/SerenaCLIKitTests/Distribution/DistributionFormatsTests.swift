@@ -476,7 +476,7 @@ struct WindowsFormatTests {
     let root = try Phase44Support.makeTempDir(prefix: "win-port")
     defer { Phase44Support.removeTree(root) }
     let fakeExe = PackageFileSystem.joinPath(root, "nova-app.exe")
-    try POSIXFileIO.writeBytes([0x4D, 0x5A, 0x90, 0x00], to: fakeExe)
+    try await PackagingTestSupport.writeWindowsExecutable(at: fakeExe)
     let relativeOutput = PackageFileSystem.makeTemporaryPath(in: ".", prefix: "serena-dist")
     defer { Phase44Support.removeTree(relativeOutput) }
     let res = try await AppPackager.package(
@@ -503,7 +503,7 @@ struct WindowsFormatTests {
     defer { Phase44Support.removeTree(root) }
     let outDir = PackageFileSystem.joinPath(root, "dist")
     let fakeExe = PackageFileSystem.joinPath(root, "nova-app.exe")
-    try POSIXFileIO.writeBytes([0x4D, 0x5A, 0x90, 0x00], to: fakeExe)
+    try await PackagingTestSupport.writeWindowsExecutable(at: fakeExe)
 
     let msixRes = try await AppPackager.package(
       PackageOptions(

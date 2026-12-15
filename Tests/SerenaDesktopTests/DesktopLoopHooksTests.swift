@@ -69,7 +69,7 @@ struct DesktopLoopHooksTests {
         options: DesktopLaunchOptions(
           preferNativeWebGPU: false,
           visible: false,
-          enableAccessibility: false
+          enableAccessibility: false, useMockLaunchContext: true
         ),
         hooks: hooks,
         controller: controller,
@@ -108,7 +108,7 @@ struct DesktopLoopHooksTests {
           preferNativeWebGPU: false,
           visible: false,
           enableAccessibility: false,
-          maxFrames: 1
+          maxFrames: 1, useMockLaunchContext: true
         ),
         windowFactory: { MockDesktopWindowHost(config: $0) },
         makeRoot: { Text("GPU Registered") }
@@ -144,7 +144,7 @@ struct DesktopLoopHooksTests {
           options: DesktopLaunchOptions(
             preferNativeWebGPU: false,
             visible: false,
-            enableAccessibility: true
+            enableAccessibility: true, useMockLaunchContext: true
           ),
           hooks: hooks,
           windowFactory: { cfg in
@@ -195,7 +195,7 @@ struct DesktopLoopHooksTests {
           options: DesktopLaunchOptions(
             preferNativeWebGPU: false,
             visible: false,
-            enableAccessibility: true
+            enableAccessibility: true, useMockLaunchContext: true
           ),
           hooks: hooks,
           windowFactory: { cfg in
@@ -245,7 +245,8 @@ struct DesktopLoopHooksTests {
         let host = Mutex<MockDesktopWindowHost?>(nil)
         _ = try await runOffCooperativePool {
           try DesktopAppLauncher.runSingleWindow(
-            options: DesktopLaunchOptions(preferNativeWebGPU: false, enableAccessibility: false),
+            options: DesktopLaunchOptions(
+              preferNativeWebGPU: false, enableAccessibility: false, useMockLaunchContext: true),
             hooks: hooks,
             windowFactory: { config in
               let mock = MockDesktopWindowHost(config: config)

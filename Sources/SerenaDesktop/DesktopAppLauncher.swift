@@ -306,7 +306,6 @@ public enum DesktopAppLauncher {
   public static func launch<A: App>(
     makeApp: @escaping @AppActor () async throws -> A, options: DesktopLaunchOptions = .init()
   ) throws {
-    try validateLaunchContext(nativeWindow: true)
     _ = try run(makeApp: makeApp, options: options)
   }
 
@@ -315,6 +314,12 @@ public enum DesktopAppLauncher {
       throw .invalidConfiguration(
         "Launch from synchronous main on OS Thread 0, outside Swift tasks.")
     }
+    #if os(macOS)
+      if nativeWindow && DesktopAppRunLoop.isRunning {
+        throw .invalidConfiguration(
+          "Launch from synchronous main before entering the macOS run loop or a queued callback.")
+      }
+    #endif
   }
 
   /// Runs the declarative multi-window desktop loop synchronously on the calling OS thread,

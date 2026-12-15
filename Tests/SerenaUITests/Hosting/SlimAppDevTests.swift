@@ -156,7 +156,7 @@ struct SlimAppDevTests {
     let options = DesktopLaunchOptions(
       preferNativeWebGPU: false,
       visible: false,
-      enableAccessibility: false
+      enableAccessibility: false, useMockLaunchContext: true
     )
 
     _ = try await runOffCooperativePool(name: "test.p45.slimdev") {

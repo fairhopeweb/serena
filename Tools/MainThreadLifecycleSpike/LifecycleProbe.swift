@@ -6,6 +6,9 @@ private import SerenaRuntime
 private import SerenaUI
 private import Synchronization
 
+#if canImport(Dispatch)
+  private import Dispatch
+#endif
 #if canImport(Darwin)
   private import Darwin
 #elseif canImport(Glibc)
@@ -65,6 +68,7 @@ private final class Probe: Sendable {
   @MainActor
   func mark(_ step: String) {
     UnrelatedMainActorSDK.assertInitialMainThread(originThreadID)
+    precondition(MainThreadBridge.currentSession != nil, "Missing session for \(step)")
     steps.withLock { $0.append(step) }
   }
 
@@ -173,56 +177,81 @@ private final class SecondLaunchFlags: Sendable {
   let nestedRejected = Mutex(false)
 }
 
+/// A callback registered by one session can arrive on a foreign thread in another.
 private final class StaleDelegateProbe: Sendable {
-  private let gate = OSConditionLock()
-  private let armed = Mutex(false)
-  private let shouldFire = Mutex(false)
-  private let finished = Mutex(false)
-  private let syncRejected = Mutex(false)
-  private let asyncRejected = Mutex(false)
+  private typealias Callback = @Sendable () -> Task<Void, Never>
+  private let callback = Mutex<Callback?>(nil)
 
-  /// Spawns an unstructured task inside Launch 1 so it inherits Launch 1's `@TaskLocal` sink.
   func registerInsideFirstLaunch() {
-    Task {
-      self.gate.withLock {
-        self.armed.withLock { $0 = true }
-        self.gate.signal()
-      }
-      while !self.shouldFire.withLock({ $0 }) {
-        try? await Task.sleep(for: .milliseconds(2))
-      }
-      let syncAccepted = MainThreadBridge.run {
-        preconditionFailure("Stale Launch 1 delegate executed during Launch 2")
-      }
-      self.syncRejected.withLock { $0 = !syncAccepted }
-      do {
-        _ = try await MainThreadBridge.runAsync {
-          preconditionFailure("Stale Launch 1 async delegate executed during Launch 2")
+    guard let session = MainThreadBridge.currentSession else {
+      preconditionFailure("Missing active session at registration")
+    }
+    callback.withLock { save in
+      save = {
+        precondition(MainThreadBridge.currentSession == nil)
+        precondition(!MainThreadBridge.run { preconditionFailure("Stale main callback accepted") })
+        precondition(!session.run { preconditionFailure("Stale delegate accepted") })
+        return Task {
+          precondition(MainThreadBridge.currentSession == nil)
+          do {
+            _ = try await MainThreadBridge.runAsync { 1 }
+            preconditionFailure("Child task inherited an unrelated launch")
+          } catch MainThreadBridge.Error.inactive {
+            // No session can be inferred from delivery on the main thread.
+          } catch {
+            preconditionFailure("Unexpected unbound task error")
+          }
+          do {
+            _ = try await session.runAsync { 1 }
+            preconditionFailure("Stale async delegate accepted")
+          } catch MainThreadBridge.Error.inactive {
+            // A captured session stays closed across subsequent launches.
+          } catch {
+            preconditionFailure("Unexpected stale session error")
+          }
         }
-      } catch MainThreadBridge.Error.inactive {
-        self.asyncRejected.withLock { $0 = true }
-      } catch {
-        preconditionFailure("Unexpected stale delegate error: \(error)")
       }
-      self.finished.withLock { $0 = true }
     }
-  }
-
-  func waitUntilArmed() async {
-    for _ in 0..<250 where !armed.withLock({ $0 }) {
-      try? await Task.sleep(for: .milliseconds(2))
-    }
-    precondition(armed.withLock { $0 }, "Stale delegate failed to arm")
   }
 
   func fireAndVerifyRejected() async {
-    shouldFire.withLock { $0 = true }
-    for _ in 0..<250 where !finished.withLock({ $0 }) {
-      try? await Task.sleep(for: .milliseconds(2))
+    guard let saved = callback.withLock({ $0 }),
+      let current = MainThreadBridge.currentSession
+    else { preconditionFailure("Missing captured delegate destination") }
+    let workerChild = Mutex<Task<Void, Never>?>(nil)
+    let worker = NativeWorker(name: "lifecycle.external.callback") {
+      precondition(MainThreadBridge.currentSession == nil)
+      precondition(!MainThreadBridge.run { preconditionFailure("Unbound callback accepted") })
+      let child = saved()
+      workerChild.withLock { $0 = child }
+      precondition(current.run { MainActor.preconditionIsolated() })
     }
-    precondition(finished.withLock { $0 }, "Stale delegate did not complete")
-    precondition(syncRejected.withLock { $0 }, "Stale delegate sync run was not rejected")
-    precondition(asyncRejected.withLock { $0 }, "Stale delegate async run was not rejected")
+    guard let worker else { preconditionFailure("Could not start delegate worker") }
+    worker.join()
+    guard let task = workerChild.withLock({ $0 }) else {
+      preconditionFailure("Missing worker task")
+    }
+    await task.value
+    #if canImport(Dispatch)
+      let child = await withCheckedContinuation { reply in
+        DispatchQueue.main.async { reply.resume(returning: saved()) }
+      }
+      await child.value
+    #endif
+  }
+}
+
+/// A self-resubmitting command must not starve an unrelated main job in a windowless turn.
+@MainActor
+private final class BusyTurnProbe {
+  private var count = 0
+  private var served = false
+
+  func submit() {
+    if count == 0 { Task { @MainActor in self.served = true } }
+    count += 1
+    precondition(count < 10_000, "Busy bridge traffic starved the main actor")
+    if !served { precondition(MainThreadBridge.run { self.submit() }) }
   }
 }
 
@@ -237,7 +266,27 @@ struct LifecycleProbe {
     #if canImport(Darwin)
       precondition(pthread_main_np() != 0, "LifecycleProbe must start on OS Thread 0")
     #endif
+    if CommandLine.arguments.contains("--storage") {
+      try desktopWindowLoopMetadataAndFlush()
+      print("Desktop metadata, scene phase and storage flush verified on SDL")
+      return
+    }
+    if CommandLine.arguments.contains("--drivers") {
+      try verifyDriverAdmission()
+      print("Driver admission verified")
+      return
+    }
     let driverOverride = resolveVideoDriverOverride()
+    #if os(Linux) || os(Windows)
+      if CommandLine.arguments.contains("--idle-stop") {
+        #if os(Linux)
+          // The external supervisor owns the timeout so the idle sample has no child timer.
+          _ = alarm(0)
+        #endif
+        try runIdleStopProbe(driver: driverOverride)
+        return
+      }
+    #endif
     let staleDelegate = StaleDelegateProbe()
 
     verifyInactiveOutsideSession()
@@ -252,6 +301,12 @@ struct LifecycleProbe {
       staleDelegate: staleDelegate)
     verifyInactiveOutsideSession()
 
+    #if os(macOS)
+      try MacLifecycleProbe.exerciseDock()
+      if SerenaConfiguration.environmentVariable("SERENA_MENU_SPIKE") == "1" {
+        try MacLifecycleProbe.exerciseMenu()
+      }
+    #endif
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
       _ = alarm(0)
     #endif
@@ -328,7 +383,7 @@ struct LifecycleProbe {
     let stats = try DesktopAppLauncher.run(
       makeApp: {
         staleDelegate.registerInsideFirstLaunch()
-        await staleDelegate.waitUntilArmed()
+        try await MainThreadBridge.runAsync { BusyTurnProbe().submit() }
         try await probe.exerciseResolvePhase()
         var app = ProbeApp()
         app.probe = probe

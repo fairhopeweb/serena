@@ -430,7 +430,7 @@ extension DesktopLifecycle {
     opening = entry
     DesktopWindowLoop.prepareSingleWindowSlot(
       descriptor: entry.descriptor, windowID: entry.windowID, hostGeneration: entry.hostGeneration,
-      host: entry.host, makeRootOverride: root, session: session
+      host: entry.host, makeRootOverride: root, session: session, commands: commands
     ) { [commands] context, hardware in
       commands.enqueue {
         $0.bootstrap(context, hardware: hardware, reveal: reveal, token: token, session: session)
@@ -448,7 +448,7 @@ extension DesktopLifecycle {
       ? DesktopWindowLoop.swapchainSurface(host, context.nativeSurfaceReconciler) : nil
     context.appState.backdrop.install(on: host)
     let events = bootstrapEvents(for: context)
-    startup = Task(priority: .userInitiated) { [commands, events] in
+    startup = commands.launchTask { [commands, events] in
       do {
         if !context.shouldStop {
           try await session.hooks.onWindowBootstrap?(context.makeHandle())
@@ -516,6 +516,8 @@ extension DesktopLifecycle {
     if !events.isEmpty {
       DesktopWindowLoop.forwardPumpedEventsAndState(events: events, slot: &slot)
     }
-    slot.startWorkers(reportingTo: session.workerErrorBox)
+    MainThreadBridge.$local.withValue(commands) {
+      slot.startWorkers(reportingTo: session.workerErrorBox)
+    }
   }
 }

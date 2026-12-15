@@ -178,7 +178,8 @@ struct SessionLifecycleTests {
 
   private static var options: DesktopLaunchOptions {
     DesktopLaunchOptions(
-      preferNativeWebGPU: false, enableAccessibility: false, maxDurationSeconds: 5)
+      preferNativeWebGPU: false, enableAccessibility: false, maxDurationSeconds: 5,
+      useMockLaunchContext: true)
   }
 }
 

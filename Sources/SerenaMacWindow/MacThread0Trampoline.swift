@@ -6,6 +6,11 @@
   /// Thread-0 callback scheduling shared by the guarded macOS drivers.
   @safe
   package enum MacThread0Trampoline {
+    /// A nested application loop cannot service a main-queue callback's own continuation.
+    package static var isMainRunLoopRunning: Bool {
+      CFRunLoopCopyCurrentMode(CFRunLoopGetMain()) != nil
+    }
+
     private static var isMainThread: Bool {
       pthread_main_np() != 0
     }

@@ -165,7 +165,8 @@ internal final class DesktopDaemonRuntime: Sendable {
   func installMenuBarExtras(
     activeWakeProxy: ActiveWakeProxy,
     controller: DesktopAppController,
-    hasSettings: Bool = false
+    hasSettings: Bool = false,
+    deliver: (() -> Void) -> Void = { $0() }
   ) {
     let pQueue = panelQueue
     var failedInstallCount = 0
@@ -209,7 +210,7 @@ internal final class DesktopDaemonRuntime: Sendable {
       )
     }
     shellServices.installDeclaredCommands(hasSettings: hasSettings) { activeWakeProxy.wake() }
-    _ = shortcutCenter.pollEvents(now: 0.0)
+    _ = shortcutCenter.pollEvents(now: 0.0, deliver: deliver)
   }
 
   func shutdown() {
@@ -224,13 +225,14 @@ extension DesktopWindowLoop {
   /// Drains tray clicks, global shortcuts, deep links, and `PanelController` commands on Thread 0.
   internal static func pumpDaemonSources(
     slots: [DesktopWindowSlot],
-    session: SessionState
+    session: SessionState,
+    deliver: (() -> Void) -> Void
   ) {
     let daemon = session.daemon
-    _ = daemon.trayCenter.pollEvents()
-    _ = daemon.shortcutCenter.pollEvents(now: session.elapsedSeconds())
-    daemon.shellServices.pollEvents()
-    daemon.shellServices.menus.pump(slots: slots) { session.openSettings() }
+    _ = daemon.trayCenter.pollEvents(deliver: deliver)
+    _ = daemon.shortcutCenter.pollEvents(now: session.elapsedSeconds(), deliver: deliver)
+    daemon.shellServices.pollEvents(deliver: deliver)
+    daemon.shellServices.menus.pump(slots: slots, deliver: deliver) { session.openSettings() }
     if let mailbox = daemon.announcements {
       for item in mailbox.drain() {
         Self.postAnnouncement(item, slots: slots)

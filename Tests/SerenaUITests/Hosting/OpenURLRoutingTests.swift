@@ -384,7 +384,7 @@ struct OpenURLRoutingTests {
           visible: false,
           enableAccessibility: false,
           // This watchdog covers bootstrap as well as the event loop. Only raise ends the test.
-          maxDurationSeconds: 120
+          maxDurationSeconds: 120, useMockLaunchContext: true
         ),
         hooks: DesktopLoopHooks(
           initialSize: (160, 100),

@@ -304,7 +304,7 @@ struct PanelDaemonAndDisplayLinkTests {
           maxDurationSeconds: 30.0,
           trayDriverFactory: { MockSystemTrayDriver() },
           shortcutDriverFactory: { MockGlobalShortcutDriver() },
-          displayLinkPacerFactory: { _ in pacer }
+          displayLinkPacerFactory: { _ in pacer }, useMockLaunchContext: true
         ),
         controller: controller,
         windowFactory: { config in
@@ -403,7 +403,7 @@ struct PanelDaemonAndDisplayLinkTests {
                 shortcutFired.withLock { $0 = true }
               }
             }
-          }
+          }, useMockLaunchContext: true
         ),
         controller: controller,
         windowFactory: { config in

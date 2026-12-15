@@ -48,9 +48,13 @@ struct DoctorTests {
     #expect(Doctor.backendCheck("SOFTWARE").message.contains("SerenaRef"))
     #expect(Doctor.backendCheck("invalid").status == .warning)
     #expect(Doctor.driverCheck("invalid").status == .warning)
+    #expect(Doctor.driverCheck("offscreen").status == .warning)
     #if os(macOS)
+      #expect(Doctor.driverCheck("dummy").status == .warning)
+      #expect(Doctor.driverCheck("cocoa").status == .info)
       #expect(Doctor.backendCheck("metal").status == .info)
     #else
+      #expect(Doctor.driverCheck("dummy").status == .info)
       #expect(Doctor.backendCheck("metal").status == .error)
     #endif
     #if os(Linux)
@@ -208,7 +212,7 @@ struct DoctorTests {
       #expect(!tools.contains("hdiutil"))
       #expect(Doctor.requiredTools(PackageOptions(format: .dmg)).contains("hdiutil"))
     #elseif os(Linux)
-      #expect(tools.contains("readelf"))
+      #expect(tools.contains("readelf") && tools.contains("nm"))
       #expect(!Doctor.requiredTools(PackageOptions(staticSwiftStdlib: true)).contains("readelf"))
       #expect(Doctor.requiredTools(PackageOptions(format: .appImage)).contains("appimagetool"))
     #else
@@ -216,7 +220,7 @@ struct DoctorTests {
     #endif
   }
 
-  @Test("Windows COFF audit requires llvm-readobj or dumpbin for verified bundle formats only")
+  @Test("Windows runtime staging requires a COFF tool for both verification settings")
   func windowsCOFFAudit() async throws {
     let combinations: [(Set<String>, DoctorCheck.Status, [String], String)] = [
       ([], .error, ["llvm-readobj", "dumpbin"], "llvm-readobj or dumpbin"),
@@ -226,6 +230,7 @@ struct DoctorTests {
     ]
     for format in [PackageFormat.portableWin, .installerWin, .msix] {
       let verified = PackageOptions(format: format, verify: true)
+      #expect(Doctor.windowsRuntimeTools(verified) == ["certutil.exe"])
       for (tools, status, expectedProbes, match) in combinations {
         var probed: [String] = []
         let check = try #require(
@@ -245,18 +250,15 @@ struct DoctorTests {
           #expect(check.remedy == nil)
         }
       }
-      var unverifiedProbed = false
       let unverified = PackageOptions(format: format, verify: false)
-      #expect(
-        await Doctor.windowsCOFFAuditCheck(unverified) { _ in
-          unverifiedProbed = true
-          return false
-        } == nil)
-      #expect(!unverifiedProbed)
+      #expect(Doctor.windowsRuntimeTools(unverified) == ["certutil.exe"])
+      let check = await Doctor.windowsCOFFAuditCheck(unverified) { _ in false }
+      #expect(check?.status == .error)
     }
     for verify in [true, false] {
       var singleProbed = false
       let single = PackageOptions(format: .singleBinary, verify: verify)
+      #expect(Doctor.windowsRuntimeTools(single).isEmpty)
       #expect(
         await Doctor.windowsCOFFAuditCheck(single) { _ in
           singleProbed = true

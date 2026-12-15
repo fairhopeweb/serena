@@ -1,6 +1,10 @@
 #if (os(Linux) || os(Windows)) && canImport(Dispatch)
   private import Dispatch
-  private import Foundation
+  #if os(Linux)
+    private import Foundation
+  #elseif os(Windows)
+    private import CSerenaWindowsMainLoop
+  #endif
   private import SerenaCore
   package import SerenaHostSPI
   private import Synchronization
@@ -8,8 +12,8 @@
     private import Musl
   #endif
 
-  /// Non-Sendable initial-thread event-loop owner backed by public `Foundation.RunLoop.main`
-  /// and `DispatchQueue.main` on Linux and Windows.
+  /// Exclusive initial-thread owner. Linux runs Foundation's default mode. Windows waits on
+  /// the Dispatch event and the Win32 queue without removing messages during a main job turn.
   package final class MainLoopOwner: MainLoopOwnerProtocol {
     private static let activeOwnerClaimed = Atomic<Bool>(false)
     private static let shutdownDrainBudgetMilliseconds: Int32 = 500
@@ -24,7 +28,9 @@
 
     private let wakeCoordinator: MainLoopWakeCoordinator
     private let displaySources: MainLoopDisplaySourceRegistry
-    private let ownerReleased = Atomic<Bool>(false)
+    #if os(Linux)
+      private let terminationSignals: MainLoopLinuxSignals?
+    #endif
     private var isShutDown = false
 
     /// Physical OS thread identifier verified as the process initial thread at initialization.
@@ -39,73 +45,87 @@
     /// Number of active POSIX read sources registered with this owner.
     package var activeDisplaySourceCount: Int { displaySources.activeSourceCount }
 
-    /// Verifies physical initial-thread identity, non-task execution, exclusive ownership,
-    /// non-nested RunLoop state, and `.default` mode availability before establishing the owner.
-    package init() throws(MainLoopError) {
-      if Self.isInsideSwiftTask() {
-        throw MainLoopError.invalidThread(
-          platform: Self.platformName,
-          detail: "MainLoopOwner cannot be initialized from inside a Swift concurrency task",
-          remedy: "Start the desktop launch synchronously on the initial thread outside any Task"
-        )
+    package init(onTerminationSignal: (@Sendable () -> Void)? = nil) throws(MainLoopError) {
+      guard !Self.isInsideSwiftTask(), Self.isValidEntryThread else {
+        throw Self.invalidEntry(
+          "Expected the initial process thread outside a Swift task or nested run loop")
       }
-
-      guard Thread.isMainThread, RunLoop.current === RunLoop.main else {
-        throw MainLoopError.invalidThread(
-          platform: Self.platformName,
-          detail: "MainLoopOwner must be initialized on the process initial thread",
-          remedy: "Start the desktop launch synchronously from main() on Thread 0"
-        )
-      }
-
       #if os(Linux)
-        if let mismatch = Self.linuxThreadIDMismatch() {
-          throw MainLoopError.invalidThread(
-            platform: Self.platformName,
-            detail: mismatch,
-            remedy: "Start the desktop launch on the initial OS thread (tid == pid)"
-          )
-        }
+        if let mismatch = Self.linuxThreadIDMismatch() { throw Self.invalidEntry(mismatch) }
       #endif
-
-      guard RunLoop.main.currentMode == nil else {
-        throw MainLoopError.invalidThread(
-          platform: Self.platformName,
-          detail: "MainLoopOwner cannot be initialized inside a nested RunLoop or main callback",
-          remedy: "Launch the desktop session from top-level synchronous main()"
-        )
-      }
-
       let (claimed, _) = Self.activeOwnerClaimed.compareExchange(
-        expected: false,
-        desired: true,
-        ordering: .acquiringAndReleasing
-      )
-      guard claimed else {
-        throw MainLoopError.invalidThread(
-          platform: Self.platformName,
-          detail: "Another MainLoopOwner is already active in this process",
-          remedy: "Shut down the active desktop session before starting another launch"
-        )
-      }
-
-      guard RunLoop.main.run(mode: .default, before: Date()) else {
+        expected: false, desired: true, ordering: .acquiringAndReleasing)
+      guard claimed else { throw Self.invalidEntry("Another main loop is already active") }
+      do throws(MainLoopError) {
+        #if os(Linux)
+          guard RunLoop.main.run(mode: .default, before: Date()) else {
+            throw .modeUnavailable(
+              platform: Self.platformName, detail: "Default run loop mode is unavailable",
+              remedy: "Check the Swift runtime and ownership of the main queue")
+          }
+          if let onTerminationSignal {
+            terminationSignals = try MainLoopLinuxSignals(onTerminationSignal: onTerminationSignal)
+          } else {
+            terminationSignals = nil
+          }
+        #elseif os(Windows)
+          try Self.prepareWindowsQueue()
+        #endif
+      } catch {
         Self.activeOwnerClaimed.store(false, ordering: .releasing)
-        throw MainLoopError.modeUnavailable(
-          platform: Self.platformName,
-          detail: "RunLoop.main default mode returned false during availability verification",
-          remedy:
-            "Ensure the initial thread owns RunLoop.main without conflicting process event loops"
-        )
+        throw error
       }
-
       let coordinator = MainLoopWakeCoordinator { block in
         DispatchQueue.main.async(execute: block)
       }
-      self.initialThreadID = NativeWorker.currentThreadID
-      self.wakeCoordinator = coordinator
-      self.displaySources = MainLoopDisplaySourceRegistry(wakeCoordinator: coordinator)
+      initialThreadID = NativeWorker.currentThreadID
+      wakeCoordinator = coordinator
+      displaySources = MainLoopDisplaySourceRegistry(wakeCoordinator: coordinator)
     }
+
+    private static func invalidEntry(_ detail: String) -> MainLoopError {
+      .invalidThread(
+        platform: platformName, detail: detail,
+        remedy: "Launch synchronously from top-level main() before any other event loop starts")
+    }
+
+    private static var isValidEntryThread: Bool {
+      #if os(Linux)
+        Thread.isMainThread && RunLoop.current === RunLoop.main && RunLoop.main.currentMode == nil
+      #elseif os(Windows)
+        serena_windows_is_initial_thread()
+      #endif
+    }
+
+    #if os(Windows)
+      private final class WindowsQueueMarker: Sendable {
+        let ran = Mutex(false)
+      }
+
+      private static func prepareWindowsQueue() throws(MainLoopError) {
+        let status = serena_windows_loop_begin()
+        guard status == 0 else {
+          throw .modeUnavailable(
+            platform: platformName, detail: "Cannot open the Swift main queue (code \(status))",
+            remedy: "Use the matching Swift 6.4.3 x64 dispatch.dll on the initial thread")
+        }
+        // The Dispatch callback refuses to recurse. A marker must run in this snapshot, or
+        // someone is already draining the queue. Never publish an unusable session.
+        let marker = WindowsQueueMarker()
+        DispatchQueue.main.async { marker.ran.withLock { $0 = true } }
+        guard serena_windows_service_queue(), marker.ran.withLock({ $0 }) else {
+          serena_windows_loop_end()
+          throw invalidEntry("Main queue is already draining or unavailable")
+        }
+      }
+
+      /// Called only in the native event phase. While SDL owns the queue it remains the sole
+      /// reader. The windowless pump drives SDK windows and timers during resolve and teardown.
+      package func finishWindowsMessages(hasNativePump: Bool) -> Bool {
+        guard isOwnerReadyForRunLoopTurn() else { return false }
+        return serena_windows_finish_messages(hasNativePump)
+      }
+    #endif
 
     deinit {
       shutdown()
@@ -126,14 +146,12 @@
       guard isOwnerReadyForRunLoopTurn() else {
         return .modeUnavailable
       }
-      guard RunLoop.main.run(mode: .default, before: Date()) else {
-        return .modeUnavailable
-      }
+      guard Self.runOnce(.immediate) else { return .modeUnavailable }
       let reasons = wakeCoordinator.consumeReasons()
       return reasons.isEmpty ? .mainQueueServiced : .signaled(reasons)
     }
 
-    /// Rearms suspended display sources and blocks once in `RunLoop.main` until a signal,
+    /// Rearms suspended display sources and waits once for native readiness, a signal,
     /// main-queue item, or monotonic timeout elapses.
     package func waitOnce(timeoutMilliseconds: Int32) -> MainLoopWaitResult {
       guard isOwnerReadyForRunLoopTurn() else {
@@ -148,17 +166,7 @@
 
       displaySources.rearmBeforeSleep()
 
-      let limitDate: Date
-      if let remainingSeconds = deadline.remainingSeconds(now: start) {
-        limitDate = Date(timeIntervalSinceNow: remainingSeconds)
-      } else {
-        limitDate = Date.distantFuture
-      }
-
-      guard RunLoop.main.run(mode: .default, before: limitDate) else {
-        return .modeUnavailable
-      }
-
+      guard Self.runOnce(deadline) else { return .modeUnavailable }
       return deadline.classifyWaitOutcome(
         reasons: wakeCoordinator.consumeReasons(),
         now: ContinuousClock.now
@@ -199,54 +207,49 @@
       displaySources.release(descriptor)
     }
 
-    /// Retires remaining display sources, drains pending retirements with bounded non-spinning
-    /// turns, invalidates the wake coordinator, and releases the active-owner guard. Idempotent.
+    /// Keep the exclusive claim through cancellation. A live reader can still touch the
+    /// borrowed descriptor until the platform acknowledges retirement.
     package func shutdown() {
       guard !isShutDown else { return }
+      precondition(NativeWorker.currentThreadID == initialThreadID)
       isShutDown = true
-
-      defer {
-        wakeCoordinator.invalidate()
-        if !ownerReleased.exchange(true, ordering: .acquiringAndReleasing) {
-          Self.activeOwnerClaimed.store(false, ordering: .releasing)
+      displaySources.retireAll()
+      #if os(Linux)
+        terminationSignals?.shutdown()
+      #elseif os(Windows)
+        serena_windows_loop_end()
+      #endif
+      if displaySources.hasPendingRetirements {
+        drainPendingRetirements()
+        guard !displaySources.hasPendingRetirements else {
+          fatalError("[\(Self.platformName)] Display cancellation was never acknowledged")
         }
       }
-
-      displaySources.retireAll()
-      guard displaySources.hasPendingRetirements else { return }
-      guard NativeWorker.currentThreadID == initialThreadID, RunLoop.main.currentMode == nil else {
-        return
-      }
-
-      drainPendingRetirements()
+      wakeCoordinator.invalidate()
+      Self.activeOwnerClaimed.store(false, ordering: .releasing)
     }
 
     private func isOwnerReadyForRunLoopTurn() -> Bool {
-      !isShutDown
-        && NativeWorker.currentThreadID == initialThreadID
-        && RunLoop.main.currentMode == nil
+      !isShutDown && NativeWorker.currentThreadID == initialThreadID && Self.isValidEntryThread
+    }
+
+    private static func runOnce(_ deadline: MainLoopDeadline) -> Bool {
+      #if os(Linux)
+        let limit = deadline.remainingSeconds().map { Date(timeIntervalSinceNow: $0) }
+        return RunLoop.main.run(mode: .default, before: limit ?? Date.distantFuture)
+      #elseif os(Windows)
+        if deadline == .immediate { return serena_windows_service_queue() }
+        return serena_windows_wait(deadline.remainingMilliseconds())
+      #endif
     }
 
     private func drainPendingRetirements() {
-      guard RunLoop.main.run(mode: .default, before: Date()) else { return }
-      _ = wakeCoordinator.consumeReasons()
-      guard displaySources.hasPendingRetirements else { return }
-
-      let deadline = MainLoopDeadline(
-        timeoutMilliseconds: Self.shutdownDrainBudgetMilliseconds,
-        now: ContinuousClock.now
-      )
-      var turns = 0
-      while displaySources.hasPendingRetirements && turns < Self.shutdownMaxDrainTurns {
-        let now = ContinuousClock.now
-        guard let remainingSeconds = deadline.remainingSeconds(now: now), remainingSeconds > 0
-        else {
-          break
-        }
-        let limitDate = Date(timeIntervalSinceNow: remainingSeconds)
-        guard RunLoop.main.run(mode: .default, before: limitDate) else { break }
+      let deadline = MainLoopDeadline(timeoutMilliseconds: Self.shutdownDrainBudgetMilliseconds)
+      for _ in 0..<Self.shutdownMaxDrainTurns {
+        guard displaySources.hasPendingRetirements, !deadline.isExpired(),
+          Self.isValidEntryThread, Self.runOnce(deadline)
+        else { break }
         _ = wakeCoordinator.consumeReasons()
-        turns += 1
       }
     }
 

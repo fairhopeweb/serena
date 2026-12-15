@@ -438,7 +438,7 @@ struct DeclarativeToolingAppRegressionTests {
         CleanExitAndLiveToolingApp.self,
         arguments: ["--window", "--inspector-sock", sockDefault],
         dropExecutableName: false,
-        windowFactory: { config in MockLiveWindowHost(config: config) },
+        useMockLaunchContext: true, windowFactory: { config in MockLiveWindowHost(config: config) },
         controller: defaultController,
         onInspectorReady: { _, _ in
           let label = try await RegressionToolingFS.dumpLiveTreeLabel(
@@ -470,7 +470,7 @@ struct DeclarativeToolingAppRegressionTests {
           "--inspector-sock", sockOverride,
         ],
         dropExecutableName: false,
-        windowFactory: { config in MockLiveWindowHost(config: config) },
+        useMockLaunchContext: true, windowFactory: { config in MockLiveWindowHost(config: config) },
         controller: overrideController,
         onInspectorReady: { _, _ in
           let label = try await RegressionToolingFS.dumpLiveTreeLabel(

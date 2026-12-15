@@ -460,6 +460,7 @@ extension BundleAndWorkflowTests {
       outDir: String,
       pngByteCount: Int
     ) async throws {
+      // Bundle.module uses Foundation. This resource-only fixture has no desktop target.
       let tarResult = try await AppPackager.package(
         PackageOptions(
           product: "BundleDemo",
@@ -467,9 +468,11 @@ extension BundleAndWorkflowTests {
           outputDirectory: outDir,
           packagePath: pkgDir,
           strip: true,
-          verify: false
+          staticSwiftStdlib: true,
+          verify: true
         )
       )
+      #expect(tarResult.verified && tarResult.embeddedLibraries.isEmpty)
       let hasBundle =
         tarResult.copiedResourceBundles.contains("BundleDemo_BundleDemo.resources")
         || tarResult.copiedResourceBundles.contains("BundleDemo_BundleDemo.bundle")

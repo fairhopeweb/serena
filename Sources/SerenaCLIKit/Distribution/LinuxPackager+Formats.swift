@@ -333,10 +333,7 @@ extension LinuxPackager {
     try PackageFileSystem.setPermissions(0o755, at: stagedBinary)
     #if os(Linux)
       if strip {
-        _ = try await PackageCommandRunner.run(
-          "strip",
-          arguments: ["--strip-unneeded", stagedBinary]
-        )
+        try await Self.stripLinuxExecutable(stagedBinary)
       }
     #endif
     return stagedBinary
@@ -380,10 +377,7 @@ extension LinuxPackager {
     try PackageFileSystem.setPermissions(0o755, at: stagedBinary)
     #if os(Linux)
       if options.strip {
-        _ = try await PackageCommandRunner.run(
-          "strip",
-          arguments: ["--strip-unneeded", stagedBinary]
-        )
+        try await Self.stripLinuxExecutable(stagedBinary)
       }
     #endif
 

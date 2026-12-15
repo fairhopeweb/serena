@@ -100,9 +100,10 @@
         guard unhide || !app.isHidden, deminiaturize || !window.isMiniaturized else {
           return false
         }
+        // AppKit can finish unhiding on a later turn. Order the window now so a single
+        // bring-to-front request survives an asynchronous activation-policy change.
         if app.isHidden { app.unhide(nil) }
         if window.isMiniaturized { window.deminiaturize(nil) }
-        guard !app.isHidden else { return false }
         if overlay?.nonActivating != true { app.activate() }
         MacOverlayPanel.setVisible(
           true, nonActivating: overlay?.nonActivating ?? false,

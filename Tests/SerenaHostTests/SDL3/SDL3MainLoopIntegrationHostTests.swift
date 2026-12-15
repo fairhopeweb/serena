@@ -99,12 +99,17 @@ struct SDL3MainLoopIntegrationHostTests {
     // Verify invalidate() waits for an active pushEvent to finish and re-entrant wake never blocks.
     let entered = OSConditionLock()
     let insidePush = Mutex(false)
+    let insideStopPush = Mutex(false)
     let releasePush = Mutex(false)
     let invalidateFinished = Mutex(false)
     let fencedBox = Mutex<SDL3WakeHandle.SharedState?>(nil)
-    let fenced = SDL3WakeHandle.SharedState(windowID: 11) { _, _ in
+    let fenced = SDL3WakeHandle.SharedState(windowID: 11) { _, ticket in
       entered.withLock {
-        insidePush.withLock { $0 = true }
+        if ticket == 0 {
+          insideStopPush.withLock { $0 = true }
+        } else {
+          insidePush.withLock { $0 = true }
+        }
         entered.broadcast()
         entered.wait { !releasePush.withLock { $0 } }
       }
@@ -124,6 +129,8 @@ struct SDL3MainLoopIntegrationHostTests {
         invalidateFinished.withLock { $0 = true }
       }
     )
+    // The final zero-ticket push starts only after invalidation is visible to reentrant wakes.
+    entered.withLock { entered.wait { !insideStopPush.withLock { $0 } } }
     #expect(invalidateFinished.withLock { $0 } == false)
     entered.withLock {
       releasePush.withLock { $0 = true }

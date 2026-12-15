@@ -65,7 +65,8 @@ struct ToolingLaunchTests {
     _ = try await runToolingOffCooperativePool {
       try DesktopAppLauncher.run(
         makeApp: { SlimLifetimeApp() },
-        options: DesktopLaunchOptions(preferNativeWebGPU: false, enableAccessibility: false),
+        options: DesktopLaunchOptions(
+          preferNativeWebGPU: false, enableAccessibility: false, useMockLaunchContext: true),
         windowFactory: { config in
           MockLiveWindowHost(config: config) {
             let alive = LaunchLifetime.alive.withLock { $0 }
@@ -102,6 +103,7 @@ struct ToolingLaunchTests {
       try SerenaAppRunner.launchWithHooks(
         LaunchIdentityApp.self,
         arguments: ["--window", "--inspector-sock", socket],
+        useMockLaunchContext: true,
         windowFactory: { config in
           MockLiveWindowHost(config: config) {
             let alive = LaunchLifetime.alive.withLock { $0 }

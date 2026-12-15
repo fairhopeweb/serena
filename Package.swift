@@ -54,6 +54,13 @@ let unixSignals = Target.Dependency.product(name: "UnixSignals", package: "swift
 let subprocess = Target.Dependency.product(name: "Subprocess", package: "swift-subprocess")
 let systemPackage = Target.Dependency.product(name: "SystemPackage", package: "swift-system")
 
+func bundled(_ name: String, _ trait: String, from package: String? = nil) -> Target.Dependency {
+  let condition = TargetDependencyCondition.when(
+    platforms: [.macOS, .linux, .windows], traits: [trait])
+  if let package { return .product(name: name, package: package, condition: condition) }
+  return .target(name: name, condition: condition)
+}
+
 func macOS(_ name: String) -> Target.Dependency {
   .target(name: name, condition: .when(platforms: [.macOS]))
 }
@@ -133,13 +140,7 @@ let package = Package(
     .target(name: "CWebGPU", publicHeadersPath: "include"),
     .target(
       name: "CSerenaWGPUBridge",
-      dependencies: [
-        .product(
-          name: "CWGPUNativeBin",
-          package: "serena-wgpu-deps",
-          condition: .when(platforms: [.macOS, .linux, .windows], traits: ["BundledWGPU"])
-        )
-      ],
+      dependencies: [bundled("CWGPUNativeBin", "BundledWGPU", from: "serena-wgpu-deps")],
       publicHeadersPath: "include",
       linkerSettings: frameworks(["Metal", "QuartzCore", "Foundation"], on: .macOS, .iOS)
         + libraries(["objc"], on: .macOS, .iOS)
@@ -158,10 +159,7 @@ let package = Package(
           name: "SerenaMetal",
           condition: .when(platforms: [.macOS, .iOS], traits: ["SerenaMetal"])
         ),
-        .target(
-          name: "CSerenaWGPUBridge",
-          condition: .when(platforms: [.macOS, .linux, .windows], traits: ["BundledWGPU"])
-        ),
+        bundled("CSerenaWGPUBridge", "BundledWGPU"),
         "SerenaCore", "SerenaRender", "SerenaRef",
       ]
     ),
@@ -184,11 +182,7 @@ let package = Package(
       name: "CSerenaAccessKitBridge",
       dependencies: [
         "CAccessKit",
-        .product(
-          name: "CAccessKitBin",
-          package: "serena-deps",
-          condition: .when(platforms: [.macOS, .linux, .windows], traits: ["BundledAccessKit"])
-        ),
+        bundled("CAccessKitBin", "BundledAccessKit", from: "serena-deps"),
       ],
       publicHeadersPath: "include",
       linkerSettings: frameworks(["AppKit", "Foundation", "CoreFoundation"], on: .macOS)
@@ -202,10 +196,7 @@ let package = Package(
       "SerenaA11y",
       [
         "CAccessKit",
-        .target(
-          name: "CSerenaAccessKitBridge",
-          condition: .when(platforms: [.macOS, .linux, .windows], traits: ["BundledAccessKit"])
-        ),
+        bundled("CSerenaAccessKitBridge", "BundledAccessKit"),
         "SerenaCore", "SerenaLayout",
       ]
     ),
@@ -218,13 +209,7 @@ let package = Package(
     ),
     .target(
       name: "CSerenaSDL3Bridge",
-      dependencies: [
-        .product(
-          name: "CSDL3Bin",
-          package: "serena-deps",
-          condition: .when(platforms: [.macOS, .linux, .windows], traits: ["BundledSDL3"])
-        )
-      ],
+      dependencies: [bundled("CSDL3Bin", "BundledSDL3", from: "serena-deps")],
       publicHeadersPath: "include",
       linkerSettings: frameworks(
         [
@@ -240,7 +225,19 @@ let package = Package(
           ], on: .windows)
     ),
     module("SerenaHostSPI", ["SerenaCore", "SerenaLayout"]),
-    module("SerenaMainLoop", ["SerenaCore", "SerenaHostSPI"]),
+    .target(name: "CSerenaMainLoopSignals", publicHeadersPath: "include"),
+    .target(
+      name: "CSerenaWindowsMainLoop", publicHeadersPath: "include",
+      linkerSettings: libraries(["user32", "bcrypt"], on: .windows)
+    ),
+    module(
+      "SerenaMainLoop",
+      [
+        "SerenaCore", "SerenaHostSPI",
+        .target(name: "CSerenaMainLoopSignals", condition: .when(platforms: [.linux])),
+        .target(name: "CSerenaWindowsMainLoop", condition: .when(platforms: [.windows])),
+      ]
+    ),
     module(
       "SerenaMacWindow",
       ["SerenaCore", "SerenaLayout", "SerenaHostSPI"],
@@ -265,10 +262,7 @@ let package = Package(
       "SerenaHost",
       [
         "CSDL3",
-        .target(
-          name: "CSerenaSDL3Bridge",
-          condition: .when(platforms: [.macOS, .linux, .windows], traits: ["BundledSDL3"])
-        ),
+        bundled("CSerenaSDL3Bridge", "BundledSDL3"),
         "SerenaHostSPI", macOS("SerenaMacWindow"), "SerenaCore", "SerenaLayout",
       ]
     ),
@@ -538,9 +532,16 @@ func addProbe(_ key: String, _ name: String, _ path: String, _ deps: [Target.Dep
 }
 
 addProbe("SERENA_ENDURANCE_PROBE", "serena-endurance", "Endurance", ["SerenaEndurance"])
+if Context.environment["SERENA_LIFECYCLE_PROBE"] == "1" {
+  package.targets.append(
+    .target(
+      name: "CSerenaWindowsProbe", dependencies: ["CSerenaWindowsMainLoop"],
+      path: "Tools/WindowsMainLoopSpike", publicHeadersPath: "include"))
+}
 addProbe(
   "SERENA_LIFECYCLE_PROBE", "serena-lifecycle", "MainThreadLifecycleSpike",
   [
     "SerenaDesktop", "SerenaHost", "SerenaCore", "SerenaHostSPI", "SerenaUI",
     "SerenaRuntime", "SerenaAppTooling", macOS("SerenaMacWindow"),
+    .target(name: "CSerenaWindowsProbe", condition: .when(platforms: [.windows])),
   ])

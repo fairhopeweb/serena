@@ -1,3 +1,9 @@
+#if canImport(FoundationEssentials)
+  private import FoundationEssentials
+#else
+  private import Foundation
+#endif
+
 extension AppPackager {
   internal static func packageForFormat(
     context: ResolvedPackageContext,
@@ -5,6 +11,7 @@ extension AppPackager {
     resourceBundles: [String]
   ) async throws(PackageError) -> PackageResult {
     try context.protectCredentials(binaryPath: binaryPath, resourceBundles: resourceBundles)
+    try Self.validateRuntimeDestination(binary: binaryPath, format: context.options.format)
     switch context.options.format {
     case .singleBinary:
       return try await Self.packageSingleBinary(
@@ -57,6 +64,49 @@ extension AppPackager {
         context: context, binaryPath: binaryPath, resourceBundles: resourceBundles
       )
     }
+  }
+
+  /// A desktop binary needs the target host's dependency walk and a directory for sidecars.
+  /// Check the input before updating the destination, including for --binary and --no-verify.
+  private static func validateRuntimeDestination(
+    binary: String, format: PackageFormat
+  ) throws(PackageError) {
+    guard let image = try? Data(contentsOf: URL(fileURLWithPath: binary), options: .mappedIfSafe)
+    else { throw .verificationFailed(reason: "Cannot inspect executable at \(binary)") }
+    if image.starts(with: [0x4D, 0x5A]) {
+      #if os(Windows)
+        if [.portableWin, .installerWin, .msix].contains(format) { return }
+      #endif
+      if WindowsPackager.usesWindowsMainLoop(image) {
+        throw .invalidConfiguration(
+          "A Windows desktop executable requires a Windows host and a portable-win, msix, "
+            + "or installer-win bundle for its Swift runtime.")
+      }
+    } else if image.starts(with: [0x7F, 0x45, 0x4C, 0x46]) {
+      #if os(Linux)
+        if [.tarball, .appImage, .deb, .rpm, .flatpak].contains(format) { return }
+      #endif
+      if image.range(of: Data("libFoundation.so\0".utf8)) != nil,
+        Self.hasRunLoopImport(image)
+      {
+        throw .invalidConfiguration(
+          "A dynamic Linux desktop executable requires a Linux host and a tarball, appimage, "
+            + "deb, rpm, or flatpak bundle for its Swift runtime.")
+      }
+    }
+  }
+
+  /// The Foundation import remains in the dynamic string table after stripping. Match the
+  /// accessor as two adjacent ranges so the CLI's own diagnostic strings cannot match it.
+  private static func hasRunLoopImport(_ image: Data) -> Bool {
+    let prefix = Data("$s10Foundation7RunLoopC".utf8)
+    let suffix = Data("4mainACvgZ\0".utf8)
+    var index = image.startIndex
+    while let range = image.range(of: prefix, in: index..<image.endIndex) {
+      if image[range.upperBound...].starts(with: suffix) { return true }
+      index = range.upperBound
+    }
+    return false
   }
 
   private static func packageSingleBinary(

@@ -37,27 +37,33 @@ extension SDL3WindowHost {
       throw .alreadyClosed
     }
     defer { endEventPump() }
-    switch videoDriverName {
-    case "cocoa":
-      return DisplaySourceDescriptor(backend: "cocoa", source: .none)
-    case "windows":
-      return DisplaySourceDescriptor(backend: "windows", source: .win32MessageQueue)
-    case "dummy":
-      return DisplaySourceDescriptor(backend: "dummy", source: .none)
-    case "x11":
-      #if os(Linux)
+    #if os(Linux)
+      if videoDriverName == "x11" {
         return try Self.resolveX11DisplaySource(driver: lease.driver, window: lease.window)
-      #else
-        return DisplaySourceDescriptor(backend: videoDriverName, source: .none)
-      #endif
-    case "wayland":
-      #if os(Linux)
+      }
+      if videoDriverName == "wayland" {
         return try Self.resolveWaylandDisplaySource(driver: lease.driver, window: lease.window)
-      #else
-        return DisplaySourceDescriptor(backend: videoDriverName, source: .none)
-      #endif
+      }
+    #endif
+    return try Self.nonPOSIXDisplaySource(for: videoDriverName)
+  }
+
+  /// Only explicitly supported drivers may sleep without a display read source.
+  internal static func nonPOSIXDisplaySource(
+    for driver: String
+  ) throws(SDL3HostError) -> DisplaySourceDescriptor {
+    switch driver {
+    case "dummy":
+      return DisplaySourceDescriptor(backend: driver, source: .none)
+    #if os(macOS)
+      case "cocoa":
+        return DisplaySourceDescriptor(backend: driver, source: .none)
+    #elseif os(Windows)
+      case "windows":
+        return DisplaySourceDescriptor(backend: driver, source: .win32MessageQueue)
+    #endif
     default:
-      return DisplaySourceDescriptor(backend: videoDriverName, source: .none)
+      throw .unsupportedVideoDriver(driver)
     }
   }
 

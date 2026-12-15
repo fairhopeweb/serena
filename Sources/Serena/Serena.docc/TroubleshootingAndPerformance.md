@@ -128,7 +128,9 @@ native Wayland.
   to the absolute path of a compatible Wayland-enabled SDL3 shared library and launch with
   `SDL_VIDEO_DRIVER=wayland`. The setting alone can't add a missing driver.
 
-For headless CI, `SDL_VIDEO_DRIVER=dummy` exercises the window loop without a compositor.
+On Linux and Windows, `SDL_VIDEO_DRIVER=dummy` exercises the window loop without a compositor.
+Live macOS launches require `cocoa` so that waiting for window events can also service
+the main actor. Unset `SDL_VIDEO_DRIVER` on macOS to use the native driver.
 To capture without opening a window, set `SERENA_HEADLESS=1` or pass `--headless` to a
 `ToolingApp`. In-process callers should use the async `run` methods on
 ``/SerenaAppTooling/SerenaAppRunner``. The synchronous `launch` methods require a live window.

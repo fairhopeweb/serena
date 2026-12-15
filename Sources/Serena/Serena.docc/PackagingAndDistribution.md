@@ -113,6 +113,11 @@ Use `--allow-writing-to-package-directory` for sandboxed packaging (`.app`, `.ta
 | Linux | `tarball` (default), `appimage`, `deb`, `rpm`, `flatpak` | Swift `.deb` encoder, RPM via `rpmbuild -bb`, Flatpak manifest + AppStream `.metainfo.xml`, full `hicolor` icon pyramid (`16..512` PNG + `scalable/*.svg`), FreeDesktop `.desktop` with `StartupWMClass`, and `--static-swift-stdlib` or bundled Swift runtime `.so` libraries |
 | Windows | `portable-win` (default), `msix`, `installer-win` | Architecture-aware naming (`x86_64` and `arm64`), pure-Swift multi-size `.ico` encoder + `.rc` `VERSIONINFO` / `llvm-rc` / `rc.exe` compilation, `PerMonitorV2` HiDPI + UTF-8 manifest, `--gui-subsystem`, RFC 3161 SHA-256 timestamped `signtool.exe` (`/tr /td SHA256`), MSIX `AppxManifest.xml` + `makeappx.exe`, and Inno Setup / NSIS installer generation |
 
+Windows desktop apps and dynamically linked Linux desktop apps require the target host's
+bundle formats so the packager can inspect and stage their Swift runtime libraries. This
+requirement applies to `--binary` and `--no-verify`. Use `portable-win` on Windows or `tarball`
+on Linux for a portable distribution.
+
 ### Native frameworks, helpers and update feeds
 
 A macOS app can stage dynamic frameworks, separately signed helpers and arbitrary
@@ -197,7 +202,9 @@ func startUpdates(bypass: String?) async throws {
 ```
 
 Call `startUpdates` from a live macOS session when updates are enabled.
-A menu action can enqueue `MainThreadBridge.run { AppUpdates.shared.check() }`.
+For native menu actions, capture `MainThreadBridge.currentSession` when registering the
+handler in the live app task. Call `session.run { AppUpdates.shared.check() }` from the
+handler. A callback from a closed launch will return `false` even if another app is running.
 
 Every supported live desktop launch (macOS, Linux `x86_64` glibc, and Windows `x64`) services
 `@MainActor` automatically from app resolution through shutdown. Application code can use
@@ -210,9 +217,11 @@ async work completes before the desktop session returns.
 
 - To link Swift statically, use `--static-swift-stdlib`. For `--binary`, run
   `swift build -c release --static-swift-stdlib` first. Packaging doesn't relink an existing executable.
-- To bundle a dynamic Swift runtime, use the matching Swift toolchain and install `readelf`
-  (binutils). The packager compares the runtime paths from `swiftc -print-target-info` with
-  the libraries loaded by the executable.
+- To bundle a dynamic Swift runtime, use the matching Swift toolchain and install `nm` and
+  `readelf` from binutils. The packager compares the runtime paths from `swiftc -print-target-info` with
+  the libraries loaded by the executable. For desktop `--binary` builds, supply the unstripped
+  SwiftPM output. The packager preserves and checks the linked desktop launcher and main loop
+  metadata symbols before accepting full Foundation.
 - For `deb`, `rpm`, and `flatpak` packages with a dynamic Swift runtime, install `patchelf`
   or link the executable with an equivalent `RUNPATH`. Verification fails if the installed
   executable can't find the staged libraries without `LD_LIBRARY_PATH`.
@@ -241,17 +250,14 @@ Release packaging strips local symbols by default (`--strip`) and verifies outpu
   unverified Foundation or Dispatch imports outside a verified staged closure (including
   non-desktop consumers), build-machine paths, and hard links to SDL3, WebGPU, AccessKit,
   Wayland, X11, or Vulkan.
-- **Windows (`llvm-readobj --coff-imports` / `dumpbin /dependents`)**: Verifies that only
-  Windows system DLLs and byte-identical staged Swift runtime DLLs from the matching toolchain
-  are imported. Desktop executables can stage a verified `Foundation.dll`,
-  `FoundationInternationalization.dll`, `_FoundationICU.dll`, and `dispatch.dll` closure under
-  the same provenance rules: `_FoundationICU.dll` may be imported only by `Foundation.dll` or
-  `FoundationInternationalization.dll`, `FoundationInternationalization.dll` requires
-  `Foundation.dll`, and direct `dispatch.dll` imports require `swiftDispatch.dll` or
-  `Foundation.dll` that imports `dispatch.dll`. Verification rejects tampered or missing DLLs,
-  spoofed or path-qualified names, direct ICU or unpaired Dispatch imports, unverified
-  Foundation or Dispatch imports outside a verified staged closure (including non-desktop
-  consumers), and dynamic links to SDL3, WebGPU, or AccessKit.
+- **Windows** requires `llvm-readobj` or `dumpbin` to stage portable, MSIX, and installer
+  bundles even with `--no-verify`. The packager checks each PE image's architecture and
+  stages the executable's recursive imports from the matching installed Swift runtime.
+  Full Foundation and ICU imports are rejected. The Swift overlay and concurrency runtime
+  may import `dispatch.dll`. Direct executable imports require a matching overlay import.
+  The desktop main queue uses Swift 6.4.3 x64 and requires the pinned SHA-256 digest of
+  `dispatch.dll`, checked with `certutil.exe`. Verification checks the executable after
+  signing and compares each staged DLL with the exact installed file.
 
 Review the notices for the libraries and assets in your build. Bundled fonts use SIL OFL 1.1.
 Lucide `1.89.0` uses the ISC license, with an MIT notice for Feather-derived icons in

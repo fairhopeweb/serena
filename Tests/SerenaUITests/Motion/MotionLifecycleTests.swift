@@ -248,7 +248,7 @@ struct MotionLifecycleTests {
     let options = DesktopLaunchOptions(
       preferNativeWebGPU: false,
       visible: false,
-      enableAccessibility: false
+      enableAccessibility: false, useMockLaunchContext: true
     )
     let finalX = Mutex<Double>(0.0)
     let stats = try await runOffCooperativePool(name: "test.desktop.keyframes") {

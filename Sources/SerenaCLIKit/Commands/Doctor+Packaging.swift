@@ -64,7 +64,7 @@ extension Doctor {
     _ options: PackageOptions,
     isAvailable: (String) async -> Bool = PackageCommandRunner.isAvailable
   ) async -> DoctorCheck? {
-    guard options.verify, [.portableWin, .msix, .installerWin].contains(options.format) else {
+    guard [.portableWin, .msix, .installerWin].contains(options.format) else {
       return nil
     }
     if await isAvailable("llvm-readobj") {
@@ -75,7 +75,7 @@ extension Doctor {
     }
     return .init(
       "packaging.coff", .error,
-      "\(options.format.rawValue) verification requires llvm-readobj or dumpbin.",
+      "\(options.format.rawValue) runtime staging requires llvm-readobj or dumpbin.",
       remedy: "Install LLVM or Visual Studio Build Tools and put llvm-readobj or dumpbin on PATH."
     )
   }
@@ -169,7 +169,7 @@ extension Doctor {
     #elseif os(Linux)
       var tools = ["strip", "ldd"]
       if !options.staticSwiftStdlib && options.format != .singleBinary {
-        tools += ["swiftc", "readelf"]
+        tools += ["swiftc", "readelf", "nm"]
       }
       switch options.format {
       case .tarball: tools.append("tar")
@@ -178,8 +178,21 @@ extension Doctor {
       default: break
       }
       return tools
+    #elseif os(Windows)
+      return Self.windowsRuntimeTools(options)
     #else
       return []
     #endif
+  }
+
+  static func windowsRuntimeTools(_ options: PackageOptions) -> [String] {
+    guard [.portableWin, .msix, .installerWin].contains(options.format) else { return [] }
+    if let path = options.prebuiltBinaryPath,
+      let image = try? WindowsPackager.windowsImage(at: path),
+      !WindowsPackager.usesWindowsMainLoop(image)
+    {
+      return []
+    }
+    return ["certutil.exe"]
   }
 }

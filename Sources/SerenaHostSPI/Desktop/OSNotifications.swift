@@ -110,12 +110,12 @@ public final class OSNotificationCenter: Sendable {
   }
 
   @discardableResult
-  package func pollResponses() -> [OSNotificationResponse] {
+  package func pollResponses(deliver: (() -> Void) -> Void = { $0() }) -> [OSNotificationResponse] {
     let drained = driver.drainResponses()
     guard !drained.isEmpty else { return [] }
     let handler = storage.withLock { $0.responseHandler }
     for response in drained {
-      handler?(response)
+      if let handler { deliver { handler(response) } }
     }
     return drained
   }

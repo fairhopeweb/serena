@@ -116,7 +116,8 @@ struct DesktopGPUVisibilityTests {
     _ = try await runOffCooperativePool {
       try DesktopAppLauncher.runSingleWindow(
         title: "GPU", width: 160, height: 120,
-        options: DesktopLaunchOptions(preferNativeWebGPU: true, enableAccessibility: false),
+        options: DesktopLaunchOptions(
+          preferNativeWebGPU: true, enableAccessibility: false, useMockLaunchContext: true),
         hooks: hooks, controller: DesktopAppController(),
         windowFactory: { MockDesktopWindowHost(config: $0) },
         makeRoot: { Text("Retained") })

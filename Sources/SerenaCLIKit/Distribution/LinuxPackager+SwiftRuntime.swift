@@ -30,14 +30,52 @@ extension LinuxPackager {
     return target.paths.runtimeLibraryPaths.filter { $0.hasPrefix("/") && $0 != "/" }
   }
 
+  // Stable Swift nominal type descriptors and metadata accessors. The package names and
+  // the presence of Foundation alone say nothing about which targets the linker included.
+  private static let desktopSymbols: [String: Set<Substring>] = [
+    "$s13SerenaDesktop0B11AppLauncherOMn": ["D", "d", "R", "r"],
+    "$s13SerenaDesktop0B11AppLauncherOMa": ["T", "t"],
+    "$s14SerenaMainLoop0bC5OwnerCMn": ["D", "d", "R", "r"],
+    "$s14SerenaMainLoop0bC5OwnerCMa": ["T", "t"],
+  ]
+
+  internal static func stripLinuxExecutable(_ binary: String) async throws(PackageError) {
+    let keep = desktopSymbols.keys.sorted().map { "--keep-symbol=\($0)" }
+    _ = try await PackageCommandRunner.run(
+      "strip", arguments: ["--strip-unneeded"] + keep + [binary])
+  }
+
+  internal static func linksDesktopMainLoop(symbols: String) -> Bool {
+    var missing = desktopSymbols
+    for line in symbols.split(separator: "\n") where line.hasPrefix("$s1") {
+      let fields = line.split(separator: " ", omittingEmptySubsequences: true)
+      guard fields.count == 4, let kinds = missing[String(fields[0])],
+        kinds.contains(fields[1]), UInt64(fields[2], radix: 16) != nil,
+        let size = UInt64(fields[3], radix: 16), size > 0
+      else { continue }
+      missing.removeValue(forKey: String(fields[0]))
+      if missing.isEmpty { return true }
+    }
+    return false
+  }
+
   /// Walk DT_NEEDED edges from the executable. A flattened loader trace alone cannot authorize
   /// a Dispatch edge or distinguish an installed Swift runtime from a build-directory copy.
   internal static func stageSwiftRuntime(
     binary: String, candidates: [String: String], destination: String
   ) async throws(PackageError) -> [String] {
     let roots = try await Self.runtimeDirectories()
+    var linksDesktop = false
+    if candidates["libFoundation.so"] != nil {
+      // Unstripped debug executables can have a large static symbol table.
+      let symbols = try await PackageCommandRunner.run(
+        "nm", arguments: ["--defined-only", "--format=posix", "--no-sort", binary],
+        environmentOverrides: ["LC_ALL": "C"], outputLimit: 64 * 1_024 * 1_024)
+      linksDesktop = Self.linksDesktopMainLoop(symbols: symbols.stdout)
+    }
     return try await Self.stageSwiftRuntime(
-      binary: binary, candidates: candidates, destination: destination, runtimeRoots: roots
+      binary: binary, candidates: candidates, destination: destination, runtimeRoots: roots,
+      linksDesktop: linksDesktop
     ) { path async throws(PackageError) in
       let output = try await PackageCommandRunner.run(
         "readelf", arguments: ["--wide", "--dynamic", path], environmentOverrides: ["LC_ALL": "C"]
@@ -48,7 +86,7 @@ extension LinuxPackager {
 
   internal static func stageSwiftRuntime(
     binary: String, candidates: [String: String], destination: String,
-    runtimeRoots: [String],
+    runtimeRoots: [String], linksDesktop: Bool,
     inspect: (String) async throws(PackageError) -> String
   ) async throws(PackageError) -> [String] {
     var pending = [(importer: String?.none, path: binary)]
@@ -60,7 +98,8 @@ extension LinuxPackager {
     var foundationImportsDispatch = false
     while let (importer, path) = pending.popLast() {
       let stdout = try await inspect(path)
-      let imports = try Self.swiftRuntimeImports(from: stdout, importer: importer)
+      let imports = try Self.swiftRuntimeImports(
+        from: stdout, importer: importer, linksDesktop: linksDesktop)
       if importer == nil {
         directDispatch = imports.contains("libdispatch.so")
         directOverlay = imports.contains("libswiftDispatch.so")
@@ -81,6 +120,9 @@ extension LinuxPackager {
         }
         let dest = PackageFileSystem.joinPath(destination, name)
         try PackageFileSystem.copyRegularFileFollowingSymlinks(from: source, to: dest)
+        guard FileManager.default.contentsEqual(atPath: source, andPath: dest) else {
+          throw .verificationFailed(reason: "Staged Swift runtime mismatch: \(name)")
+        }
         pending.append((name, dest))
       }
     }
@@ -98,7 +140,7 @@ extension LinuxPackager {
   }
 
   internal static func swiftRuntimeImports(
-    from readelf: String, importer: String?
+    from readelf: String, importer: String?, linksDesktop: Bool = false
   ) throws(PackageError) -> [String] {
     var imports: [String] = []
     for line in readelf.split(separator: "\n") where line.contains("(NEEDED)") {
@@ -116,9 +158,9 @@ extension LinuxPackager {
     }
     // Enforce measured ELF provenance edges for Dispatch and full Foundation runtime graphs.
     let directOverlay = importer == nil && imports.contains("libswiftDispatch.so")
-    let directFoundation = importer == nil && imports.contains("libFoundation.so")
+    let directFoundation = linksDesktop && importer == nil && imports.contains("libFoundation.so")
     let allowedEdges: [String: Bool] = [
-      "libFoundation.so": importer == nil,
+      "libFoundation.so": directFoundation,
       "libFoundationInternationalization.so":
         directFoundation || importer == "libFoundation.so",
       "lib_FoundationICU.so":

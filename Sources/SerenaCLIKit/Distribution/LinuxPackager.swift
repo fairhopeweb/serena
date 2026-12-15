@@ -106,10 +106,7 @@ package enum LinuxPackager {
     try PackageFileSystem.setPermissions(0o755, at: stagedBinary)
     #if os(Linux)
       if options.strip {
-        _ = try await PackageCommandRunner.run(
-          "strip",
-          arguments: ["--strip-unneeded", stagedBinary]
-        )
+        try await Self.stripLinuxExecutable(stagedBinary)
       }
     #endif
 
@@ -198,12 +195,15 @@ package enum LinuxPackager {
     rpath: String = "$ORIGIN/../lib"
   ) async throws(PackageError) -> (copied: [String], warnings: [String]) {
     #if os(Linux)
-      guard !staticSwiftStdlib else { return ([], []) }
       let lddOut = try await PackageCommandRunner.runAllowingFailure(
         "ldd", arguments: [stagedBinary])
       let candidates = try DynamicDependencyAudit.linuxRuntimeCandidates(
         fromLddOutput: lddOut.stdout)
       guard !candidates.isEmpty else { return ([], []) }
+      guard !staticSwiftStdlib else {
+        throw .verificationFailed(
+          reason: "--static-swift-stdlib requires a statically linked Swift runtime")
+      }
       let copied = try await Self.stageSwiftRuntime(
         binary: stagedBinary, candidates: candidates, destination: usrLib
       )

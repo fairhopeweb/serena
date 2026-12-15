@@ -9,18 +9,26 @@ internal import SerenaUI
 
 internal struct RegisteredDisplaySource {
   let host: any DesktopDisplaySourceHost
-  let descriptor: DisplaySourceDescriptor
+  var descriptor: DisplaySourceDescriptor?
+
+  /// An externally closed host stays leased until both its workers and source have retired.
+  mutating func retire(using mainLoop: any DesktopMainLoopOwner) {
+    guard let descriptor else { return }
+    self.descriptor = nil
+    host.attachDesktopExternalWakeSink(nil)
+    mainLoop.releaseDisplaySource(descriptor)
+  }
 }
 
 extension DesktopAppLauncher {
   internal static func makeNativeMainLoopIfNeeded(
-    nativeSession: Bool
+    nativeSession: Bool, controller: DesktopAppController
   ) throws -> (any DesktopMainLoopOwner)? {
     guard nativeSession else { return nil }
     #if os(Linux) || os(Windows)
       #if canImport(Dispatch)
         do throws(MainLoopError) {
-          return try MainLoopOwner()
+          return try MainLoopOwner(onTerminationSignal: { controller.requestStop() })
         } catch {
           throw DesktopAppError.invalidConfiguration(error.description)
         }
@@ -54,15 +62,14 @@ internal enum DesktopMainLoopPlatform {
   }
 
   static var modeUnavailableMessage: String {
-    "[\(name)] Default run-loop mode became unavailable on the initial thread. "
-      + "Ensure the initial thread owns RunLoop.main without conflicting event loops."
+    "[\(name)] The main executor became unavailable during a live desktop session. "
+      + "Keep the initial thread free of conflicting event loops."
   }
 }
 
 extension DesktopLifecycle {
   var hasPendingRetirements: Bool {
-    guard !mainLoopUnavailable else { return false }
-    return mainLoop?.hasPendingRetirements == true
+    mainLoop?.hasPendingRetirements == true
   }
 
   var hasPendingHostClosures: Bool {
@@ -120,13 +127,24 @@ extension DesktopLifecycle {
   }
 
   func registerHostIfNeeded(_ host: any LiveWindowHost) throws {
-    guard let mainLoop, !mainLoopUnavailable,
-      let sourceHost = host as? any DesktopDisplaySourceHost
-    else {
+    if nativeSession { try DesktopMainLoopPlatform.validateDriver(of: host) }
+    guard let mainLoop, let sourceHost = host as? any DesktopDisplaySourceHost else {
       return
     }
     let key = ObjectIdentifier(sourceHost)
     guard registeredDisplaySources[key] == nil else { return }
+    // Hold a single continuous lease. A close may race descriptor extraction, command
+    // processing, callbacks, waits, or cancellation acknowledgement.
+    guard sourceHost.beginDesktopDisplayLease() else {
+      throw DesktopAppError.invalidConfiguration(
+        DesktopMainLoopPlatform.displaySourceFailureMessage(
+          driver: sourceHost.videoDriverName, detail: "Window closed before registration"))
+    }
+    defer {
+      if registeredDisplaySources[key] == nil {
+        sourceHost.endDesktopDisplayLease()
+      }
+    }
     let descriptor: DisplaySourceDescriptor
     do {
       descriptor = try sourceHost.desktopDisplaySourceDescriptor()
@@ -143,44 +161,26 @@ extension DesktopLifecycle {
     sourceHost.attachDesktopExternalWakeSink(mainLoop.wakeSink)
     registeredDisplaySources[key] = RegisteredDisplaySource(
       host: sourceHost, descriptor: descriptor)
-  }
-
-  @discardableResult
-  func releaseDisplaySourceIfRegistered(for host: any LiveWindowHost) -> Bool {
-    guard let mainLoop, let sourceHost = host as? any DesktopDisplaySourceHost else {
-      return false
+    guard sourceHost.windowState.isOpen else {
+      throw DesktopAppError.invalidConfiguration(
+        DesktopMainLoopPlatform.displaySourceFailureMessage(
+          driver: sourceHost.videoDriverName, detail: "Window closed during registration"))
     }
-    return releaseDisplaySourceIfRegistered(sourceHost: sourceHost, mainLoop: mainLoop)
-  }
-
-  @discardableResult
-  private func releaseDisplaySourceIfRegistered(
-    sourceHost: any DesktopDisplaySourceHost,
-    mainLoop: any DesktopMainLoopOwner
-  ) -> Bool {
-    let key = ObjectIdentifier(sourceHost)
-    sourceHost.attachDesktopExternalWakeSink(nil)
-    if let registered = registeredDisplaySources.removeValue(forKey: key), !mainLoopUnavailable {
-      mainLoop.releaseDisplaySource(registered.descriptor)
-    }
-    if !mainLoopUnavailable && mainLoop.hasPendingRetirements {
-      retirementInitiatedThisTurn = true
-      return true
-    }
-    return false
   }
 
   func closeHostSafely(_ host: any LiveWindowHost) {
-    if mainLoopUnavailable {
-      if let sourceHost = host as? any DesktopDisplaySourceHost {
-        sourceHost.attachDesktopExternalWakeSink(nil)
-        registeredDisplaySources.removeValue(forKey: ObjectIdentifier(sourceHost))
+    if let mainLoop, let source = host as? any DesktopDisplaySourceHost,
+      var registered = registeredDisplaySources.removeValue(forKey: ObjectIdentifier(source))
+    {
+      registered.retire(using: mainLoop)
+      if mainLoop.hasPendingRetirements {
+        retirementInitiatedThisTurn = true
+        deferredLeaseReleaseHosts.append(source)
+      } else {
+        source.endDesktopDisplayLease()
       }
-      host.close()
-      return
     }
-    let awaitingRetirement = releaseDisplaySourceIfRegistered(for: host)
-    if awaitingRetirement || hasPendingHostClosures {
+    if hasPendingHostClosures {
       deferredCloseHosts.append(host)
     } else {
       host.close()
@@ -188,12 +188,21 @@ extension DesktopLifecycle {
   }
 
   func closeDeferredHostsIfReady() {
-    guard !hasPendingRetirements || mainLoopUnavailable else { return }
+    if let mainLoop {
+      // External close invalidates the host wake. Retire its source here even if a worker
+      // is still draining. Only closeHostSafely releases the registration lease.
+      for (key, entry) in registeredDisplaySources
+      where entry.descriptor != nil && !entry.host.windowState.isOpen {
+        registeredDisplaySources[key]?.retire(using: mainLoop)
+        retirementInitiatedThisTurn = true
+      }
+    }
+    guard !hasPendingRetirements else { return }
     if !deferredLeaseReleaseHosts.isEmpty {
       var leases: [any DesktopDisplaySourceHost] = []
       swap(&leases, &deferredLeaseReleaseHosts)
       for host in leases {
-        host.endDesktopExternalEventWait()
+        host.endDesktopDisplayLease()
       }
     }
     if !deferredCloseHosts.isEmpty {
@@ -206,38 +215,21 @@ extension DesktopLifecycle {
   }
 
   func cleanupMainLoopOnExit() {
-    if mainLoop != nil {
-      NativeEventLoopIntegration.shared.setActivationWake(nil)
+    guard let mainLoop else { return }
+    NativeEventLoopIntegration.shared.setActivationWake(nil)
+    guard !registeredDisplaySources.isEmpty || hasPendingHostClosures else { return }
+    for entry in registeredDisplaySources.values {
+      closeHostSafely(entry.host)
     }
-    guard
-      !registeredDisplaySources.isEmpty || !deferredCloseHosts.isEmpty
-        || !deferredLeaseReleaseHosts.isEmpty
-    else {
-      return
+    mainLoop.shutdown()
+    guard !hasPendingRetirements else {
+      fatalError("Display source cancellation did not finish before desktop shutdown")
     }
-    let remaining = releaseAllDisplaySourcesAndShutdownMainLoop()
     closeDeferredHostsIfReady()
-    for entry in remaining {
-      if let liveHost = entry.host as? any LiveWindowHost, liveHost.windowState.isOpen {
-        liveHost.close()
-      }
-    }
-  }
-
-  @discardableResult
-  private func releaseAllDisplaySourcesAndShutdownMainLoop() -> [RegisteredDisplaySource] {
-    let remaining = Array(registeredDisplaySources.values)
-    registeredDisplaySources.removeAll()
-    for entry in remaining {
-      entry.host.attachDesktopExternalWakeSink(nil)
-      mainLoop?.releaseDisplaySource(entry.descriptor)
-    }
-    mainLoop?.shutdown()
-    return remaining
   }
 
   func serviceDueProviders() -> Int32? {
-    guard mainLoop != nil, !mainLoopUnavailable else { return nil }
+    guard mainLoop != nil else { return nil }
     #if os(Linux)
       let capped = NativeEventLoopIntegration.shared.pump(timeoutMilliseconds: -1)
       return capped >= 0 ? capped : nil
@@ -246,21 +238,8 @@ extension DesktopLifecycle {
     #endif
   }
 
-  func handleMainLoopModeUnavailable() {
-    guard !mainLoopUnavailable else { return }
-    mainLoopUnavailable = true
-    let error = DesktopAppError.invalidConfiguration(
-      DesktopMainLoopPlatform.modeUnavailableMessage)
-    if failure == nil {
-      failure = error
-    }
-    commands.closeAdmissionAndAbortPendingSDKCalls()
-    releaseAllDisplaySourcesAndShutdownMainLoop()
-    commands.wake.setPrimary(gate)
-    controller.requestStop()
-    if session == nil && outcome == nil {
-      outcome = .failure(failure ?? error)
-    }
+  func handleMainLoopModeUnavailable() -> Never {
+    fatalError(DesktopMainLoopPlatform.modeUnavailableMessage)
   }
 
   func waitOnMainLoop(
@@ -269,67 +248,20 @@ extension DesktopLifecycle {
     expectedPrimary: DesktopPrimaryIdentity?,
     turnEpoch: UInt64?
   ) {
-    guard let mainLoop, !mainLoopUnavailable else { return }
+    guard let mainLoop else { return }
     if let expectedPrimary {
-      guard let target = pumpTarget, target.identity == expectedPrimary,
-        target.host.windowState.isOpen
-      else {
-        return
-      }
+      guard pumpTarget?.identity == expectedPrimary else { return }
     }
-    guard let leasedHosts = acquireExternalEventWaitLeases(mainLoop: mainLoop) else { return }
 
     mainLoop.rearmDisplaySources()
-    let wakeArrived = turnEpoch.map { mainLoop.shouldSkipSleep(since: $0) } ?? false
-    if hasPreSleepWorkOrChange(expectedPrimary: expectedPrimary) || wakeArrived {
-      releaseExternalEventWaitLeases(leasedHosts, mainLoop: mainLoop)
-      return
-    }
+    if hasPreSleepWorkOrChange(expectedPrimary: expectedPrimary) { return }
+    if let turnEpoch, mainLoop.shouldSkipSleep(since: turnEpoch) { return }
     if shouldRecordIdleWait {
       session?.statsStore.incrementIdleWaits()
     }
     let result = mainLoop.waitOnce(timeoutMilliseconds: timeoutMilliseconds)
-    releaseExternalEventWaitLeases(leasedHosts, mainLoop: mainLoop)
     if case .modeUnavailable = result {
       handleMainLoopModeUnavailable()
-    }
-  }
-
-  private func acquireExternalEventWaitLeases(
-    mainLoop: any DesktopMainLoopOwner
-  ) -> [any DesktopDisplaySourceHost]? {
-    guard !registeredDisplaySources.isEmpty else { return [] }
-    let entries = Array(registeredDisplaySources.values)
-    var acquired: [any DesktopDisplaySourceHost] = []
-    acquired.reserveCapacity(entries.count)
-    var encounteredClosed = false
-    for entry in entries {
-      guard entry.host.beginDesktopExternalEventWait() else {
-        encounteredClosed = true
-        releaseDisplaySourceIfRegistered(sourceHost: entry.host, mainLoop: mainLoop)
-        continue
-      }
-      acquired.append(entry.host)
-    }
-    if encounteredClosed {
-      releaseExternalEventWaitLeases(acquired, mainLoop: mainLoop)
-      return nil
-    }
-    return acquired
-  }
-
-  private func releaseExternalEventWaitLeases(
-    _ leasedHosts: [any DesktopDisplaySourceHost],
-    mainLoop: any DesktopMainLoopOwner
-  ) {
-    for leasedHost in leasedHosts.reversed() {
-      if let liveHost = leasedHost as? any LiveWindowHost, !liveHost.windowState.isOpen {
-        if releaseDisplaySourceIfRegistered(sourceHost: leasedHost, mainLoop: mainLoop) {
-          deferredLeaseReleaseHosts.append(leasedHost)
-          continue
-        }
-      }
-      leasedHost.endDesktopExternalEventWait()
     }
   }
 }

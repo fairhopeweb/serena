@@ -166,20 +166,35 @@ struct LinuxRuntimePackagingTests {
       _ = try await PackageCommandRunner.run(
         "swiftc", arguments: fixture.options + ["\(root)/probe.swift", "-o", "\(root)/Probe"]
       )
-      let result = try await AppPackager.package(
-        PackageOptions(
-          product: "Probe", format: .tarball, outputDirectory: "\(root)/dist",
-          prebuiltBinaryPath: "\(root)/Probe", displayName: "Probe", verify: true
-        )
+      var options = PackageOptions(
+        product: "Probe", format: .tarball, outputDirectory: "\(root)/dist",
+        prebuiltBinaryPath: "\(root)/Probe", displayName: "Probe", verify: true
       )
+      if mode == "foundation" {
+        for verify in [true, false] {
+          options.verify = verify
+          await #expect(
+            throws: PackageError.auditFailed(
+              violations: ["executable imports libFoundation.so"])
+          ) {
+            try await AppPackager.package(options)
+          }
+        }
+        options.staticSwiftStdlib = true
+        await #expect(
+          throws: PackageError.verificationFailed(
+            reason: "--static-swift-stdlib requires a statically linked Swift runtime")
+        ) {
+          try await AppPackager.package(options)
+        }
+        return
+      }
+      let result = try await AppPackager.package(options)
       #expect(result.verified && result.auditReport?.isPure == true)
       #expect(result.embeddedLibraries.contains("libswiftDispatch.so") == (mode != "concurrency"))
-      #expect(result.embeddedLibraries.contains("libFoundation.so") == (mode == "foundation"))
-      #expect(
-        result.embeddedLibraries.contains("libFoundationInternationalization.so")
-          == (mode == "foundation")
-      )
-      #expect(result.embeddedLibraries.contains("lib_FoundationICU.so") == (mode == "foundation"))
+      #expect(!result.embeddedLibraries.contains("libFoundation.so"))
+      #expect(!result.embeddedLibraries.contains("libFoundationInternationalization.so"))
+      #expect(!result.embeddedLibraries.contains("lib_FoundationICU.so"))
       #expect(result.embeddedLibraries.contains("libBlocksRuntime.so"))
       #expect(result.embeddedLibraries.contains("libdispatch.so"))
       _ = try await PackageCommandRunner.run(

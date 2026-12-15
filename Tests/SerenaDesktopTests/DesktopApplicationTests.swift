@@ -22,7 +22,8 @@ private struct Workspace: App {
 struct DesktopApplicationTests {
   private static var options: DesktopLaunchOptions {
     DesktopLaunchOptions(
-      preferNativeWebGPU: false, enableAccessibility: false, maxDurationSeconds: 8)
+      preferNativeWebGPU: false, enableAccessibility: false, maxDurationSeconds: 8,
+      useMockLaunchContext: true)
   }
 
   @Test("Settings remains a single on-demand window through launch and appearance overrides")

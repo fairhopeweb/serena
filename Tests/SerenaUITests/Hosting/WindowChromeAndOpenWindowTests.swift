@@ -267,7 +267,7 @@ struct WindowChromeAndOpenWindowTests {
           preferNativeWebGPU: false,
           visible: false,
           enableAccessibility: false,
-          maxDurationSeconds: 10.0
+          maxDurationSeconds: 10.0, useMockLaunchContext: true
         ),
         controller: controller,
         windowFactory: { config in
@@ -377,7 +377,7 @@ struct WindowChromeAndOpenWindowTests {
           preferNativeWebGPU: false,
           visible: false,
           enableAccessibility: false,
-          maxDurationSeconds: 15.0
+          maxDurationSeconds: 15.0, useMockLaunchContext: true
         ),
         controller: controller,
         windowFactory: { config in
@@ -489,7 +489,7 @@ struct WindowChromeAndOpenWindowTests {
           preferNativeWebGPU: false,
           visible: false,
           enableAccessibility: false,
-          maxDurationSeconds: 10.0
+          maxDurationSeconds: 10.0, useMockLaunchContext: true
         ),
         controller: controller,
         windowFactory: { config in MockDesktopWindowHost(config: config) },

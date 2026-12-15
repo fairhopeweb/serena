@@ -98,7 +98,7 @@ struct MainThreadLifecycleSpikeTests {
         },
         options: DesktopLaunchOptions(
           preferNativeWebGPU: false, visible: false, videoDriverOverride: "dummy",
-          enableAccessibility: false),
+          enableAccessibility: false, useMockLaunchContext: true),
         hooks: hooks,
         windowFactory: { config in
           let host = try SDL3WindowHost(

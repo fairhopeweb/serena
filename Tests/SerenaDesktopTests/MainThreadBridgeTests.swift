@@ -115,15 +115,13 @@ struct MainThreadBridgeTests {
 
   private static func exerciseClosedTaskLocalPrecedence() async throws {
     let closedLocal = DesktopThreadCommands<Void>()
+    let delegate = MainThreadBridge.$local.withValue(closedLocal) {
+      MainThreadBridge.currentSession
+    }
+    precondition(delegate != nil)
     precondition(closedLocal.finish())
     let liveNative = DesktopThreadCommands<Void>()
     defer { _ = liveNative.finish() }
-
-    // Bound delegate captured from a closed session cannot target a later live session.
-    let staleBoundSink = MainThreadBridge.$local.withValue(closedLocal) {
-      MainThreadBridge.captureCurrentSink()
-    }
-    precondition(staleBoundSink != nil)
 
     let nativeReady = OSConditionLock()
     let nativePublished = Mutex(false)
@@ -154,7 +152,11 @@ struct MainThreadBridgeTests {
       }
     }
 
-    precondition(staleBoundSink?.submit { done in done() } == false)
+    precondition(delegate?.run { observedFallback.withLock { $0 = true } } == false)
+    do {
+      _ = try await delegate?.runAsync { 23 }
+      preconditionFailure("Closed delegate targeted another session")
+    } catch MainThreadBridge.Error.inactive {}
 
     let syncAccepted = MainThreadBridge.$local.withValue(closedLocal) {
       MainThreadBridge.run { observedFallback.withLock { $0 = true } }
@@ -176,9 +178,9 @@ struct MainThreadBridgeTests {
     }
     precondition(asyncRejected)
 
-    precondition(MainThreadBridge.run {})
-    precondition(liveNative.hasQueuedCommands)
-    _ = liveNative.drain()
+    precondition(MainThreadBridge.currentSession == nil)
+    precondition(!MainThreadBridge.run {})
+    precondition(!liveNative.hasQueuedCommands)
     precondition(!observedFallback.withLock { $0 })
 
     nativeReady.withLock {
@@ -186,6 +188,31 @@ struct MainThreadBridgeTests {
       nativeReady.signal()
     }
     try await sessionTask.value
+  }
+
+  @Test("A bound foreign callback inherits the originating session through suspension")
+  func boundSessionSurvivesSuspension() async throws {
+    let completed = Mutex(false)
+    let controller = DesktopAppController()
+    _ = try await runOffCooperativePool {
+      try DesktopAppLauncher.run(
+        makeApp: { SingleWindowLoopApp() }, options: Self.options, controller: controller,
+        windowFactory: { MockDesktopWindowHost(config: $0) },
+        onWindowsReady: { _ in
+          defer { controller.requestStop() }
+          let session = try #require(MainThreadBridge.currentSession)
+          let result = try await Task.detached {
+            #expect(MainThreadBridge.currentSession == nil)
+            #expect(!MainThreadBridge.run { Issue.record("Unbound task was accepted") })
+            return try await session.runAsync {
+              try await Task.sleep(for: .milliseconds(2))
+              return MainThreadBridge.run { completed.withLock { $0 = true } }
+            }
+          }.value
+          #expect(result)
+        })
+    }
+    #expect(completed.withLock { $0 })
   }
 
   @Test("Cooperative cancellation works before enqueue, while queued, and after suspension")
@@ -287,11 +314,13 @@ struct MainThreadBridgeTests {
           rejected = true
         }
         precondition(rejected)
-        // Clearing local verifies the process-wide native sink is still bound to `first`.
-        let stillActive = MainThreadBridge.$local.withValue(nil) {
-          MainThreadBridge.run {}
+        precondition(MainThreadBridge.currentSession == nil)
+        precondition(!MainThreadBridge.run {})
+        let firstSession = MainThreadBridge.$local.withValue(first) {
+          MainThreadBridge.currentSession
         }
-        precondition(stillActive)
+        let accepted = firstSession?.run {}
+        precondition(accepted == true)
         precondition(first.hasQueuedCommands)
         precondition(!second.hasPending)
         _ = first.drain()
@@ -299,15 +328,9 @@ struct MainThreadBridgeTests {
     }
   }
 
-  @Test("closeAdmissionAndAbortPendingSDKCalls fails queued runAsync while keeping internal work")
-  func abortQueuedSDKCallsPreservesInternalLifecycleCommands() async {
+  @Test("Shutdown aborts queued SDK calls once and discards internal commands")
+  func abortQueuedSDKCallsOnShutdown() async {
     let commands = DesktopThreadCommands<Void>()
-    let internalRan = Mutex(false)
-    let loop = DesktopLifecycle<Void>(
-      options: Self.options, controller: DesktopAppController(), windowFactory: nil,
-      accessKitDriverFactory: nil, nativeSession: false)
-
-    commands.enqueue { _ in internalRan.withLock { $0 = true } }
     let queuedAsync = Task {
       try await MainThreadBridge.$local.withValue(commands) {
         try await MainThreadBridge.runAsync {
@@ -321,16 +344,15 @@ struct MainThreadBridgeTests {
     }
     #expect(queued)
 
-    commands.closeAdmissionAndAbortPendingSDKCalls()
+    commands.enqueue { _ in Issue.record("Internal command ran during shutdown") }
+    commands.abortPendingForShutdown()
+    commands.abortPendingForShutdown()
 
     await #expect(throws: MainThreadBridge.Error.inactive) {
       _ = try await queuedAsync.value
     }
     #expect(!commands.submit { done in done() })
-    #expect(commands.hasQueuedCommands)
-
-    for command in commands.drainSlice(maxCount: 8) { command(loop) }
-    #expect(internalRan.withLock { $0 })
+    #expect(!commands.hasQueuedCommands)
     #expect(!commands.hasPending)
     #expect(commands.finish())
   }

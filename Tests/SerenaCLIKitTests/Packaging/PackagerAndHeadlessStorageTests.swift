@@ -122,12 +122,14 @@ struct PackagerAndHeadlessStorageTests {
     let dummyBinary = try Self.makeDummyBinary(in: root)
     let manifest = Self.makeTestManifest()
 
+    let windowsExecutable = PackageFileSystem.joinPath(root, "DemoBin.exe")
+    try await PackagingTestSupport.writeWindowsExecutable(at: windowsExecutable)
     let winCtx = Self.makeContext(
       format: .portableWin, root: root, outDir: PackageFileSystem.joinPath(root, "win-out"),
-      artifactName: "Demo Studio-windows-arm64", dummyBinary: dummyBinary, manifest: manifest
+      artifactName: "Demo Studio-windows-arm64", dummyBinary: windowsExecutable, manifest: manifest
     )
     let winResult = try await WindowsPackager.packageWindowsPortable(
-      context: winCtx, binaryPath: dummyBinary, resourceBundles: []
+      context: winCtx, binaryPath: windowsExecutable, resourceBundles: []
     )
     let winMetaPath = PackageFileSystem.joinPath(
       winResult.artifactPath, AppMetadata.metadataFilename

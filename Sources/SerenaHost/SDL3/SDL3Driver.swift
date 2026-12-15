@@ -49,23 +49,10 @@ private final class SDL3SessionRegistry: Sendable {
 
       let (box, procs) = try SDL3LibraryDiscovery.openFirstAvailable(searchPaths: searchPaths)
       let initialized: Result<SDL3SessionSnapshot, SDL3HostError> = withExtendedLifetime(box) {
-        if let override = videoDriverOverride, !override.isEmpty {
-          _ = Self.setHint("SDL_VIDEO_DRIVER", value: override, procs: procs)
+        guard procs.configureVideoHints(videoDriverOverride) else {
+          procs.quit()
+          return .failure(.initializationFailed("SDL must process Windows messages"))
         }
-        #if os(macOS)
-          _ = Self.setHint("SDL_MAC_SCROLL_MOMENTUM", value: "1", procs: procs)
-        #endif
-        // Window lifetime belongs to the session. Only an explicit application quit
-        // should produce the global SDL event.
-        _ = Self.setHint(
-          "SDL_QUIT_ON_LAST_WINDOW_CLOSE", value: "0",
-          priority: UInt32(SERENA_SDL_HINT_OVERRIDE), procs: procs)
-        // Keep the actual layout symbol in keyboard events. SDL would otherwise rewrite
-        // French number rows and non-Latin letters before shortcut matching.
-        _ = Self.setHint(
-          "SDL_KEYCODE_OPTIONS", value: "none", priority: UInt32(SERENA_SDL_HINT_OVERRIDE),
-          procs: procs
-        )
         #if os(Linux)
           if videoDriverOverride?.isEmpty != false || videoDriverOverride == "wayland" {
             Self.shareWaylandConnection(procs)
@@ -139,17 +126,6 @@ private final class SDL3SessionRegistry: Sendable {
     "SDL.video.wayland.wl_display".withCString { key in
       guard unsafe procs.getPointerProperty(properties, key, nil) == nil else { return }
       _ = unsafe procs.setPointerProperty(properties, key, pointer)
-    }
-  }
-
-  private static func setHint(
-    _ name: String, value: String, priority: UInt32 = UInt32(SERENA_SDL_HINT_NORMAL),
-    procs: SDL3NativeProcs
-  ) -> Bool {
-    value.withCString { cValue in
-      name.withCString { cName in
-        unsafe procs.setHintWithPriority(cName, cValue, priority)
-      }
     }
   }
 

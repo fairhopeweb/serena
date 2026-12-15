@@ -131,13 +131,22 @@ Vulkan and Wayland or X11. Inspect the resulting executable with `ldd` on the ta
 
 ### Relocatable `.tar.gz`, `AppImage`, `.deb`, `.rpm`, and `Flatpak`
 
-For dynamic builds, install `readelf` and `ldd`. `serena package` follows ELF `DT_NEEDED`
+Package dynamic desktop apps on Linux using one of these formats. The required Swift runtime
+libraries ship alongside the executable, including when using `--binary` or `--no-verify`.
+
+For dynamic builds, install `nm`, `readelf`, and `ldd`. `serena package` follows ELF `DT_NEEDED`
 entries and copies the required Swift libraries from the runtime directories reported by
 `swiftc -print-target-info`. For desktop executables, the staged runtime closure can include
 `libswift*.so`, `libBlocksRuntime.so`, `libFoundationEssentials.so`, `libFoundation.so`,
 `libFoundationInternationalization.so`, `lib_FoundationICU.so`, and `libdispatch.so`.
 
-The packager enforces measured ELF `DT_NEEDED` provenance across the staged closure:
+The packager checks the ELF symbol table for both `SerenaDesktop.DesktopAppLauncher` and
+`SerenaMainLoop.MainLoopOwner` before allowing a direct Foundation import. For `--binary`,
+supply the SwiftPM output before manually stripping symbols. Serena's default `--strip` keeps
+the metadata descriptors and accessors required for this check. A missing definition fails
+staging even with `--no-verify`.
+
+The packager checks these ELF `DT_NEEDED` edges across the staged closure.
 
 - `libFoundation.so` may be imported directly by a desktop executable.
 - `libFoundationInternationalization.so` may be imported by `libFoundation.so`, or directly by
@@ -202,6 +211,9 @@ direct or transitive dependencies on `libwgpu_native`, `libSDL3`, `libaccesskit`
 
 ## Windows
 
+Package Windows desktop executables on Windows using `portable-win`, `msix`, or `installer-win`.
+The runtime DLLs must ship with the app. This also applies to `--binary` and `--no-verify`.
+
 On `x86_64`, `swift build -c release` statically links `wgpu_native.lib`, `SDL3-static.lib`, and `accesskit.lib` into the executable. `serena package --format portable-win` stages the executable and its Swift runtime in `<App>-windows-<arch>/`, where `<arch>` is `x86_64` or `arm64`. On Windows, the packager also creates a `.zip` archive when `tar` is available:
 
 ```text
@@ -244,8 +256,21 @@ Additional Windows formats include `--format msix` (stages `AppxManifest.xml`, s
 
 - **Pure-Swift `.ico` and `.rc` / `.res` generation**: `PackageIconSynthesizer` encodes a multi-resolution `<Product>.ico` from `.ico`, `.png`, `.jpg`, `.webp`, or `.svg`, writes `<Product>.rc` (`VERSIONINFO` + icon resource), and compiles `<Product>.res` via `llvm-rc` or `rc.exe` on Windows when available.
 - **Suppress the console window (`--gui-subsystem`)**: Passes `-Xlinker /SUBSYSTEM:WINDOWS -Xlinker /ENTRY:mainCRTStartup` so launching `HelloSerena.exe` from Explorer opens only the desktop window without a `cmd.exe` console.
-- **Swift runtime DLLs**: The packager uses `SDKROOT` to locate `Runtimes\<version>\usr\bin` under the same Swift installation as `Platforms\<version>`. If that lookup fails, it checks `PATH` for a runtime under `%LOCALAPPDATA%\Programs\Swift` or `%ProgramFiles%\Swift`.
-- **COFF import audit**: On Windows, verification requires `llvm-readobj --coff-imports` or `dumpbin /dependents`. The packager follows COFF import edges from the executable through the matching installed Swift runtime DLLs and copies them next to the executable, rejecting unresolved dependencies. Desktop executables can stage a verified `Foundation.dll`, `FoundationInternationalization.dll`, `_FoundationICU.dll`, and `dispatch.dll` closure when provenance edges match: `FoundationInternationalization.dll` requires `Foundation.dll`, `_FoundationICU.dll` may be imported only by `Foundation.dll` or `FoundationInternationalization.dll` (never directly by the executable), and `dispatch.dll` may be imported by `swift_Concurrency.dll`, `swiftDispatch.dll`, or `Foundation.dll` (or directly by the executable only when paired with `swiftDispatch.dll` or `Foundation.dll` that imports `dispatch.dll`). Verification re-checks the staged executable's imports and byte-for-byte identity of every staged DLL against the matching Swift runtime directory, rejecting tampered or missing DLLs, spoofed or path-qualified names, unverified Foundation or Dispatch imports outside a verified staged closure (including non-desktop consumers), and dynamic links to `SDL3`, `wgpu_native`, or `AccessKit`. Check for `audit=pure` and `verify=verified` in the package summary. With `--no-verify`, the packager does not inspect executable imports and therefore does not stage `Foundation.dll`, `FoundationInternationalization.dll`, `_FoundationICU.dll`, or unverified transitive `dispatch.dll` dependencies, which can leave a desktop package incomplete regardless of COFF tool availability. Use verification for distribution.
+- **Swift runtime DLLs** come from `Runtimes\<version>\usr\bin` in the Swift installation named
+  by `SDKROOT`. A missing SDK-matched runtime fails staging. If `SDKROOT` is unset, the packager
+  searches `PATH` for an installed runtime under `%LOCALAPPDATA%\Programs\Swift` or
+  `%ProgramFiles%\Swift`. Desktop apps using the main queue integration require the pinned
+  Swift 6.4.3 x64 runtime. The packager checks the staged `dispatch.dll` SHA-256 via
+  `certutil.exe`.
+- **COFF import checks** run during staging for every Windows bundle format. Install
+  `llvm-readobj` or `dumpbin`. The packager checks each PE image's architecture and follows
+  the executable's imports recursively. It accepts `dispatch.dll` from `swiftDispatch.dll`
+  and `swift_Concurrency.dll`. A direct executable import also requires the Swift overlay
+  to import `dispatch.dll`. Full Foundation, ICU, path-qualified imports, unresolved DLLs,
+  and dynamic links to SDL3, WebGPU, or AccessKit fail staging. With `--verify`, the final
+  audit checks the signed executable's imports and compares every staged DLL byte for byte
+  with the installed runtime. `--no-verify` skips this final audit and preserves the same
+  runtime staging rules.
 - **RFC 3161 timestamped Authenticode signing**: Pass `--sign <cert-subject>` (and optional `--timestamp-url <url>`, defaulting to `http://timestamp.digicert.com`) to sign via `signtool.exe sign /fd SHA256 /tr <url> /td SHA256 /n <cert>` and verify with `signtool.exe verify /pa`.
 
 ## SwiftPM offline builds, CI caching, and private mirrors

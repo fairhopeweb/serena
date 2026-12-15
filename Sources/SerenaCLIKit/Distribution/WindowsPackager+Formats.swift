@@ -122,7 +122,7 @@ extension WindowsPackager {
     let copiedBundles = try PackageResources.copyResourceBundles(
       resourceBundles, into: context.artifactPath)
     let bundledDLLs = try await Self.bundleWindowsSwiftRuntimeDLLs(
-      into: context.artifactPath, verifiedExecutable: options.verify ? staged.exePath : nil
+      into: context.artifactPath, executable: staged.exePath
     )
     let signed = try await Self.signWindowsTargetIfConfigured(
       targetPath: staged.exePath,
@@ -189,7 +189,7 @@ extension WindowsPackager {
     )
 
     let bundledDLLs = try await Self.bundleWindowsSwiftRuntimeDLLs(
-      into: context.artifactPath, verifiedExecutable: options.verify ? staged.exePath : nil
+      into: context.artifactPath, executable: staged.exePath
     )
     let signed = try await Self.signWindowsTargetIfConfigured(
       targetPath: staged.exePath,

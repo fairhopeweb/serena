@@ -32,7 +32,7 @@ struct InspectorWindowClosureTests {
       try SerenaAppRunner.launchWithHooks(
         InspectorTwoWindowApp.self,
         arguments: ["--window", "--inspector-sock", socket],
-        windowFactory: { MockLiveWindowHost(config: $0) },
+        useMockLaunchContext: true, windowFactory: { MockLiveWindowHost(config: $0) },
         onReady: { controller, handles in
           defer { controller.requestStop() }
           try #require(handles.map(\.windowID) == ["primary", "sibling"])

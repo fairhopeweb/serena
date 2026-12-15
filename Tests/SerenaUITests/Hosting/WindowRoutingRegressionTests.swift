@@ -315,7 +315,7 @@ struct WindowRoutingRegressionTests {
           preferNativeWebGPU: false,
           visible: false,
           enableAccessibility: false,
-          maxDurationSeconds: 15.0
+          maxDurationSeconds: 15.0, useMockLaunchContext: true
         ),
         controller: controller,
         windowFactory: { config in
@@ -362,7 +362,8 @@ struct WindowRoutingRegressionTests {
           try DesktopAppLauncher.run(
             makeApp: { ParameterizedOnlyApp() },
             options: DesktopLaunchOptions(
-              preferNativeWebGPU: false, visible: false, enableAccessibility: false
+              preferNativeWebGPU: false, visible: false, enableAccessibility: false,
+              useMockLaunchContext: true
             ),
             windowFactory: { config in MockDesktopWindowHost(config: config) }
           )

@@ -78,7 +78,8 @@ private struct Workspace: App {
 struct WindowControllerTests {
   private static var options: DesktopLaunchOptions {
     DesktopLaunchOptions(
-      preferNativeWebGPU: false, enableAccessibility: false, maxDurationSeconds: 6)
+      preferNativeWebGPU: false, enableAccessibility: false, maxDurationSeconds: 6,
+      useMockLaunchContext: true)
   }
 
   @Test @AppActor

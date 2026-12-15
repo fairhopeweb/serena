@@ -17,7 +17,7 @@ struct DesktopWindowLoopTests {
     let options = DesktopLaunchOptions(
       preferNativeWebGPU: false,
       visible: false,
-      enableAccessibility: false
+      enableAccessibility: false, useMockLaunchContext: true
     )
 
     let stats = try await runOffCooperativePool(name: "test.desktop.single") {
@@ -72,7 +72,8 @@ struct DesktopWindowLoopTests {
     let drivers = Mutex<[AccessKitLiveDriver]>([])
     let controller = DesktopAppController()
     let options = DesktopLaunchOptions(
-      preferNativeWebGPU: false, visible: false, enableAccessibility: true
+      preferNativeWebGPU: false, visible: false, enableAccessibility: true,
+      useMockLaunchContext: true
     )
 
     let stats = try await runOffCooperativePool(name: "test.desktop.multi") {
@@ -174,7 +175,8 @@ struct DesktopWindowLoopTests {
     let hosts = Mutex<[MockDesktopWindowHost]>([])
     let controller = DesktopAppController()
     let options = DesktopLaunchOptions(
-      preferNativeWebGPU: false, visible: false, enableAccessibility: false
+      preferNativeWebGPU: false, visible: false, enableAccessibility: false,
+      useMockLaunchContext: true
     )
 
     let stats = try await runOffCooperativePool(name: "test.desktop.dupid") {
@@ -211,7 +213,8 @@ struct DesktopWindowLoopTests {
     let hostsByTitle = Mutex<[String: BufferedMockWindowHost]>([:])
     let controller = DesktopAppController()
     let options = DesktopLaunchOptions(
-      preferNativeWebGPU: false, visible: false, enableAccessibility: false
+      preferNativeWebGPU: false, visible: false, enableAccessibility: false,
+      useMockLaunchContext: true
     )
 
     let stats = try await runOffCooperativePool(name: "test.desktop.3win") {

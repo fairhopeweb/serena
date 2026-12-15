@@ -482,6 +482,7 @@ struct DeclarativeToolingAppTests {
         DemoToolingApp.self,
         arguments: ["--enable-pro", "--workspace-tag", "win", "--window"],
         dropExecutableName: false,
+        useMockLaunchContext: true,
         windowFactory: { config in
           seenConfig.withLock { $0 = config }
           return MockLiveWindowHost(config: config)

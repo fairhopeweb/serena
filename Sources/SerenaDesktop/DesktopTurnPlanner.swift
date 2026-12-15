@@ -40,21 +40,15 @@ internal protocol DesktopMainLoopOwner: AnyObject {
   func shutdown()
 }
 
-/// Host capability exposing borrowed OS display descriptors, external wake sinks, external
-/// event-wait leases, and bounded nonblocking event draining for native main-loop sessions.
-internal protocol DesktopDisplaySourceHost: AnyObject {
-  var videoDriverName: String { get }
+/// A display lease protects the borrowed descriptor from extraction through cancellation.
+/// Every successful acquisition must be balanced on Thread 0, including registration failure.
+internal protocol DesktopDisplaySourceHost: LiveWindowHost, AnyObject {
   func desktopDisplaySourceDescriptor() throws -> DisplaySourceDescriptor
   func attachDesktopExternalWakeSink(_ sink: (any MainLoopWakeSink)?)
-  func beginDesktopExternalEventWait() -> Bool
-  func endDesktopExternalEventWait()
+  func beginDesktopDisplayLease() -> Bool
+  func endDesktopDisplayLease()
   func drainDesktopNonBlockingBatch(maxBatch: Int) -> NativeEventBatchResult
   var hasNonEmptyDesktopDisplayBacklog: Bool { get }
-}
-
-extension DesktopDisplaySourceHost {
-  func beginDesktopExternalEventWait() -> Bool { true }
-  func endDesktopExternalEventWait() {}
 }
 
 extension SDL3WindowHost: DesktopDisplaySourceHost {
@@ -66,11 +60,11 @@ extension SDL3WindowHost: DesktopDisplaySourceHost {
     attachExternalWakeSink(sink)
   }
 
-  func beginDesktopExternalEventWait() -> Bool {
+  func beginDesktopDisplayLease() -> Bool {
     beginExternalEventWait()
   }
 
-  func endDesktopExternalEventWait() {
+  func endDesktopDisplayLease() {
     endExternalEventWait()
   }
 
@@ -250,16 +244,17 @@ internal enum DesktopTurnPlanner {
       )
     }
 
-    guard timeout != 0 else {
-      return Plan(
-        strategy: .continueImmediately, timeoutMilliseconds: 0, shouldRecordIdleWait: false)
-    }
+    // A windowless launch has no SDL wait to service main jobs on a busy turn.
     if input.usesMacCocoaRunLoop {
       return Plan(
         strategy: .waitMacCocoaAppLoop(timeoutMilliseconds: timeout),
         timeoutMilliseconds: timeout,
         shouldRecordIdleWait: shouldRecordIdleWait
       )
+    }
+    guard timeout != 0 else {
+      return Plan(
+        strategy: .continueImmediately, timeoutMilliseconds: 0, shouldRecordIdleWait: false)
     }
     return Plan(
       strategy: .waitDaemonGate(timeoutMilliseconds: timeout),

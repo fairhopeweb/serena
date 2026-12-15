@@ -298,6 +298,12 @@ struct DesktopTurnPlannerTests {
       DesktopTurnPlanner.plan(cocoaDaemon).strategy == .waitMacCocoaAppLoop(timeoutMilliseconds: -1)
     )
 
+    var busyDaemon = cocoaDaemon
+    busyDaemon.hasPendingCommands = true
+    let busyDaemonPlan = DesktopTurnPlanner.plan(busyDaemon)
+    #expect(busyDaemonPlan.strategy == .waitMacCocoaAppLoop(timeoutMilliseconds: 0))
+    #expect(!busyDaemonPlan.shouldRecordIdleWait)
+
     var mockDaemon = cocoaDaemon
     mockDaemon.usesMacCocoaRunLoop = false
     #expect(

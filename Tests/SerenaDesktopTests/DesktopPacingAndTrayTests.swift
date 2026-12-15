@@ -27,7 +27,7 @@ struct DesktopPacingAndTrayTests {
             )
             pacers.withLock { $0[id] = pacer }
             return pacer
-          }
+          }, useMockLaunchContext: true
         ),
         controller: controller,
         windowFactory: { config in
@@ -107,7 +107,7 @@ struct DesktopPacingAndTrayTests {
           options: DesktopLaunchOptions(
             preferNativeWebGPU: false, enableAccessibility: false,
             maxDurationSeconds: 1, trayDriverFactory: { UnsupportedSystemTrayDriver() },
-            shortcutDriverFactory: { MockGlobalShortcutDriver() }
+            shortcutDriverFactory: { MockGlobalShortcutDriver() }, useMockLaunchContext: true
           ),
           controller: DesktopAppController(), windowFactory: { MockDesktopWindowHost(config: $0) },
           accessKitDriverFactory: nil,
@@ -138,7 +138,8 @@ struct DesktopPacingAndTrayTests {
     let daemon = DesktopDaemonRuntime(
       catalog: catalog, activeWakeProxy: proxy,
       options: DesktopLaunchOptions(
-        trayDriverFactory: { driver }, shortcutDriverFactory: { MockGlobalShortcutDriver() }
+        trayDriverFactory: { driver }, shortcutDriverFactory: { MockGlobalShortcutDriver() },
+        useMockLaunchContext: true
       )
     )
     defer { daemon.shutdown() }

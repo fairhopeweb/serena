@@ -401,3 +401,36 @@ extension SDL3NativeProcs {
     )
   }
 }
+
+extension SDL3NativeProcs {
+  func configureVideoHints(_ driver: String?) -> Bool {
+    if let driver, !driver.isEmpty {
+      _ = setHint("SDL_VIDEO_DRIVER", value: driver)
+    }
+    let required = UInt32(SERENA_SDL_HINT_OVERRIDE)
+    #if os(macOS)
+      _ = setHint("SDL_MAC_SCROLL_MOMENTUM", value: "1")
+    #elseif os(Windows)
+      // The owner waits without removing messages. A disabled SDL pump leaves the same
+      // input ready on every turn, including WM_QUIT.
+      guard setHint("SDL_WINDOWS_ENABLE_MESSAGELOOP", value: "1", priority: required) else {
+        return false
+      }
+    #endif
+    // Only an explicit application quit should produce the global SDL event.
+    _ = setHint("SDL_QUIT_ON_LAST_WINDOW_CLOSE", value: "0", priority: required)
+    // Preserve the layout symbol for French number rows and non-Latin shortcuts.
+    _ = setHint("SDL_KEYCODE_OPTIONS", value: "none", priority: required)
+    return true
+  }
+
+  private func setHint(
+    _ name: String, value: String, priority: UInt32 = UInt32(SERENA_SDL_HINT_NORMAL)
+  ) -> Bool {
+    value.withCString { cValue in
+      name.withCString { cName in
+        unsafe setHintWithPriority(cName, cValue, priority)
+      }
+    }
+  }
+}

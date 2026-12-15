@@ -46,12 +46,8 @@
     }
   }
 
-  private struct DockApp: App {
-    var body: some Scene {
-      Window("Workspace", width: 180, height: 140) { Text("Primary") }
-        .keepAliveWhenAllWindowsClosed()
-      Settings { Text("Settings") }
-    }
+  private struct NestedApp: App {
+    var body: some Scene { Window("Never") { Text("Never") } }
   }
 
   @Suite("Application delegate, Dock reopening and system preview control")
@@ -106,74 +102,27 @@
       }
     }
 
-    @Test("The last Cocoa window closes, reopens from the Dock and exits on SDL Quit")
-    func dockReopen() async throws {
-      guard SDL3DynamicLoader().isAvailable else { return }
+    @Test("A nested main-queue callback is rejected before app construction")
+    func rejectsNestedLaunch() async throws {
       try await #require(processExitsWith: .success) {
-        _ = alarm(15)
-        // Launch from an OS callback outside the test task, as in a synchronous app main.
-        try await withCheckedThrowingContinuation { completion in
-          RunLoop.main.perform {
-            MainActor.assumeIsolated {
-              completion.resume(with: Result { try Self.exerciseDock() })
+        _ = alarm(8)
+        try await withCheckedThrowingContinuation { (reply: CheckedContinuation<Void, any Error>) in
+          DispatchQueue.main.async {
+            do {
+              try DesktopAppLauncher.launch {
+                () async throws -> NestedApp in
+                preconditionFailure("Nested app factory executed")
+              }
+              preconditionFailure("Nested launch succeeded")
+            } catch DesktopAppError.invalidConfiguration(let detail) {
+              precondition(detail.contains("macOS run loop"))
+              reply.resume()
+            } catch {
+              reply.resume(throwing: error)
             }
           }
         }
       }
-    }
-
-    @MainActor
-    private static func exerciseDock() throws {
-      let controller = DesktopAppController()
-      let opened = Mutex<[SDL3WindowHost]>([])
-      let hooks = DesktopLoopHooks(onWindowBootstrap: { handle in
-        let window = try #require(handle.host as? SDL3WindowHost)
-        opened.withLock { $0.append(window) }
-      })
-      let stats = try DesktopAppLauncher.run(
-        makeApp: { DockApp() },
-        options: DesktopLaunchOptions(
-          preferNativeWebGPU: false, visible: false, videoDriverOverride: "cocoa",
-          enableAccessibility: false),
-        hooks: hooks, controller: controller,
-        onWindowsReady: { handles in
-          let first = try #require(handles.first)
-          let host = try #require(first.host as? SDL3WindowHost)
-          let setPolicy = await first.appHost.environment.setActivationPolicy
-          for policy in [AppActivationPolicy.accessory, .regular] {
-            await setPolicy(policy)
-            while try await MainThreadBridge.runAsync({
-              NSApplication.shared.activationPolicy()
-                != (policy == .accessory ? .accessory : .regular)
-            }) {
-              try await Task.sleep(for: .milliseconds(5))
-            }
-          }
-          try await MainThreadBridge.runAsync {
-            let handle = try #require(host.nativeWindowHandle)
-            let window = try #require(MacThread0Trampoline.checkedNSWindow(from: handle))
-            host.bringToFront(unhide: false, deminiaturize: false)
-            try #require(!host.windowState.isVisible && !window.isVisible)
-            host.bringToFront(unhide: true, deminiaturize: true)
-            try #require(host.windowState.isVisible && window.isVisible)
-            window.performClose(nil)
-          }
-          while host.windowState.isOpen { try await Task.sleep(for: .milliseconds(5)) }
-          let accepted = MainThreadBridge.run {
-            let app = NSApplication.shared
-            precondition(app.activationPolicy() == .regular)
-            precondition(app.delegate is MacApplicationDelegate)
-            _ = app.delegate?.applicationShouldHandleReopen?(app, hasVisibleWindows: false)
-          }
-          try #require(accepted)
-          while opened.withLock({ $0.count }) < 2 { try await Task.sleep(for: .milliseconds(5)) }
-          let second = opened.withLock { $0[1] }
-          try #require(second.pushSDLEvent(.quit()))
-        })
-      try #require(stats.windowsOpened == 2)
-      try #require(controller.isStopRequested)
-      try #require(opened.withLock { $0.allSatisfy { !$0.windowState.isOpen } })
-      try #require(!(NSApplication.shared.delegate is MacApplicationDelegate))
     }
 
     @MainActor

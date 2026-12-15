@@ -110,6 +110,7 @@ extension DesktopWindowLoop {
     host: any LiveWindowHost,
     makeRootOverride: (@AppActor () -> AnyView)?,
     session: SessionState,
+    commands: any DesktopCommandSink,
     complete: @escaping @Sendable (DesktopWindowContext, Bool) -> Void
   ) {
     let ws = host.windowState
@@ -150,7 +151,7 @@ extension DesktopWindowLoop {
       geometry: host.windowGeometry(), wake: session.activeWakeProxy,
       onResignKey: descriptor.onResignKey)
     let clipboard = host.clipboard
-    Task(priority: .userInitiated) {
+    commands.launchTask {
       let (appState, isHardware) = await Self.startWindowAppState(
         descriptor: descriptor, width: width, height: height, safeAreaInsets: ws.safeAreaInsets,
         scale: ws.scaleFactor, preferNativeWebGPU: preferNativeWebGPU, clipboard: clipboard,
@@ -229,7 +230,7 @@ extension DesktopLifecycle {
   }
 
   var idleWakeHandle: any WindowWakeHandle {
-    if let mainLoop, !mainLoopUnavailable {
+    if let mainLoop {
       return MainLoopReasonWakeHandle(sink: mainLoop.wakeSink, reason: .command)
     }
     #if os(macOS)
@@ -238,24 +239,32 @@ extension DesktopLifecycle {
     return gate
   }
 
-  /// SDL owns the process queue while any native host is open. Only an active window
-  /// may forward events to a worker. Before the first window, the native run loop waits.
+  /// SDL owns the process queue from host creation through teardown, including while
+  /// launch or shutdown hooks are suspended. A closed host cannot pump for its peers.
   var pumpTarget: PumpTarget? {
-    if let primary = activeSlots.first?.context,
-      machine.state.isLive || primary.host is any DesktopDisplaySourceHost
-    {
-      return PumpTarget(
-        windowID: primary.windowID, host: primary.host, generation: primary.hostGeneration)
+    func slotTarget(_ slots: [DesktopWindowSlot], allowCustomHost: Bool = false) -> PumpTarget? {
+      for slot in slots {
+        let context = slot.context
+        guard allowCustomHost || context.host is any DesktopDisplaySourceHost,
+          context.host.windowState.isOpen
+        else { continue }
+        return PumpTarget(
+          windowID: context.windowID, host: context.host, generation: context.hostGeneration)
+      }
+      return nil
+    }
+    if let active = slotTarget(activeSlots, allowCustomHost: machine.state.isLive) {
+      return active
     }
     if let opening, opening.host is any DesktopDisplaySourceHost, opening.host.windowState.isOpen {
       return PumpTarget(
         windowID: opening.windowID, host: opening.host, generation: opening.hostGeneration)
     }
-    if let context = closing.first?.context ?? draining.first?.context,
-      context.host is any DesktopDisplaySourceHost, context.host.windowState.isOpen
-    {
+    if let retiring = slotTarget(closing) ?? slotTarget(draining) { return retiring }
+    for entry in initialHosts
+    where entry.host is any DesktopDisplaySourceHost && entry.host.windowState.isOpen {
       return PumpTarget(
-        windowID: context.windowID, host: context.host, generation: context.hostGeneration)
+        windowID: entry.windowID, host: entry.host, generation: entry.hostGeneration)
     }
     return nil
   }
@@ -323,14 +332,16 @@ extension DesktopLifecycle {
 
   @discardableResult
   private func deliverOrStageEvents(_ events: [HostEvent], from target: PumpTarget) -> Bool {
-    guard machine.state.isLive, let first = activeSlots.first,
-      first.context.windowID == target.windowID,
-      first.context.hostGeneration == target.generation
-    else {
-      if !events.isEmpty,
-        (opening?.windowID == target.windowID && opening?.hostGeneration == target.generation)
-          || (activeSlots.first?.context.windowID == target.windowID
-            && activeSlots.first?.context.hostGeneration == target.generation)
+    let activeIndex = activeSlots.firstIndex {
+      $0.context.windowID == target.windowID && $0.context.hostGeneration == target.generation
+    }
+    guard machine.state.isLive, let activeIndex else {
+      guard !events.isEmpty else { return false }
+      if case .tearingDown = machine.state { return false }
+      func matches(_ entry: Entry) -> Bool {
+        entry.windowID == target.windowID && entry.hostGeneration == target.generation
+      }
+      if activeIndex != nil || opening.map(matches) == true || initialHosts.contains(where: matches)
       {
         stagedEvents[target.windowID, default: []].append(contentsOf: events)
       }
@@ -340,9 +351,11 @@ extension DesktopLifecycle {
     for index in activeSlots.indices {
       let context = activeSlots[index].context
       guard !context.shouldStop, context.host.windowState.isOpen else { continue }
-      let batch = index == 0 ? events : DesktopWindowLoop.drainPeerEvents(context.host)
+      let batch = index == activeIndex ? events : DesktopWindowLoop.drainPeerEvents(context.host)
       DesktopWindowLoop.forwardPumpedEventsAndState(events: batch, slot: &activeSlots[index])
-      if index > 0, (context.host as? any BufferedMultiWindowHost)?.hasBufferedEvents == true {
+      if index != activeIndex,
+        (context.host as? any BufferedMultiWindowHost)?.hasBufferedEvents == true
+      {
         peerHasMore = true
       }
     }
@@ -402,7 +415,7 @@ extension DesktopLifecycle {
       hasPendingRetirements: hasPendingRetirementTransition,
       hasActiveOverlayFade: activeSlots.contains { $0.context.host.hasActiveOverlayFade },
       providerTimeoutCapMilliseconds: providerTimeoutCap,
-      hasActiveMainLoop: mainLoop != nil && !mainLoopUnavailable,
+      hasActiveMainLoop: mainLoop != nil,
       usesMacCocoaRunLoop: usesMacCocoa
     )
   }

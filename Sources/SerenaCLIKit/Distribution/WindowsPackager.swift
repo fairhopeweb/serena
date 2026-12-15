@@ -45,7 +45,7 @@ package enum WindowsPackager {
     let copiedBundles = try PackageResources.copyResourceBundles(
       resourceBundles, into: context.artifactPath)
     let bundledDLLs = try await Self.bundleWindowsSwiftRuntimeDLLs(
-      into: context.artifactPath, verifiedExecutable: options.verify ? stagedExe : nil
+      into: context.artifactPath, executable: stagedExe
     )
 
     var signed = false
@@ -133,6 +133,7 @@ package enum WindowsPackager {
       binaryPath: String,
       bundledLibraries: [String]
     ) async throws(PackageError) -> DynamicDependencyAuditReport? {
+      _ = try Self.windowsImage(at: binaryPath)
       if await PackageCommandRunner.isAvailable("llvm-readobj") {
         let output = try await PackageCommandRunner.run(
           "llvm-readobj",

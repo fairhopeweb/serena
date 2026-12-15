@@ -41,7 +41,8 @@ struct DesktopRevealTests {
     return try await runOffCooperativePool {
       let loop = DesktopLifecycle<DesktopWindowStats>(
         options: DesktopLaunchOptions(
-          preferNativeWebGPU: false, enableAccessibility: true, maxDurationSeconds: 8),
+          preferNativeWebGPU: false, enableAccessibility: true, maxDurationSeconds: 8,
+          useMockLaunchContext: true),
         controller: windows.controller, windowFactory: { windows.makeHost($0) },
         accessKitDriverFactory: {
           let driver = AccessKitLiveDriver(candidatePaths: [])

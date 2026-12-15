@@ -316,6 +316,12 @@ extension SDL3WindowHost {
     return pushed
   }
 
+  /// Posts an ordinary SDL application-quit event to the process queue.
+  @discardableResult
+  package func pushQuitEvent() -> Bool {
+    pushSDLEvent(.quit())
+  }
+
   internal func finalizeEventBatch(
     decodedEvents: [SDL3DecodedEvent],
     lease: ActiveLease,

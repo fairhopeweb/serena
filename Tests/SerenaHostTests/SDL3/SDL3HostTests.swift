@@ -1,11 +1,23 @@
-import SerenaHost
 import SerenaHostSPI
 import SerenaLayout
 import Synchronization
 import Testing
 
+@testable import SerenaHost
+
 @Suite("SDL3 Host Types & Validation")
 struct SDL3HostTypesTests {
+  @Test("Unmonitored SDL drivers cannot enter an indefinite desktop wait")
+  func unsupportedExternalDisplaySource() throws {
+    for driver in ["kmsdrm", "unknown", ""] {
+      #expect(throws: SDL3HostError.unsupportedVideoDriver(driver)) {
+        _ = try SDL3WindowHost.nonPOSIXDisplaySource(for: driver)
+      }
+    }
+    let dummy = try SDL3WindowHost.nonPOSIXDisplaySource(for: "dummy")
+    #expect(dummy.source == .none)
+  }
+
   @Test("CursorStyle and SDL3HostError cover all cases with deterministic equality")
   func cursorStyleAndErrors() {
     #expect(CursorStyle.allCases.count == 15)

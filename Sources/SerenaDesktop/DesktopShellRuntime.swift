@@ -183,9 +183,9 @@ internal final class DesktopShellServicesRuntime: Sendable {
     env.appStorageProvider = appStorageProvider
   }
 
-  func pollEvents() {
+  func pollEvents(deliver: (() -> Void) -> Void = { $0() }) {
     feedback.pollEvents()
-    _ = notifications.pollResponses()
+    _ = notifications.pollResponses(deliver: deliver)
     let bridged = openURLBridge.pollAll()
     if !bridged.isEmpty {
       enqueueIncomingOpenURLs(bridged)

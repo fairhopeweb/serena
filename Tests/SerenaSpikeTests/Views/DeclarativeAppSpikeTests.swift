@@ -225,7 +225,7 @@ struct DeclarativeAppSpikeTests {
       let options = DesktopLaunchOptions(
         preferNativeWebGPU: false,
         visible: false,
-        enableAccessibility: false
+        enableAccessibility: false, useMockLaunchContext: true
       )
 
       let onReady: @Sendable ([DesktopWindowHandle]) async throws -> Void = { handles in

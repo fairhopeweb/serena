@@ -5,7 +5,9 @@ extension Doctor {
   /// A CLI process cannot infer the linked traits, live video driver, or adapter of another app.
   static func runtimeChecks(in packagePath: String = ".") -> [DoctorCheck] {
     let backend = SerenaConfiguration.trimmedString(forKey: "serena.gpu.backend")
-    let driver = SerenaConfiguration.trimmedString(forKey: "SDL_VIDEO_DRIVER")
+    let driver =
+      SerenaConfiguration.trimmedString(forKey: "SDL_VIDEO_DRIVER")
+      ?? SerenaConfiguration.trimmedString(forKey: "SDL_VIDEODRIVER")
     var checks = [backendCheck(backend), driverCheck(driver)]
     for key in ["SERENA_SDL3_LIB", "SERENA_WEBGPU_LIB", "SERENA_ACCESSKIT_LIB"] {
       guard let path = SerenaConfiguration.environmentVariable(key), !path.isEmpty else { continue }
@@ -73,10 +75,14 @@ extension Doctor {
       let supported = ["wayland", "x11"]
     #endif
     let drivers = value?.lowercasedASCII().split(separator: ",").map(String.init) ?? []
-    let known = supported + ["dummy", "offscreen"]
-    if value != nil && !drivers.contains(where: known.contains) {
+    #if os(macOS)
+      let known = supported
+    #else
+      let known = supported + ["dummy"]
+    #endif
+    if let value, !drivers.contains(where: known.contains) {
       return .init(
-        "driver", .warning, "SDL_VIDEO_DRIVER does not select a standard host driver.",
+        "driver", .warning, "SDL_VIDEO_DRIVER=\(value) cannot service the live desktop loop.",
         remedy: "Unset SDL_VIDEO_DRIVER or select \(supported.joined(separator: " or "))."
       )
     }

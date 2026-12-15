@@ -99,7 +99,7 @@ struct AccessKitWindowLoopTests {
         makeApp: { app },
         options: DesktopLaunchOptions(
           preferNativeWebGPU: false, visible: false, enableAccessibility: true,
-          maxDurationSeconds: 20
+          maxDurationSeconds: 20, useMockLaunchContext: true
         ),
         controller: session.controller, windowFactory: { session.window($0) },
         accessKitDriverFactory: { session.makeDriver() },

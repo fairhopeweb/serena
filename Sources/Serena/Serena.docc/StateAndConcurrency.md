@@ -143,10 +143,26 @@ when you need a `Sendable` result, error propagation, cooperative cancellation, 
 completion before session shutdown. Outside an accepting desktop session, `MainThreadBridge.run`
 returns `false` and `MainThreadBridge.runAsync` throws `MainThreadBridge.Error.inactive`.
 
+Bridge calls use the session inherited by the calling task. Serena also supplies the session
+when it delivers menu, tray, shortcut, and notification actions. For SDK delegates, detached
+tasks, and dispatch callbacks, capture the destination at registration, even when the callback
+runs on the main queue. The captured session rejects work after shutdown, even when another
+launch is active.
+
+```swift
+guard let session = MainThreadBridge.currentSession else { return }
+sdk.onUpdate = { update in
+  session.run { AccountStore.shared.apply(update) }
+}
+```
+
+Use a `Sendable` update. For a callback that can await a result, use
+`try await session.runAsync { ... }`.
+
 Never block `@AppActor` waiting synchronously for `@MainActor` or block `@MainActor` waiting
-synchronously for `@AppActor`. Do not run a nested desktop event loop or call a `@MainActor`
-initializer synchronously during `View.body` evaluation; load data from a lifecycle `.task`
-instead.
+synchronously for `@AppActor`. Avoid spinning a nested event loop from a handler or SDK call.
+It can reenter your code with the handler's session still in scope. Load main-actor data
+from a lifecycle `.task` so `View.body` can finish synchronously.
 
 ## Separate CPU work from blocking I/O
 

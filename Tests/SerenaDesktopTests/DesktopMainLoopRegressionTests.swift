@@ -116,54 +116,6 @@ extension DesktopMainLoopLifecycleTests {
     #expect(!backdrop.hasPending)
   }
 
-  @Test("modeUnavailable before session creation fails queued runAsync without leaking")
-  func modeUnavailableDuringResolveFailsQueuedRunAsync() async throws {
-    let controller = DesktopAppController()
-    let asyncRejected = Mutex(false)
-
-    do {
-      _ = try await runOffCooperativePool(name: "test.mainloop.modeunavail.nosession") {
-        let owner = FakeDesktopMainLoopOwner()
-        let loop = DesktopLifecycle<DesktopWindowStats>(
-          options: Self.options, controller: controller, windowFactory: nil,
-          accessKitDriverFactory: nil, nativeSession: false, mainLoop: owner)
-        let commands = loop.commands
-        return try MainThreadBridge.withSession(commands, nativeSession: false) {
-          try loop.run {
-            owner.forceModeUnavailableOnService.withLock { $0 = true }
-            let queued = Task {
-              do {
-                _ = try await MainThreadBridge.runAsync { 1 }
-              } catch MainThreadBridge.Error.inactive {
-                asyncRejected.withLock { $0 = true }
-              } catch {}
-            }
-            let enqueued = await waitUntilDesktopCondition(timeoutMilliseconds: 2_000) {
-              commands.hasQueuedCommands
-            }
-            #expect(enqueued)
-            owner.wakeSink.signal(.command)
-            await queued.value
-            try await Task.sleep(for: .seconds(5))
-            let catalog = await AppSceneCatalog.resolve(SingleWindowLoopApp())
-            return DesktopLaunchPlan(
-              catalog: catalog, hooks: DesktopLoopHooks(), onWindowsReady: nil, report: { $0 })
-          }
-        }
-      }
-      Issue.record("Expected invalidConfiguration on modeUnavailable during resolve")
-    } catch let error as DesktopAppError {
-      guard case .invalidConfiguration(let detail) = error else {
-        Issue.record("Unexpected error: \(error)")
-        return
-      }
-      #expect(detail.contains("Default run-loop mode became unavailable"))
-    }
-
-    #expect(asyncRejected.withLock { $0 })
-    #expect(!MainThreadBridge.run { Issue.record("Closed session accepted work") })
-  }
-
   @Test("Background host close during waitOnce holds external wait lease until retirement ack")
   func backgroundCloseDuringWaitOnceDefersLeaseRelease() async throws {
     let hostBox = Mutex<FakeDisplaySourceHost?>(nil)
@@ -397,5 +349,90 @@ extension DesktopMainLoopLifecycleTests {
       }
       if retiringDetail { owner.acknowledgeAllRetirements() }
     }
+  }
+}
+
+extension DesktopMainLoopLifecycleTests {
+  @Test(
+    "The display lease survives external close outside a wait, until workers and source retire",
+    arguments: ["descriptor", "command", "drain"]
+  )
+  func lifetimeDisplayLease(_ phase: String) throws {
+    let owner = FakeDesktopMainLoopOwner()
+    let loop = DesktopLifecycle<DesktopWindowStats>(
+      options: Self.options, controller: DesktopAppController(), windowFactory: nil,
+      accessKitDriverFactory: nil, nativeSession: false, mainLoop: owner)
+    let host = FakeDisplaySourceHost(
+      config: WindowConfig(title: "Test", width: 100, height: 80),
+      descriptor: DisplaySourceDescriptor(
+        backend: "x11", source: .posixReadDescriptor(17, displayIdentity: 0x1234)))
+    host.onDescriptor.withLock {
+      $0 = { [weak host] in
+        #expect(host?.activeExternalWaitCount == 1)
+        if phase == "descriptor" { host?.close() }
+      }
+    }
+
+    if phase == "descriptor" {
+      #expect(throws: DesktopAppError.self) { try loop.registerHostIfNeeded(host) }
+    } else {
+      try loop.registerHostIfNeeded(host)
+      try loop.registerHostIfNeeded(host)
+      #expect(host.activeExternalWaitCount == 1)
+      if phase == "drain" {
+        host.onDrainBatch.withLock { $0 = { [weak host] in host?.close() } }
+        _ = host.drainDesktopNonBlockingBatch(maxBatch: 512)
+      } else {
+        host.close()
+      }
+    }
+
+    #expect(!host.windowState.isOpen)
+    #expect(host.teardownCount == 0)
+    loop.closeDeferredHostsIfReady()
+    #expect(owner.hasPendingRetirements)
+    #expect(owner.releasedDescriptors.withLock { $0.count } == 1)
+    #expect(!host.hasExternalWakeSink)
+    #expect(host.activeExternalWaitCount == 1)
+
+    // Either workers or the dispatch source can complete first.
+    if phase == "drain" {
+      owner.acknowledgeAllRetirements()
+      loop.closeDeferredHostsIfReady()
+      #expect(host.teardownCount == 0)
+      loop.closeHostSafely(host)
+    } else {
+      loop.closeHostSafely(host)
+      #expect(host.teardownCount == 0)
+      owner.acknowledgeAllRetirements()
+    }
+    loop.closeDeferredHostsIfReady()
+    #expect(host.activeExternalWaitCount == 0)
+    #expect(host.teardownCount == 1)
+    #expect(owner.releasedDescriptors.withLock { $0.count } == 1)
+    #expect(!loop.hasPendingHostClosures)
+  }
+
+  @Test("Failed descriptor extraction and registration each balance their lease")
+  func failedRegistrationReleasesDisplayLease() {
+    let owner = FakeDesktopMainLoopOwner()
+    let loop = DesktopLifecycle<DesktopWindowStats>(
+      options: Self.options, controller: DesktopAppController(), windowFactory: nil,
+      accessKitDriverFactory: nil, nativeSession: false, mainLoop: owner)
+    owner.failRegisterAtIndex.withLock { $0 = 0 }
+    for failDescriptor in [true, false] {
+      let host = FakeDisplaySourceHost(
+        config: WindowConfig(title: "Test", width: 100, height: 80),
+        descriptor: DisplaySourceDescriptor(
+          backend: "x11", source: .posixReadDescriptor(17, displayIdentity: 0x1234)),
+        failDescriptor: failDescriptor)
+      #expect(throws: DesktopAppError.self) { try loop.registerHostIfNeeded(host) }
+      #expect(host.activeExternalWaitCount == 0)
+      #expect(!host.hasExternalWakeSink)
+      loop.closeHostSafely(host)
+      #expect(host.teardownCount == 1)
+    }
+    #expect(loop.registeredDisplaySources.isEmpty)
+    #expect(!owner.hasPendingRetirements)
   }
 }

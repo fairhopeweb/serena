@@ -7,20 +7,42 @@ extension LinuxRuntimePackagingTests {
     names.map { "0x0000000000000001 (NEEDED) Shared library: [\($0)]" }.joined(separator: "\n")
   }
 
+  @Test("Both the desktop launcher and the owner must be defined by the executable")
+  func desktopLinkage() {
+    let symbols = [
+      "$s13SerenaDesktop0B11AppLauncherOMn D 352bd18 1c",
+      "$s13SerenaDesktop0B11AppLauncherOMa T 1eacdf0 14",
+      "$s14SerenaMainLoop0bC5OwnerCMn D 3528770 3c",
+      "$s14SerenaMainLoop0bC5OwnerCMa T 1ccc6d4 14",
+    ]
+    let valid = symbols.joined(separator: "\n")
+    #expect(LinuxPackager.linksDesktopMainLoop(symbols: valid))
+    for symbol in symbols {
+      #expect(!LinuxPackager.linksDesktopMainLoop(symbols: valid.replacing(symbol, with: "")))
+    }
+    #expect(!LinuxPackager.linksDesktopMainLoop(symbols: valid.replacing(" T ", with: " U ")))
+    #expect(!LinuxPackager.linksDesktopMainLoop(symbols: valid.replacing(" D ", with: " A ")))
+    #expect(!LinuxPackager.linksDesktopMainLoop(symbols: valid.replacing(" 14", with: " 0")))
+  }
+
   @Test("Foundation, Internationalization, ICU, and Dispatch ELF provenance edges")
   func foundationRuntimeProvenance() throws {
     let exeDeps = [
       "libFoundation.so", "libFoundationInternationalization.so", "libFoundationEssentials.so",
       "libswiftDispatch.so", "libdispatch.so", "libswiftCore.so", "libc.so.6",
     ]
-    #expect(
+    #expect(throws: PackageError.self) {
       try LinuxPackager.swiftRuntimeImports(from: Self.neededLines(exeDeps), importer: nil)
-        == Array(exeDeps.dropLast())
+    }
+    #expect(
+      try LinuxPackager.swiftRuntimeImports(
+        from: Self.neededLines(exeDeps), importer: nil, linksDesktop: true
+      ) == Array(exeDeps.dropLast())
     )
     let foundationOnlyDispatch = ["libFoundation.so", "libdispatch.so", "libc.so.6"]
     #expect(
       try LinuxPackager.swiftRuntimeImports(
-        from: Self.neededLines(foundationOnlyDispatch), importer: nil
+        from: Self.neededLines(foundationOnlyDispatch), importer: nil, linksDesktop: true
       ) == ["libFoundation.so", "libdispatch.so"]
     )
     let foundationDeps = [
@@ -56,7 +78,7 @@ extension LinuxRuntimePackagingTests {
     for entry in rejectedEdges {
       #expect(throws: PackageError.self) {
         try LinuxPackager.swiftRuntimeImports(
-          from: Self.neededLines(entry.deps), importer: entry.importer
+          from: Self.neededLines(entry.deps), importer: entry.importer, linksDesktop: true
         )
       }
     }
@@ -176,7 +198,8 @@ extension LinuxRuntimePackagingTests {
 
     // Positive: executable -> libFoundation.so -> libdispatch.so + lib_FoundationICU.so.
     let copied = try await LinuxPackager.stageSwiftRuntime(
-      binary: binary, candidates: candidates, destination: stage, runtimeRoots: [toolchain]
+      binary: binary, candidates: candidates, destination: stage, runtimeRoots: [toolchain],
+      linksDesktop: true
     ) { path in
       switch PackageFileSystem.lastPathComponent(of: path) {
       case "App":
@@ -210,7 +233,7 @@ extension LinuxRuntimePackagingTests {
       await #expect(throws: expectedError) {
         _ = try await LinuxPackager.stageSwiftRuntime(
           binary: binary, candidates: subsetCandidates, destination: badStage,
-          runtimeRoots: [toolchain]
+          runtimeRoots: [toolchain], linksDesktop: true
         ) { path in
           switch PackageFileSystem.lastPathComponent(of: path) {
           case "App":

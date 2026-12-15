@@ -72,7 +72,8 @@ struct HiddenPanelLifecycleTests {
         makeApp: { ShortcutPanelApp() },
         options: DesktopLaunchOptions(
           preferNativeWebGPU: false, enableAccessibility: false, maxDurationSeconds: 120,
-          trayDriverFactory: { MockSystemTrayDriver() }, shortcutDriverFactory: { driver }),
+          trayDriverFactory: { MockSystemTrayDriver() }, shortcutDriverFactory: { driver },
+          useMockLaunchContext: true),
         hooks: DesktopLoopHooks(onBeforeEventLoopStart: { handles, _ in
           let handle = try #require(handles.first)
           try #require(await handle.appHost.session.commitCount > 0)
@@ -109,7 +110,7 @@ struct HiddenPanelLifecycleTests {
         options: DesktopLaunchOptions(
           preferNativeWebGPU: false, enableAccessibility: true, maxDurationSeconds: 120,
           trayDriverFactory: { MockSystemTrayDriver() },
-          shortcutDriverFactory: { MockGlobalShortcutDriver() }),
+          shortcutDriverFactory: { MockGlobalShortcutDriver() }, useMockLaunchContext: true),
         controller: controller, windowFactory: { Phase36OverlayMockHost(config: $0) },
         accessKitDriverFactory: { driver },
         onWindowsReady: { handles in

@@ -4,6 +4,12 @@
 
 /// Cross-platform application RunLoop helpers bridging `SerenaMacWindow` on macOS.
 package enum DesktopAppRunLoop {
+  #if os(macOS)
+    package static var isRunning: Bool {
+      MacThread0Trampoline.isMainRunLoopRunning
+    }
+  #endif
+
   @discardableResult
   package static func waitAppEvents(timeoutMilliseconds: Int32) -> Bool {
     #if os(macOS)

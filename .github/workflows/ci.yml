@@ -87,7 +87,7 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            ca-certificates libvulkan1 mesa-vulkan-drivers xvfb libx11-6
+            ca-certificates libvulkan1 mesa-vulkan-drivers xvfb xauth libx11-6
 
       - name: Build (bundled SE-0482 deps)
         run: swift build -debug-info-format none
@@ -101,8 +101,19 @@ jobs:
         env:
           SERENA_LIFECYCLE_PROBE: "1"
         run: |
-          SERENA_LIFECYCLE_VIDEO_DRIVER=dummy swift run -debug-info-format none serena-lifecycle
-          SERENA_LIFECYCLE_VIDEO_DRIVER=x11 xvfb-run -a swift run -debug-info-format none serena-lifecycle
+          swift build -debug-info-format none --product serena-lifecycle
+          bin=$(swift build --show-bin-path)
+          probe="$bin/serena-lifecycle"
+          timeout 30 "$probe" --drivers
+          timeout 30 "$probe" --storage
+          SERENA_LIFECYCLE_VIDEO_DRIVER=dummy timeout 30 "$probe"
+          SERENA_LIFECYCLE_VIDEO_DRIVER=x11 timeout 30 xvfb-run -a "$probe"
+          timeout 30 bash scripts/check-main-loop-signals.sh "$probe"
+          SERENA_LIFECYCLE_VIDEO_DRIVER=x11 timeout 30 xvfb-run -a bash scripts/check-main-loop-signals.sh "$probe"
+          "$bin/serena-cli" --product serena-lifecycle --format tarball --binary "$probe" --output /tmp/desktop-dist
+          mkdir /tmp/desktop-unpacked
+          tar -xzf /tmp/desktop-dist/*.tar.gz -C /tmp/desktop-unpacked
+          env -u LD_LIBRARY_PATH SERENA_LIFECYCLE_VIDEO_DRIVER=dummy timeout 30 /tmp/desktop-unpacked/*/AppRun
 
       - name: Release benchmark & 0-alloc steady-frame gate
         run: |
@@ -263,7 +274,12 @@ jobs:
       - name: Drive SDK calls from the native main event loop
         env:
           SERENA_LIFECYCLE_PROBE: "1"
-        run: swift run serena-lifecycle
+        run: |
+          swift build --product serena-lifecycle
+          bin=$(swift build --show-bin-path)
+          "$bin/serena-lifecycle" --drivers
+          "$bin/serena-lifecycle" --storage
+          "$bin/serena-lifecycle"
 
       - name: Release benchmark & 0-alloc steady-frame gate (cumulative + net)
         run: |

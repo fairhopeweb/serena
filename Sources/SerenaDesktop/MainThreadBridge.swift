@@ -10,87 +10,93 @@ public enum MainThreadBridge {
     case inactive
   }
 
-  /// Enqueues work without waiting. Returns `false` outside an accepting desktop session.
-  @discardableResult
-  public static func run(_ operation: @escaping @MainActor @Sendable () -> Void) -> Bool {
-    guard let sink = current else { return false }
-    return sink.submit { done in
-      operation()
-      done()
+  /// A destination for SDK delegates that may call back outside the app's task tree.
+  /// Capture it when registering the delegate. A closed session permanently rejects work.
+  public struct Session: Sendable {
+    fileprivate let sink: any DesktopCommandSink
+
+    /// Enqueues work without waiting. Returns `false` outside an accepting desktop session.
+    @discardableResult
+    public func run(_ operation: @escaping @MainActor @Sendable () -> Void) -> Bool {
+      return sink.submit { done in
+        operation()
+        done()
+      }
+    }
+
+    /// Waits asynchronously for an SDK operation on the main actor, propagating its result,
+    /// error, or cooperative cancellation. Throws `Error.inactive` outside an accepting session.
+    /// Accepted work is joined before the desktop launch returns.
+    public func runAsync<Value: Sendable>(
+      _ operation: @escaping @MainActor @Sendable () async throws -> Value
+    ) async throws -> Value {
+      let cancellation = SDKCancellation()
+      return try await withTaskCancellationHandler {
+        try Task.checkCancellation()
+        return try await withCheckedThrowingContinuation { continuation in
+          let accepted = sink.submit(
+            { done in
+              guard !cancellation.isCancelled else {
+                continuation.resume(throwing: CancellationError())
+                done()
+                return
+              }
+              let work = Task.immediate { @MainActor in
+                defer { done() }
+                do {
+                  continuation.resume(returning: try await operation())
+                } catch {
+                  continuation.resume(throwing: error)
+                }
+              }
+              cancellation.register(work)
+            },
+            onAbort: {
+              continuation.resume(throwing: Error.inactive)
+            }
+          )
+          if !accepted { continuation.resume(throwing: Error.inactive) }
+        }
+      } onCancel: {
+        cancellation.cancel()
+      }
     }
   }
 
-  /// Waits asynchronously for an SDK operation on the main actor, propagating its result,
-  /// error, or cooperative cancellation. Throws `Error.inactive` outside an accepting session.
-  /// Accepted work is joined before the desktop launch returns.
+  /// The desktop session inherited by this task. Detached tasks and foreign threads should
+  /// receive a captured session from their caller.
+  public static var currentSession: Session? {
+    local.map { Session(sink: $0) }
+  }
+
+  /// Enqueues main-actor work in the calling task's session. Returns false when inactive.
+  @discardableResult
+  public static func run(_ operation: @escaping @MainActor @Sendable () -> Void) -> Bool {
+    currentSession?.run(operation) ?? false
+  }
+
+  /// Awaits main-actor work in the calling task's session, throwing `Error.inactive` if absent.
   public static func runAsync<Value: Sendable>(
     _ operation: @escaping @MainActor @Sendable () async throws -> Value
   ) async throws -> Value {
-    guard let sink = current else { throw Error.inactive }
-    let cancellation = SDKCancellation()
-    return try await withTaskCancellationHandler {
-      try Task.checkCancellation()
-      return try await withCheckedThrowingContinuation { continuation in
-        let accepted = sink.submit(
-          { done in
-            guard !cancellation.isCancelled else {
-              continuation.resume(throwing: CancellationError())
-              done()
-              return
-            }
-            let work = Task.immediate { @MainActor in
-              defer { done() }
-              do {
-                continuation.resume(returning: try await operation())
-              } catch {
-                continuation.resume(throwing: error)
-              }
-            }
-            cancellation.register(work)
-          },
-          onAbort: {
-            continuation.resume(throwing: Error.inactive)
-          }
-        )
-        if !accepted { continuation.resume(throwing: Error.inactive) }
-      }
-    } onCancel: {
-      cancellation.cancel()
-    }
+    guard let session = currentSession else { throw Error.inactive }
+    return try await session.runAsync(operation)
   }
 
-  // Native SDK delegates may originate outside the app's task tree. Dedicated mock hosts
-  // run on their own event threads, so task-local sinks take strict precedence when present
-  // and a closed task-local sink never falls through to a native session.
   @TaskLocal static var local: (any DesktopCommandSink)?
-  private static let native = Mutex<(any DesktopCommandSink)?>(nil)
-
-  private static var current: (any DesktopCommandSink)? {
-    if let local { return local }
-    return native.withLock { $0 }
-  }
-
-  /// Captures the active sink once so an external delegate remains bound to the session it
-  /// registered against rather than re-reading static state across launches.
-  internal static func captureCurrentSink() -> (any DesktopCommandSink)? {
-    current
-  }
+  private static let nativeActive = Atomic(false)
 
   static func withSession<T>(
     _ queue: any DesktopCommandSink, nativeSession: Bool, body: () throws -> T
   ) throws -> T {
-    if nativeSession {
-      try native.withLock { active in
-        guard active == nil else {
-          throw DesktopAppError.invalidConfiguration("A desktop session is already running")
-        }
-        active = queue
-      }
+    guard nativeSession else { return try $local.withValue(queue, operation: body) }
+    guard !nativeActive.exchange(true, ordering: .acquiringAndReleasing) else {
+      throw DesktopAppError.invalidConfiguration("A desktop session is already running")
     }
-    defer {
-      if nativeSession { native.withLock { $0 = nil } }
-    }
-    return try $local.withValue(queue, operation: body)
+    defer { nativeActive.store(false, ordering: .releasing) }
+    // A synchronous TaskLocal binding on Thread 0 would leak into unrelated main-queue
+    // callbacks, including work registered in a previous launch.
+    return try body()
   }
 }
 
@@ -102,6 +108,14 @@ internal protocol DesktopCommandSink: Sendable {
 }
 
 extension DesktopCommandSink {
+  /// Bind the owned task itself. Thread 0 may enter a nested native loop at any time.
+  @discardableResult
+  func launchTask(_ operation: @escaping @Sendable () async -> Void) -> Task<Void, Never> {
+    Task(priority: .userInitiated) {
+      await MainThreadBridge.$local.withValue(self, operation: operation)
+    }
+  }
+
   func submit(
     _ command: @escaping @MainActor @Sendable (_ done: @escaping @Sendable () -> Void) -> Void
   ) -> Bool {
@@ -158,25 +172,15 @@ internal final class DesktopThreadCommands<Output: Sendable>: DesktopCommandSink
       return batch
     }
 
-    mutating func closeAndAbortQueued(keepInternalCommands: Bool) -> [@Sendable () -> Void] {
+    mutating func closeAndAbortQueued() -> [Entry?] {
       closed = true
       guard hasQueuedCommands else { return [] }
-      var aborted: [@Sendable () -> Void] = []
-      var retained: [Entry?] = []
-      for index in headIndex..<entries.count {
-        guard let entry = entries[index] else { continue }
-        entries[index] = nil
-        if entry.isSDKCall {
-          activeSDKCalls = max(activeSDKCalls - 1, 0)
-          if let onAbort = entry.onAbort {
-            aborted.append(onAbort)
-          }
-        } else if keepInternalCommands {
-          retained.append(entry)
-        }
-      }
-      entries = retained
+      var aborted: [Entry?] = []
+      swap(&aborted, &entries)
       headIndex = 0
+      for entry in aborted where entry?.isSDKCall == true {
+        activeSDKCalls -= 1
+      }
       return aborted
     }
   }
@@ -203,10 +207,12 @@ internal final class DesktopThreadCommands<Output: Sendable>: DesktopCommandSink
               }
               if last { wake.wake() }
             }
-            if lifecycle.nativeSession {
-              MainActor.assumeIsolated { command(done) }
-            } else {
-              Task { @MainActor in command(done) }
+            MainThreadBridge.$local.withValue(self) {
+              if lifecycle.nativeSession {
+                MainActor.assumeIsolated { command(done) }
+              } else {
+                Task { @MainActor in command(done) }
+              }
             }
           },
           onAbort: onAbort,
@@ -253,18 +259,11 @@ internal final class DesktopThreadCommands<Output: Sendable>: DesktopCommandSink
     }
   }
 
-  /// Closes SDK admission and fails unstarted queued SDK continuations with `Error.inactive`
-  /// while preserving internal lifecycle teardown commands. Safe outside mutexes and idempotent.
-  func closeAdmissionAndAbortPendingSDKCalls() {
-    let aborted = storage.withLock { $0.closeAndAbortQueued(keepInternalCommands: true) }
-    for handler in aborted { handler() }
-  }
-
   /// Closes admission, discards all remaining queued commands, and resumes any unstarted
   /// `runAsync` continuations with `Error.inactive` outside the mutex. Idempotent.
   func abortPendingForShutdown() {
-    let aborted = storage.withLock { $0.closeAndAbortQueued(keepInternalCommands: false) }
-    for handler in aborted { handler() }
+    let aborted = storage.withLock { $0.closeAndAbortQueued() }
+    for entry in aborted { entry?.onAbort?() }
   }
 }
 

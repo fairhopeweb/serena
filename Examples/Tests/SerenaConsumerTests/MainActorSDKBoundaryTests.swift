@@ -208,6 +208,12 @@ struct MainActorSDKBoundaryTests {
   @Test("MainThreadBridge declines work outside a live desktop session with .inactive")
   @AppActor
   func mainThreadBridgeInactiveOutsideLiveSession() async {
+    let session: MainThreadBridge.Session? = MainThreadBridge.currentSession
+    let captured = await Task.detached { session?.run {} }.value
+    #expect(captured == nil)
+    let response = try? await session?.runAsync { 42 }
+    #expect(response == nil)
+
     let accepted = MainThreadBridge.run {
       Issue.record("MainThreadBridge.run must not invoke closures outside a live session")
     }

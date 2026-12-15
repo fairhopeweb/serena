@@ -8,6 +8,10 @@
     private let delegate: MacApplicationDelegate
     private let initialPolicy: NSApplication.ActivationPolicy
 
+    package static var isInstalled: Bool {
+      NSApplication.shared.delegate is MacApplicationDelegate
+    }
+
     private init(
       accessory: Bool, keepAlive: Bool,
       reopen: @escaping @Sendable () -> Void, quit: @escaping @Sendable () -> Void

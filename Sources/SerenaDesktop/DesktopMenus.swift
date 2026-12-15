@@ -126,10 +126,13 @@ internal final class DesktopMenus: Sendable {
     }
   }
 
-  func pump(slots: [DesktopWindowSlot], openSettings: () -> Void = {}) {
+  func pump(
+    slots: [DesktopWindowSlot], deliver: (() -> Void) -> Void = { $0() },
+    openSettings: () -> Void = {}
+  ) {
     // AppKit tracks the installed menu while focus and view declarations can change.
     // Resolve its selections against those handlers before installing the next snapshot.
-    let selections = center.pollEvents()
+    let selections = center.pollEvents(deliver: deliver)
     let focused = slots.first { slot in
       let state = slot.context.host.windowState
       return state.isFocused && state.isVisible && state.isOpen
@@ -155,7 +158,8 @@ internal final class DesktopMenus: Sendable {
       let lowered = CommandMenu.lowerToNativeSpec([menu])
       guard let items = lowered.spec.items.first?.children else { continue }
       center.showContextMenu(
-        .init(items: items), in: window, at: popup.position, handlers: lowered.handlers)
+        .init(items: items), in: window, at: popup.position, handlers: lowered.handlers,
+        deliver: deliver)
     }
   }
 

@@ -193,6 +193,7 @@ extension SerenaAppRunner {
     arguments: [String] = [],
     dropExecutableName: Bool = false,
     logger: Logger? = nil,
+    useMockLaunchContext: Bool = false,
     windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)? = nil,
     controller: DesktopAppController = DesktopAppController(),
     onReady: LiveReadyCallback? = nil,
@@ -203,7 +204,7 @@ extension SerenaAppRunner {
       arguments: arguments,
       dropExecutableName: dropExecutableName,
       logger: logger,
-      windowFactory: windowFactory,
+      useMockLaunchContext: useMockLaunchContext, windowFactory: windowFactory,
       controller: controller,
       onReady: onReady,
       onInspectorReady: onInspectorReady,
@@ -218,6 +219,7 @@ extension SerenaAppRunner {
     arguments: [String],
     dropExecutableName: Bool,
     logger: Logger?,
+    useMockLaunchContext: Bool = false,
     windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)?,
     controller: DesktopAppController,
     onReady: LiveReadyCallback?,
@@ -249,7 +251,7 @@ extension SerenaAppRunner {
           )
         }
       }
-      if windowFactory == nil {
+      if !useMockLaunchContext {
         try DesktopAppLauncher.validateLaunchContext(nativeWindow: isLiveWindowMode)
       }
       if !args.listScenes {
@@ -269,7 +271,10 @@ extension SerenaAppRunner {
         let result = AppRunResult(exitCode: 0, standardOutput: registry.listJSON())
         return ToolingLaunchOutcome(result: result, summary: nil)
       }
-      return try DesktopAppLauncher.run(controller: controller, windowFactory: windowFactory) {
+      return try DesktopAppLauncher.run(
+        options: DesktopLaunchOptions(useMockLaunchContext: useMockLaunchContext),
+        controller: controller, windowFactory: windowFactory
+      ) {
         try await Self.planToolingLaunch(
           prepare(), args: args, logger: scopedLogger, controller: controller,
           onReady: onReady, onInspectorReady: onInspectorReady, terminal: terminal)

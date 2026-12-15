@@ -2,243 +2,119 @@ import Testing
 
 @testable import SerenaCLIKit
 
+extension PackagingTestSupport {
+  static func writeWindowsExecutable(at path: String) async throws {
+    #if os(Windows)
+      let source = path + ".swift"
+      try PackageFileSystem.writeUTF8(
+        "import Dispatch\nprint(DispatchTime.now().uptimeNanoseconds)", to: source)
+      _ = try await PackageCommandRunner.run("swiftc", arguments: [source, "-o", path])
+    #else
+      try PackageFileSystem.writeBytes([0x4D, 0x5A, 0x90, 0x00], to: path)
+    #endif
+  }
+}
+
 extension WindowsSwiftRuntimeTests {
   @Test(arguments: [
-    "Foundation.dll", "FoundationInternationalization.dll", "_FoundationICU.dll",
-    "swiftDispatch.dll", "dispatch.dll", "swiftCore.dll", "FoundationEssentials.dll",
+    "Foundation.dll", "libFoundation.dll", "_FoundationICU.dll",
+    "FoundationInternationalization.dll",
   ])
-  func verifiesFoundationClosureAndRejectsTampering(_ tampered: String) async throws {
-    let temp = try PackagingTestSupport.makeTempDir(prefix: "windows-foundation")
+  func rejectsDirectFoundationImports(_ dependency: String) async throws {
+    let temp = try PackagingTestSupport.makeTempDir(prefix: "windows-no-foundation")
     defer { PackagingTestSupport.removeTree(temp) }
     let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.3/usr/bin")
-    let stage = PackageFileSystem.joinPath(temp, "stage")
-    try PackageFileSystem.createDirectory(at: stage)
-    let expected = [
-      "BlocksRuntime.dll", "Foundation.dll", "FoundationEssentials.dll",
-      "FoundationInternationalization.dll", "_FoundationICU.dll", "dispatch.dll",
-      "swiftCRT.dll", "swiftCore.dll", "swiftDispatch.dll",
-    ]
-    try makeRuntime(runtime, files: expected + ["swiftExtra.dll"])
+    try makeRuntime(runtime, files: ["swiftCore.dll", dependency])
     let env = ["PATH": runtime, "LOCALAPPDATA": temp]
     let environment: (String) -> String? = { env[$0] }
-    let exe = PackageFileSystem.joinPath(stage, "app.exe")
-    let exeImports =
-      "Image has the following dependencies:\r\nFOUNDATION.DLL\r\n"
-      + "FoundationInternationalization.dll\r\nswiftDispatch.dll\r\ndispatch.dll\r\n"
-      + "KERNEL32.dll\r\n"
-    let copied = try await WindowsPackager.stageWindowsSwiftRuntime(
-      into: stage, verifiedExecutable: exe, environment: environment
-    ) { path, _ async throws(PackageError) in
-      let output: String
-      switch PackageFileSystem.lastPathComponent(of: path) {
-      case "app.exe": output = exeImports
-      case "Foundation.dll":
-        output =
-          "Image has the following dependencies:\r\nFoundationInternationalization.dll\r\n"
-          + "FoundationEssentials.dll\r\n_FoundationICU.dll\r\nswiftDispatch.dll\r\n"
-          + "dispatch.dll\r\nswiftCore.dll\r\n"
-      case "FoundationInternationalization.dll":
-        output =
-          "Image has the following dependencies:\r\n_FoundationICU.dll\r\n"
-          + "FoundationEssentials.dll\r\nswiftCore.dll\r\n"
-      case "swiftDispatch.dll":
-        output =
-          "Image has the following dependencies:\r\nswiftCore.dll\r\nBlocksRuntime.dll\r\n"
-          + "dispatch.dll\r\n"
-      case "dispatch.dll":
-        output = "Image has the following dependencies:\r\nswiftCRT.dll\r\n"
-      default:
-        output = "Image has the following dependencies:\r\nKERNEL32.dll\r\n"
-      }
-      return try DynamicDependencyAudit.parseWindowsCOFFImportsOutput(output)
-    }
-    #expect(copied.libraries == expected.sorted())
-    let rawReport = try DynamicDependencyAudit.parseWindowsCOFFImportsOutput(
-      exeImports, bundledLibraries: copied.libraries
-    )
-    #expect(
-      rawReport.externalDependencies == [
-        "FOUNDATION.DLL", "FoundationInternationalization.dll", "dispatch.dll",
-      ]
-    )
-    let verified = try copied.verify(rawReport, executable: exe)
-    #expect(verified.isPure)
-    #expect(verified.systemDependencies == ["KERNEL32.dll"])
-    #expect(throws: PackageError.auditFailed(violations: rawReport.externalDependencies)) {
-      try copied.verify(rawReport, executable: "other.exe")
-    }
-    try PackageFileSystem.writeUTF8("tampered", to: PackageFileSystem.joinPath(stage, tampered))
-    #expect(
-      throws: PackageError.verificationFailed(reason: "Staged Swift runtime mismatch: \(tampered)")
-    ) {
-      try copied.verify(rawReport, executable: exe)
-    }
-  }
-
-  @Test func verifiesDirectDispatchPairedWithFoundationWithoutSwiftDispatch() async throws {
-    let temp = try PackagingTestSupport.makeTempDir(prefix: "windows-foundation-dispatch")
-    defer { PackagingTestSupport.removeTree(temp) }
-    let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.3/usr/bin")
-    let stage = PackageFileSystem.joinPath(temp, "stage")
-    try PackageFileSystem.createDirectory(at: stage)
-    let files = [
-      "Foundation.dll", "FoundationInternationalization.dll", "_FoundationICU.dll",
-      "dispatch.dll", "swiftCore.dll",
-    ]
-    try makeRuntime(runtime, files: files)
-    let env = ["PATH": runtime, "LOCALAPPDATA": temp]
-    let environment: (String) -> String? = { env[$0] }
-    let exe = PackageFileSystem.joinPath(stage, "app.exe")
-    let exeImports =
-      "Image has the following dependencies:\r\nFoundation.dll\r\ndispatch.dll\r\nKERNEL32.dll\r\n"
-    let copied = try await WindowsPackager.stageWindowsSwiftRuntime(
-      into: stage, verifiedExecutable: exe, environment: environment
-    ) { path, _ async throws(PackageError) in
-      let output: String
-      switch PackageFileSystem.lastPathComponent(of: path) {
-      case "app.exe": output = exeImports
-      case "Foundation.dll":
-        output =
-          "Image has the following dependencies:\r\nFoundationInternationalization.dll\r\n"
-          + "dispatch.dll\r\nswiftCore.dll\r\n"
-      case "FoundationInternationalization.dll":
-        output = "Image has the following dependencies:\r\n_FoundationICU.dll\r\n"
-      default:
-        output = "Image has the following dependencies:\r\nKERNEL32.dll\r\n"
-      }
-      return try DynamicDependencyAudit.parseWindowsCOFFImportsOutput(output)
-    }
-    let rawReport = try DynamicDependencyAudit.parseWindowsCOFFImportsOutput(
-      exeImports, bundledLibraries: copied.libraries
-    )
-    let verified = try copied.verify(rawReport, executable: exe)
-    #expect(verified.isPure)
-    try PackageFileSystem.removeItemIfExists(
-      at: PackageFileSystem.joinPath(stage, "_FoundationICU.dll")
-    )
-    #expect(
-      throws: PackageError.verificationFailed(
-        reason: "Staged Swift runtime mismatch: _FoundationICU.dll")
-    ) {
-      try copied.verify(rawReport, executable: exe)
-    }
-  }
-
-  @Test(arguments: [
-    (["_FoundationICU.dll"], "_FoundationICU.dll"),
-    (["Foundation.dll", "_FoundationICU.dll"], "_FoundationICU.dll"),
-    (["FoundationInternationalization.dll"], "FoundationInternationalization.dll"),
-    (["Foundation.dll", "dispatch.dll"], "dispatch.dll"),
-  ])
-  func rejectsInvalidDirectFoundationRuntimeEdges(
-    imports: [String], violation: String
-  ) async throws {
-    let temp = try PackagingTestSupport.makeTempDir(prefix: "windows-foundation-bad-direct")
-    defer { PackagingTestSupport.removeTree(temp) }
-    let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.3/usr/bin")
-    let stage = PackageFileSystem.joinPath(temp, "stage")
-    try PackageFileSystem.createDirectory(at: stage)
-    try makeRuntime(
-      runtime,
-      files: [
-        "swiftCore.dll", "Foundation.dll", "FoundationInternationalization.dll",
-        "_FoundationICU.dll", "dispatch.dll",
-      ]
-    )
-    let env = ["PATH": runtime, "LOCALAPPDATA": temp]
-    let environment: (String) -> String? = { env[$0] }
-    await #expect(throws: PackageError.auditFailed(violations: [violation])) {
+    await #expect(throws: PackageError.auditFailed(violations: [dependency])) {
       _ = try await WindowsPackager.stageWindowsSwiftRuntime(
-        into: stage, verifiedExecutable: PackageFileSystem.joinPath(stage, "app.exe"),
-        environment: environment
-      ) { path, _ async throws(PackageError) in
-        switch PackageFileSystem.lastPathComponent(of: path) {
-        case "app.exe": return DynamicDependencyAuditReport(externalDependencies: imports)
-        case "Foundation.dll":
-          return DynamicDependencyAuditReport(externalDependencies: ["_FoundationICU.dll"])
-        default:
-          return DynamicDependencyAuditReport(systemDependencies: ["KERNEL32.dll"])
-        }
+        into: temp, executable: "app.exe", environment: environment
+      ) { _, _ in
+        DynamicDependencyAuditReport(externalDependencies: [dependency])
       }
     }
   }
 
-  @Test func rejectsMissingSecondaryICURequiredByFoundationOrFromWrongRuntime() async throws {
-    let temp = try PackagingTestSupport.makeTempDir(prefix: "windows-missing-icu")
+  @Test(arguments: [true, false])
+  func doesNotFallBackFromMissingSDKRuntimeToDifferentInstalledVersion(
+    usesMainLoop: Bool
+  ) async throws {
+    let temp = try PackagingTestSupport.makeTempDir(prefix: "windows-sdk-mismatch")
     defer { PackagingTestSupport.removeTree(temp) }
-    let root = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes")
-    let runtime = PackageFileSystem.joinPath(root, "6.4.3/usr/bin")
-    let other = PackageFileSystem.joinPath(root, "6.4.2/usr/bin")
-    let stage = PackageFileSystem.joinPath(temp, "stage")
-    try PackageFileSystem.createDirectory(at: stage)
-    try makeRuntime(runtime, files: ["swiftCore.dll", "Foundation.dll"])
-    try makeRuntime(other, files: ["swiftCore.dll", "_FoundationICU.dll"])
-    let env = ["PATH": "\(runtime);\(other)", "LOCALAPPDATA": temp]
+    let root = PackageFileSystem.joinPath(temp, "Programs/Swift")
+    let sdk = PackageFileSystem.joinPath(
+      root, "Platforms/6.4.3/Windows.platform/Developer/SDKs/Windows.sdk")
+    let other = PackageFileSystem.joinPath(root, "Runtimes/6.4.2/usr/bin")
+    try makeRuntime(other, files: ["swiftCore.dll", "swiftDispatch.dll", "dispatch.dll"])
+    let env = ["PATH": other, "LOCALAPPDATA": temp, "SDKROOT": sdk]
     let environment: (String) -> String? = { env[$0] }
     let missing = PackageError.verificationFailed(
-      reason: "Missing Swift runtime DLL _FoundationICU.dll required by Foundation.dll"
-    )
+      reason: "Missing Swift runtime DLL swiftDispatch.dll required by app.exe")
     await #expect(throws: missing) {
       _ = try await WindowsPackager.stageWindowsSwiftRuntime(
-        into: stage, verifiedExecutable: PackageFileSystem.joinPath(stage, "app.exe"),
-        environment: environment
-      ) { path, _ async throws(PackageError) in
-        let deps =
-          PackageFileSystem.lastPathComponent(of: path) == "app.exe"
-          ? ["Foundation.dll"] : ["_FoundationICU.dll"]
-        return DynamicDependencyAuditReport(externalDependencies: deps)
+        into: temp, executable: "app.exe", environment: environment, requiresMainLoop: usesMainLoop
+      ) { path, _ in
+        DynamicDependencyAuditReport(
+          externalDependencies: path == "app.exe" ? ["swiftDispatch.dll"] : [])
       }
     }
   }
 
-  @Test(arguments: [
-    ("swiftCore.dll", "FoundationInternationalization.dll"),
-    ("swiftCore.dll", "_FoundationICU.dll"),
-    ("Foundation.dll", "Foundation.dll"),
-    ("FoundationInternationalization.dll", "Foundation.dll"),
-    ("FoundationInternationalization.dll", "dispatch.dll"),
-    ("Foundation.dll", "_FoundationICU74.dll"),
-  ])
-  func rejectsUnauthorizedTransitiveFoundationImports(
-    importer: String, dependency: String
-  ) async throws {
-    let temp = try PackagingTestSupport.makeTempDir(prefix: "windows-foundation-bad-transitive")
+  @Test func dynamicDispatchRequiresPinnedVersion() async throws {
+    let temp = try PackagingTestSupport.makeTempDir(prefix: "windows-pinned")
     defer { PackagingTestSupport.removeTree(temp) }
-    let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.3/usr/bin")
-    let stage = PackageFileSystem.joinPath(temp, "stage")
-    try PackageFileSystem.createDirectory(at: stage)
-    try makeRuntime(
-      runtime,
-      files: [
-        "swiftCore.dll", "Foundation.dll", "FoundationInternationalization.dll",
-        "_FoundationICU.dll", "_FoundationICU74.dll", "dispatch.dll",
-      ]
-    )
-    let env = ["PATH": runtime, "LOCALAPPDATA": temp]
+    let path = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.2/usr/bin")
+    try makeRuntime(path, files: ["swiftCore.dll", "swiftDispatch.dll", "dispatch.dll"])
+    let env = ["PATH": path, "LOCALAPPDATA": temp]
     let environment: (String) -> String? = { env[$0] }
-    await #expect(
-      throws: PackageError.auditFailed(violations: ["\(importer) imports \(dependency)"])
-    ) {
+    let missing = PackageError.verificationFailed(
+      reason: "Missing Swift runtime DLL swiftDispatch.dll required by app.exe")
+    await #expect(throws: missing) {
       _ = try await WindowsPackager.stageWindowsSwiftRuntime(
-        into: stage, verifiedExecutable: PackageFileSystem.joinPath(stage, "app.exe"),
-        environment: environment
-      ) { path, _ async throws(PackageError) in
-        let file = PackageFileSystem.lastPathComponent(of: path)
-        if file == "app.exe" {
-          return DynamicDependencyAuditReport(
-            externalDependencies: ["swiftCore.dll", "Foundation.dll"]
-          )
-        }
-        if file == importer {
-          return DynamicDependencyAuditReport(externalDependencies: [dependency])
-        }
-        if file == "Foundation.dll", importer == "FoundationInternationalization.dll" {
-          return DynamicDependencyAuditReport(
-            externalDependencies: ["FoundationInternationalization.dll"]
-          )
-        }
-        return DynamicDependencyAuditReport(systemDependencies: ["KERNEL32.dll"])
+        into: temp, executable: "app.exe", environment: environment, requiresMainLoop: true
+      ) { path, _ in
+        DynamicDependencyAuditReport(
+          externalDependencies: path == "app.exe" ? ["swiftDispatch.dll"] : [])
       }
+    }
+  }
+
+  @Test func validatesWindowsMainLoopDispatchDigest() {
+    let digest = "4D530B5DE15C80696E3EA94C8358C669AB71090F26DA313695F9E6567E8CEDD9"
+    #expect(WindowsPackager.matchesMainLoopDispatchDigest("SHA256\r\n\(digest)\r\nOK"))
+    #expect(!WindowsPackager.matchesMainLoopDispatchDigest("SHA256 \(digest)"))
+    #expect(!WindowsPackager.matchesMainLoopDispatchDigest(String(digest.dropFirst())))
+    #expect(!WindowsPackager.matchesMainLoopDispatchDigest(digest.replacing("4D", with: "0D")))
+  }
+
+  @Test func validatesImageArchitectureAndDetectsDynamicImports() throws {
+    let temp = try PackagingTestSupport.makeTempDir(prefix: "windows-pe")
+    defer { PackagingTestSupport.removeTree(temp) }
+    let file = PackageFileSystem.joinPath(temp, "app.exe")
+    var bytes = [UInt8](repeating: 0, count: 128)
+    bytes[0] = 0x4D
+    bytes[1] = 0x5A
+    bytes[0x3C] = 64
+    bytes[64] = 0x50
+    bytes[65] = 0x45
+    bytes[68] = 0x64
+    bytes[69] = 0x86
+    try PackageFileSystem.writeBytes(bytes, to: file)
+    let ordinary = try WindowsPackager.windowsImage(at: file, architecture: "x86_64")
+    #expect(!WindowsPackager.usesWindowsMainLoop(ordinary))
+    #expect(throws: PackageError.self) {
+      try WindowsPackager.windowsImage(at: file, architecture: "arm64")
+    }
+    bytes.append(contentsOf: "_dispatch_get_main_queue_port_4CF\0".utf8)
+    bytes.append(contentsOf: "_dispatch_main_queue_callback_4CF\0".utf8)
+    try PackageFileSystem.writeBytes(bytes, to: file)
+    let desktop = try WindowsPackager.windowsImage(at: file, architecture: "x86_64")
+    #expect(WindowsPackager.usesWindowsMainLoop(desktop))
+    bytes[0x3F] = 0xFF
+    try PackageFileSystem.writeBytes(bytes, to: file)
+    #expect(throws: PackageError.self) {
+      try WindowsPackager.windowsImage(at: file, architecture: "x86_64")
     }
   }
 
@@ -278,7 +154,7 @@ extension WindowsSwiftRuntimeTests {
     let exe = PackageFileSystem.joinPath(stage, "app.exe")
     let exeImports = "Image has the following dependencies:\r\nswiftCore.dll\r\nKERNEL32.dll\r\n"
     let copied = try await WindowsPackager.stageWindowsSwiftRuntime(
-      into: stage, verifiedExecutable: exe, environment: environment
+      into: stage, executable: exe, environment: environment
     ) { path, _ async throws(PackageError) in
       let output =
         PackageFileSystem.lastPathComponent(of: path) == "app.exe"
@@ -319,7 +195,6 @@ extension WindowsSwiftRuntimeTests {
     try makeRuntime(
       runtime,
       files: [
-        "Foundation.dll", "FoundationInternationalization.dll", "_FoundationICU.dll",
         "swiftDispatch.dll", "dispatch.dll", "swiftCore.dll",
       ]
     )
@@ -327,22 +202,13 @@ extension WindowsSwiftRuntimeTests {
     let environment: (String) -> String? = { env[$0] }
     let exe = PackageFileSystem.joinPath(stage, "app.exe")
     let copied = try await WindowsPackager.stageWindowsSwiftRuntime(
-      into: stage, verifiedExecutable: exe, environment: environment
+      into: stage, executable: exe, environment: environment
     ) { path, _ async throws(PackageError) in
       switch PackageFileSystem.lastPathComponent(of: path) {
       case "app.exe":
-        return DynamicDependencyAuditReport(
-          externalDependencies: [
-            "Foundation.dll", "FoundationInternationalization.dll", "swiftDispatch.dll",
-            "dispatch.dll",
-          ]
-        )
-      case "Foundation.dll":
-        return DynamicDependencyAuditReport(
-          externalDependencies: [
-            "FoundationInternationalization.dll", "_FoundationICU.dll", "dispatch.dll",
-          ]
-        )
+        return DynamicDependencyAuditReport(externalDependencies: [
+          "swiftDispatch.dll", "dispatch.dll",
+        ])
       case "swiftDispatch.dll":
         return DynamicDependencyAuditReport(externalDependencies: ["dispatch.dll"])
       default:

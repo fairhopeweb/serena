@@ -131,7 +131,7 @@ package final class SystemTrayCenter: Sendable {
   }
 
   @discardableResult
-  package func pollEvents() -> [SystemTrayEvent] {
+  package func pollEvents(deliver: (() -> Void) -> Void = { $0() }) -> [SystemTrayEvent] {
     let events = driver.drainEvents()
     guard !events.isEmpty else { return [] }
     let handlers = storage.withLock { $0.handlers }
@@ -141,7 +141,7 @@ package final class SystemTrayCenter: Sendable {
       case .clicked(let id): itemID = id
       case .menuItemSelected(let id, _): itemID = id
       }
-      handlers[itemID]?(event)
+      if let handler = handlers[itemID] { deliver { handler(event) } }
     }
     return events
   }

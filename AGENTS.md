@@ -64,8 +64,11 @@ Serena is pre-1.0 and has no compatibility obligations. Prefer clean architectur
 1. **Portable Swift and explicit platform boundaries**: Prefer Swift concurrency, `Synchronization`,
    `Observation`, Swift System, and the Swift server libraries. Use `FoundationEssentials` under
    `#if canImport(FoundationEssentials)` with `Foundation` only in the fallback branch, except in
-   approved non-Apple leaf files under `SerenaMainLoop` where `private import Foundation` drives
-   `RunLoop.main` for `@MainActor` progress on Linux and Windows. Restrict
+   the Linux guard in `SerenaMainLoop/MainLoopOwner.swift`, where a private Foundation import
+   drives `RunLoop.main`. Keep signal handling in `CSerenaMainLoopSignals` and Win32 queue access
+   in `CSerenaWindowsMainLoop`. The latter uses the pinned Swift 6.4.3 x64 Dispatch event and
+   callback. Requalify its ABI, DLL digest, packaging and live message probe together before
+   changing the supported Windows runtime. Restrict
    `FoundationInternationalization` to opt-in `SerenaI18n`. Keep Dispatch out of app and view code.
    Use `private` or `internal` imports under `#if canImport(Dispatch)` only at the blocking I/O
    boundary in `SerenaCore`, the headless CLI entry point in `SerenaAppTooling`, designated

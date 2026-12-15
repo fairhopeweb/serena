@@ -165,6 +165,7 @@ internal final class FakeDisplaySourceHost: LiveWindowHost, DesktopDisplaySource
   private let state: Mutex<State>
   private let memoryClipboard = MemoryClipboard()
   private let onClose: (@Sendable () -> Void)?
+  let onDescriptor = Mutex<(@Sendable () -> Void)?>(nil)
   let onDrainBatch = Mutex<(@Sendable () -> Void)?>(nil)
 
   init(
@@ -198,6 +199,8 @@ internal final class FakeDisplaySourceHost: LiveWindowHost, DesktopDisplaySource
   var drainBatchCalls: Int { state.withLock { $0.drainBatchCalls } }
 
   func desktopDisplaySourceDescriptor() throws -> DisplaySourceDescriptor {
+    let callback = onDescriptor.withLock { $0 }
+    callback?()
     if failDescriptor {
       throw SDL3HostError.surfaceExtractionFailed("forced descriptor failure")
     }
@@ -208,7 +211,7 @@ internal final class FakeDisplaySourceHost: LiveWindowHost, DesktopDisplaySource
     state.withLock { $0.externalWakeSink = sink }
   }
 
-  func beginDesktopExternalEventWait() -> Bool {
+  func beginDesktopDisplayLease() -> Bool {
     state.withLock { current in
       guard current.windowState.isOpen && !current.closeRequested else { return false }
       current.activeExternalWaitCount += 1
@@ -216,9 +219,10 @@ internal final class FakeDisplaySourceHost: LiveWindowHost, DesktopDisplaySource
     }
   }
 
-  func endDesktopExternalEventWait() {
+  func endDesktopDisplayLease() {
     let shouldTeardown = state.withLock { current -> Bool in
-      current.activeExternalWaitCount = max(current.activeExternalWaitCount - 1, 0)
+      precondition(current.activeExternalWaitCount > 0, "Unbalanced display lease")
+      current.activeExternalWaitCount -= 1
       if current.activeExternalWaitCount == 0 && current.closeRequested
         && current.teardownCount == 0
       {

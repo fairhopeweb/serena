@@ -10,6 +10,7 @@ extension ImportPolicyAuditTests {
   internal static let mainLoopDispatchLeaves: Set<String> = [
     "Sources/SerenaMainLoop/MainLoopOwner.swift",
     "Sources/SerenaMainLoop/MainLoopLinuxDisplaySource.swift",
+    "Sources/SerenaMainLoop/MainLoopLinuxSignals.swift",
   ]
 
   internal static func mainLoopImportViolation(
@@ -18,6 +19,9 @@ extension ImportPolicyAuditTests {
     let module = parsed.module
     guard parsed.isPrivateImport else {
       return "SerenaMainLoop import \(module) must be strictly private without @_exported"
+    }
+    if module == "Foundation" && !Self.guardsGuarantee(guards, allowed: ["os(Linux)"]) {
+      return "SerenaMainLoop Foundation must be guarded by #if os(Linux)"
     }
     guard Self.guardsGuarantee(guards, allowed: Self.nonApplePlatforms) else {
       return "SerenaMainLoop import \(module) must be guarded by #if os(Linux) or #if os(Windows)"
@@ -32,10 +36,9 @@ extension ImportPolicyAuditTests {
   func mainLoopImportPolicyPositiveCases() {
     let ownerPath = "Sources/SerenaMainLoop/MainLoopOwner.swift"
     let ownerValidCases = [
-      "#if os(Linux) || os(Windows)\nprivate import Foundation\n#endif",
       "#if os(Linux)\nprivate import Foundation\n#endif",
-      "#if os(Windows)\nprivate import Foundation\n#endif",
-      "#if os(macOS)\n#elseif os(Linux) || os(Windows)\nprivate import Foundation\n#endif",
+      "#if os(Windows)\nprivate import CSerenaWindowsMainLoop\n#endif",
+      "#if os(macOS)\n#elseif os(Linux)\nprivate import Foundation\n#endif",
       "#if (os(Linux) || os(Windows)) && canImport(Dispatch)\nprivate import Dispatch\n#endif",
       "#if os(Linux) && canImport(Dispatch)\nprivate import Dispatch\n#endif",
       "#if os(Linux)\n#if canImport(Dispatch)\nprivate import Dispatch\n#endif\n#endif",
@@ -124,6 +127,11 @@ extension ImportPolicyAuditTests {
     let ownerPath = "Sources/SerenaMainLoop/MainLoopOwner.swift"
     let weakGuards: [(code: String, expected: String)] = [
       ("private import Foundation", "os(Linux)"),
+      ("#if os(Windows)\nprivate import Foundation\n#endif", "os(Linux)"),
+      ("#if os(Linux) || os(Windows)\nprivate import Foundation\n#endif", "os(Linux)"),
+      ("#if os(Linux)\nprivate import CSerenaWindowsMainLoop\n#endif", "restricted"),
+      ("#if os(Windows)\npublic import CSerenaWindowsMainLoop\n#endif", "restricted"),
+      ("#if os(Linux)\nprivate import CSerenaMainLoopSignals\n#endif", "restricted"),
       ("#if canImport(Foundation)\nprivate import Foundation\n#endif", "os(Linux)"),
       ("#if os(macOS) || os(Linux)\nprivate import Foundation\n#endif", "os(Linux)"),
       ("#if os(macOS)\nprivate import Foundation\n#endif", "os(Linux)"),

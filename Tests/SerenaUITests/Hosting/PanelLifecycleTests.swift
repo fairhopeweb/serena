@@ -113,7 +113,7 @@ struct PanelLifecycleTests {
           enableAccessibility: false,
           maxDurationSeconds: 30.0,
           trayDriverFactory: { MockSystemTrayDriver() },
-          shortcutDriverFactory: { shortcutDriver }
+          shortcutDriverFactory: { shortcutDriver }, useMockLaunchContext: true
         ),
         controller: controller,
         windowFactory: { MockDesktopWindowHost(config: $0) },
@@ -146,7 +146,7 @@ struct PanelLifecycleTests {
           enableAccessibility: false,
           maxDurationSeconds: 30.0,
           trayDriverFactory: { trayDriver },
-          shortcutDriverFactory: { MockGlobalShortcutDriver() }
+          shortcutDriverFactory: { MockGlobalShortcutDriver() }, useMockLaunchContext: true
         ),
         controller: controller,
         windowFactory: { MockDesktopWindowHost(config: $0) },
@@ -178,7 +178,7 @@ struct PanelLifecycleTests {
           enableAccessibility: false,
           maxDurationSeconds: 30.0,
           trayDriverFactory: { trayDriver },
-          shortcutDriverFactory: { MockGlobalShortcutDriver() }
+          shortcutDriverFactory: { MockGlobalShortcutDriver() }, useMockLaunchContext: true
         ),
         controller: controller,
         windowFactory: { config in
@@ -222,7 +222,7 @@ struct PanelLifecycleTests {
           enableAccessibility: true,
           maxDurationSeconds: 30.0,
           trayDriverFactory: { MockSystemTrayDriver() },
-          shortcutDriverFactory: { MockGlobalShortcutDriver() }
+          shortcutDriverFactory: { MockGlobalShortcutDriver() }, useMockLaunchContext: true
         ),
         controller: controller,
         windowFactory: { config in

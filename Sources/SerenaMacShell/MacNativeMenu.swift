@@ -42,7 +42,7 @@
       private var disabled: Set<String> = []
       private var servicesItem: NSMenuItem?
       private var borrowedFrom: NSMenuItem?
-      private var previous: (main: NSMenu?, windows: NSMenu?, help: NSMenu?)?
+      private var previous: (main: NSMenu?, windows: NSMenu?, help: NSMenu?, services: NSMenu?)?
       private var windows: NSMenu?
       private var help: NSMenu?
       private(set) var activeMainMenu: NSMenu?
@@ -82,15 +82,12 @@
         uninstall()
         guard !spec.items.isEmpty else { return }
         let menu = buildMenu(from: spec.items, isMainMenu: true)
-        previous = (app.mainMenu, app.windowsMenu, app.helpMenu)
-        // AppKit may retain SDL's registered Services menu despite reassignment. Move
-        // that exact submenu to the new owner, keeping the original available to restore.
-        if let servicesItem, let registered = app.servicesMenu,
-          let owner = previous?.main?.items.compactMap(\.submenu).flatMap(\.items)
-            .first(where: { $0.submenu === registered })
-        {
-          borrowedFrom = owner
-          owner.submenu = nil
+        previous = (app.mainMenu, app.windowsMenu, app.helpMenu, app.servicesMenu)
+        // AppKit can keep the registered Services submenu across launches, even if
+        // its bar has been replaced. Move it from its actual owner, if still attached.
+        if let servicesItem, let registered = previous?.services {
+          borrowedFrom = unsafe registered.supermenu?.items.first { $0.submenu === registered }
+          borrowedFrom?.submenu = nil
           servicesItem.submenu = registered
         }
         activeMainMenu = menu
@@ -107,7 +104,7 @@
             servicesItem?.submenu = nil
             if let borrowedFrom {
               borrowedFrom.submenu = services
-            } else if app.servicesMenu === services {
+            } else if previous?.services == nil && app.servicesMenu === services {
               app.servicesMenu = nil
             }
           }

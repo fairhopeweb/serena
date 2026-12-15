@@ -187,7 +187,7 @@ struct HeadlessWebViewTests {
           visible: false,
           enableAccessibility: false,
           maxFrames: 1,
-          maxDurationSeconds: 2.0
+          maxDurationSeconds: 2.0, useMockLaunchContext: true
         ),
         controller: controller,
         windowFactory: { config in

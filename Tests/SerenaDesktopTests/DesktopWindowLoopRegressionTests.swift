@@ -19,7 +19,7 @@ struct DesktopWindowLoopRegressionTests {
           preferNativeWebGPU: false,
           visible: false,
           enableAccessibility: false,
-          maxFrames: 1
+          maxFrames: 1, useMockLaunchContext: true
         ),
         windowFactory: { cfg in
           openedConfig.withLock { $0 = cfg }
@@ -42,7 +42,7 @@ struct DesktopWindowLoopRegressionTests {
           preferNativeWebGPU: false,
           visible: false,
           enableAccessibility: false,
-          maxDurationSeconds: 0.15
+          maxDurationSeconds: 0.15, useMockLaunchContext: true
         ),
         windowFactory: { MockDesktopWindowHost(config: $0) }
       )
@@ -61,7 +61,7 @@ struct DesktopWindowLoopRegressionTests {
           preferNativeWebGPU: false,
           visible: false,
           enableAccessibility: false,
-          maxDurationSeconds: .greatestFiniteMagnitude
+          maxDurationSeconds: .greatestFiniteMagnitude, useMockLaunchContext: true
         ),
         controller: controller,
         windowFactory: { MockDesktopWindowHost(config: $0) },
@@ -84,7 +84,8 @@ struct DesktopWindowLoopRegressionTests {
       try DesktopAppLauncher.run(
         makeApp: { StyledDesktopLoopApp() },
         options: DesktopLaunchOptions(
-          preferNativeWebGPU: false, visible: false, enableAccessibility: false
+          preferNativeWebGPU: false, visible: false, enableAccessibility: false,
+          useMockLaunchContext: true
         ),
         controller: controller,
         windowFactory: { MockDesktopWindowHost(config: $0) },
@@ -109,7 +110,8 @@ struct DesktopWindowLoopRegressionTests {
       try DesktopAppLauncher.run(
         makeApp: { SingleWindowLoopApp() },
         options: DesktopLaunchOptions(
-          preferNativeWebGPU: false, visible: false, enableAccessibility: false, maxFrames: 0
+          preferNativeWebGPU: false, visible: false, enableAccessibility: false, maxFrames: 0,
+          useMockLaunchContext: true
         ),
         windowFactory: { MockDesktopWindowHost(config: $0) }
       )
@@ -126,7 +128,8 @@ struct DesktopWindowLoopRegressionTests {
       try DesktopAppLauncher.run(
         makeApp: { SingleWindowLoopApp() },
         options: DesktopLaunchOptions(
-          preferNativeWebGPU: false, visible: false, enableAccessibility: false
+          preferNativeWebGPU: false, visible: false, enableAccessibility: false,
+          useMockLaunchContext: true
         ),
         controller: preStopped,
         windowFactory: { cfg in
@@ -151,7 +154,8 @@ struct DesktopWindowLoopRegressionTests {
       try DesktopAppLauncher.run(
         makeApp: { MultiWindowLoopApp() },
         options: DesktopLaunchOptions(
-          preferNativeWebGPU: false, visible: false, enableAccessibility: false
+          preferNativeWebGPU: false, visible: false, enableAccessibility: false,
+          useMockLaunchContext: true
         ),
         controller: preClosed,
         windowFactory: { cfg in
@@ -176,7 +180,8 @@ struct DesktopWindowLoopRegressionTests {
       try DesktopAppLauncher.run(
         makeApp: { MultiWindowLoopApp() },
         options: DesktopLaunchOptions(
-          preferNativeWebGPU: false, visible: false, enableAccessibility: false
+          preferNativeWebGPU: false, visible: false, enableAccessibility: false,
+          useMockLaunchContext: true
         ),
         controller: bootController,
         windowFactory: { cfg in
@@ -204,7 +209,8 @@ struct DesktopWindowLoopRegressionTests {
         try DesktopAppLauncher.run(
           makeApp: { EmptyLoopApp() },
           options: DesktopLaunchOptions(
-            preferNativeWebGPU: false, visible: false, enableAccessibility: false
+            preferNativeWebGPU: false, visible: false, enableAccessibility: false,
+            useMockLaunchContext: true
           ),
           windowFactory: { MockDesktopWindowHost(config: $0) }
         )
@@ -216,7 +222,8 @@ struct DesktopWindowLoopRegressionTests {
         try DesktopAppLauncher.run(
           makeApp: { SingleWindowLoopApp() },
           options: DesktopLaunchOptions(
-            preferNativeWebGPU: false, visible: false, enableAccessibility: false, maxFrames: -1
+            preferNativeWebGPU: false, visible: false, enableAccessibility: false, maxFrames: -1,
+            useMockLaunchContext: true
           ),
           windowFactory: { MockDesktopWindowHost(config: $0) }
         )
@@ -233,7 +240,7 @@ struct DesktopWindowLoopRegressionTests {
             preferNativeWebGPU: false,
             visible: false,
             enableAccessibility: false,
-            maxDurationSeconds: .nan
+            maxDurationSeconds: .nan, useMockLaunchContext: true
           ),
           windowFactory: { MockDesktopWindowHost(config: $0) }
         )
@@ -250,7 +257,8 @@ struct DesktopWindowLoopRegressionTests {
         try DesktopAppLauncher.run(
           makeApp: { MultiWindowLoopApp() },
           options: DesktopLaunchOptions(
-            preferNativeWebGPU: false, visible: false, enableAccessibility: false
+            preferNativeWebGPU: false, visible: false, enableAccessibility: false,
+            useMockLaunchContext: true
           ),
           windowFactory: { cfg in
             let idx = creationCount.withLock { current -> Int in
@@ -278,7 +286,8 @@ struct DesktopWindowLoopRegressionTests {
         try DesktopAppLauncher.run(
           makeApp: { SingleWindowLoopApp() },
           options: DesktopLaunchOptions(
-            preferNativeWebGPU: false, visible: false, enableAccessibility: false
+            preferNativeWebGPU: false, visible: false, enableAccessibility: false,
+            useMockLaunchContext: true
           ),
           windowFactory: { cfg in
             let mock = MockDesktopWindowHost(config: cfg)

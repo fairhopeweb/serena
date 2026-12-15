@@ -174,7 +174,9 @@ public final class GlobalShortcutCenter: Sendable {
   /// Flushes any Thread-0 marshalled registrations, drains native shortcut events, advances state
   /// machines, invokes handlers, and returns emitted `GlobalShortcutEvent`s.
   @discardableResult
-  package func pollEvents(now: Double = 0.0) -> [GlobalShortcutEvent] {
+  package func pollEvents(now: Double = 0.0, deliver: (() -> Void) -> Void = { $0() })
+    -> [GlobalShortcutEvent]
+  {
     flushPendingDriverOps()
     let nativeEvents = driver.drainNativeEvents()
     var dispatched: [(GlobalShortcutEvent, @Sendable (GlobalShortcutEvent) -> Void)] = []
@@ -188,7 +190,7 @@ public final class GlobalShortcutCenter: Sendable {
       return out
     }
     for (event, handler) in dispatched {
-      handler(event)
+      deliver { handler(event) }
     }
     return drained
   }
