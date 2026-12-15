@@ -172,7 +172,8 @@ struct AnimationAndGesturesTests {
     let mrRect = try #require(host.layoutRect(forKey: "g-mag-rot"))
     let mrPt = SIMD2(mrRect.x + 20, mrRect.y + 16)
     try await host.dispatch(.magnify(MagnifyEvent(delta: 0.35, position: mrPt)), at: 2.5)
-    try await host.dispatch(.magnify(MagnifyEvent(delta: 0.0, position: mrPt)), at: 2.6)
+    try await host.dispatch(
+      .magnify(MagnifyEvent(delta: 0.0, position: mrPt, phase: .ended)), at: 2.6)
     await host.dispatchRotate(angleDelta: .degrees(30), at: mrPt, phase: .changed, timestamp: 2.7)
     await host.dispatchRotate(angleDelta: .degrees(15), at: mrPt, phase: .ended, timestamp: 2.8)
     #expect(abs(model.magnifyScale - 1.35) < 0.01 && model.magnifyEnded)

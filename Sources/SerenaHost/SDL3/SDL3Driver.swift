@@ -55,6 +55,12 @@ private final class SDL3SessionRegistry: Sendable {
         #if os(macOS)
           _ = Self.setHint("SDL_MAC_SCROLL_MOMENTUM", value: "1", procs: procs)
         #endif
+        // Keep the actual layout symbol in keyboard events. SDL would otherwise rewrite
+        // French number rows and non-Latin letters before shortcut matching.
+        _ = Self.setHint(
+          "SDL_KEYCODE_OPTIONS", value: "none", priority: UInt32(SERENA_SDL_HINT_OVERRIDE),
+          procs: procs
+        )
         guard procs.`init`(UInt32(SERENA_SDL_INIT_VIDEO)) else {
           let detail = Self.readError(procs: procs)
           procs.quit()
@@ -113,10 +119,13 @@ private final class SDL3SessionRegistry: Sendable {
     _ = boxToClose
   }
 
-  private static func setHint(_ name: String, value: String, procs: SDL3NativeProcs) -> Bool {
+  private static func setHint(
+    _ name: String, value: String, priority: UInt32 = UInt32(SERENA_SDL_HINT_NORMAL),
+    procs: SDL3NativeProcs
+  ) -> Bool {
     value.withCString { cValue in
       name.withCString { cName in
-        unsafe procs.setHint(cName, cValue)
+        unsafe procs.setHintWithPriority(cName, cValue, priority)
       }
     }
   }

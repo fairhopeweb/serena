@@ -44,8 +44,15 @@ public final class SerenaAppHost<Root: View> {
   package internal(set) var lastCommitKind: CommitKind = .full
   /// Whether render-side visual state (such as a `ScrollView` scroll offset) awaits presentation.
   public internal(set) var needsPresent: Bool = false
-  /// Optional OS or test clipboard wired to `TextField` copy/cut/paste keyboard shortcuts.
-  public var clipboard: (any ClipboardStore)?
+  /// Clipboard shared by editing shortcuts and the root environment.
+  public var clipboard: any ClipboardStore {
+    get { environment.clipboard }
+    set {
+      environment.clipboard = newValue
+      invalidateAllSubtrees()
+    }
+  }
+  package var nativeDropBridge: (any NativeDropBridge)?
   /// Optional callback invoked when OS file or text drops are dispatched to this host.
   public var onFileDrop: (@AppActor (FileDropEvent) -> Void)?
   /// Optional callback invoked when pinch-to-zoom magnification events are dispatched to this host.
@@ -110,6 +117,7 @@ public final class SerenaAppHost<Root: View> {
       viewportSize: viewport,
       safeAreaInsets: safeAreaInsets
     )
+    env.clipboard = MemoryClipboard()
     env.appStorageProvider = appStorageProvider ?? MemoryAppStorageProvider()
     self.environment = env
   }
@@ -169,7 +177,7 @@ public final class SerenaAppHost<Root: View> {
   public var needsCommit: Bool { subtreeCache.tracker.hasAnyDirty }
 
   public func setClipboardText(_ text: String) {
-    clipboard?.write(.plainText(text))
+    clipboard.write(.plainText(text))
   }
 
   public var selectedReadOnlyText: String? {
@@ -313,6 +321,7 @@ extension SerenaAppHost {
     reconcileLifecycleAndBackgroundStorage(liveNodeIDs: liveNodeIDs)
     geometry.reconcilePreferences(from: loweredResult)
     reconcilePresentationsAfterCommit(from: loweredResult)
+    reconcileOSDragAfterCommit()
     reconcileOpenURLHandlersAfterCommit(from: loweredResult)
     reconcileNativeSurfacesAfterCommit(
       rootNode: loweredRoot, overlays: loweredResult.presentationOverlays
@@ -425,7 +434,7 @@ extension SerenaAppHost {
       at: resolvedTime, recordTrace: recordTrace, readback: readback
     )
     if !motionState.pendingCompletions.isEmpty { await drainMotionCompletions() }
-    await deliverScrollUpdates()
+    await deliverScrollUpdates(presented: true)
     return stats
   }
 
@@ -443,7 +452,7 @@ extension SerenaAppHost {
     )
     await refreshNativeSurfaceScrollPlacementsIfNeeded()
     if !motionState.pendingCompletions.isEmpty { await drainMotionCompletions() }
-    await deliverScrollUpdates()
+    await deliverScrollUpdates(presented: true)
     return stats
   }
 

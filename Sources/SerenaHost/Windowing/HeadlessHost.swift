@@ -309,7 +309,8 @@ package final class HeadlessHost: PlatformHost, Sendable {
       windowState.needsRedraw = true
     case .liveResizeChange(let active):
       windowState.isInLiveResize = active
-    case .pointer, .key, .scroll, .ime, .fileDrop, .magnify, .scenePhaseChange, .openURL:
+    case .pointer, .key, .modifiersChanged, .scroll, .ime, .fileDragHover, .fileDragLeave,
+      .fileDrop, .magnify, .scenePhaseChange, .openURL:
       break
     }
   }

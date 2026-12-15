@@ -71,7 +71,7 @@ struct SDL3DropAndWakeTests {
 
     #expect(
       translator.translate(.windowFocusLost(windowID: 3)).events
-        == [.focusChange(false), .scenePhaseChange(.inactive)]
+        == [.fileDragLeave, .focusChange(false), .scenePhaseChange(.inactive)]
     )
     #expect(translator.isDropBatchActive == false)
     #expect(translator.translate(.dropComplete(windowID: 3)).events.isEmpty)

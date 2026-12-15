@@ -24,7 +24,7 @@ extension PointerArena {
       lastPointerPosition = pointer.position
     }
     let needsPresentation =
-      pointer.phase == .down
+      pointer.phase == .down || !gestureHost.coordinateSpaceNodeIDs.isEmpty
       || (pointer.phase == .moved && textSelection.editableDragState != .idle)
     let (result, presented) = await session.pipeline.pickPointer(
       at: pointer.position, lastPosition: lastPointerPosition,
@@ -33,7 +33,8 @@ extension PointerArena {
     let activeHits = tables.effectiveHits(
       from: result.hits, session: session, subtreeCache: subtreeCache
     )
-    updateHoverState(for: pointer.phase, hits: activeHits, actions: tables.actionsByNodeID)
+    updateHoverState(
+      for: pointer.phase, hits: activeHits, actions: tables.actionsByNodeID, presented: presented)
 
     switch pointer.phase {
     case .down:
@@ -111,27 +112,11 @@ extension PointerArena {
       onCancelTextSelection: { textSelection.cancelAllDrags() }
     )
     markPressedSubtreeDirtyIfChanged(from: prevPressed, subtreeCache: subtreeCache)
-    if let id = activeSwipeScrollNodeID {
-      activeSwipeScrollNodeID = nil
-      if cancelSwipeScroll(id, at: resolvedTime, tables: tables, session: session) {
-        markNeedsPresent()
-      }
-    }
-    let scrollBucket = subtreeCache.scrollHost
-    let previousMomentum = scrollBucket.activeMomentumScrollNodeID
-    scrollBucket.activeMomentumScrollNodeID = nil
-    if let activeScroll = activeScrollGestureNodeID {
-      activeScrollGestureNodeID = nil
-      await cancelCapturedScrollGesture(
-        nodeID: activeScroll, at: resolvedTime, session: session, markNeedsPresent: markNeedsPresent
-      )
-    }
-    if let previousMomentum {
-      await cancelActiveMomentumScroll(
-        nodeID: previousMomentum, at: resolvedTime,
-        session: session, markNeedsPresent: markNeedsPresent
-      )
-    }
+    cancelLatchedScroll(at: resolvedTime, tables: tables)
+    await cancelBuiltInScroll(
+      at: resolvedTime, tables: tables, session: session, subtreeCache: subtreeCache,
+      markNeedsPresent: markNeedsPresent
+    )
     stepMachine(
       .pruneTapTracker(keeping: nil),
       actions: tables.actionsByNodeID,
@@ -154,6 +139,14 @@ extension PointerArena {
     markNeedsPresent: () -> Void,
     refreshNativeSurfaces: () async -> Void
   ) async throws {
+    if tables.hasScrollHandlers,
+      await interceptScroll(
+        scroll, at: timestamp, tables: tables, session: session, subtreeCache: subtreeCache,
+        markNeedsPresent: markNeedsPresent
+      )
+    {
+      return
+    }
     let isZeroDeltaIgnorable =
       (scroll.phase == .changed || scroll.phase == .discrete
         || (scroll.phase == .momentum
@@ -259,7 +252,7 @@ extension PointerArena {
     await refreshNativeSurfaces()
   }
 
-  private func cancelCapturedScrollGesture(
+  internal func cancelCapturedScrollGesture(
     nodeID: NodeID,
     at timestamp: Double,
     session: AppSession,
@@ -271,7 +264,7 @@ extension PointerArena {
     if changed { markNeedsPresent() }
   }
 
-  private func cancelActiveMomentumScroll(
+  internal func cancelActiveMomentumScroll(
     nodeID: NodeID,
     at timestamp: Double,
     session: AppSession,

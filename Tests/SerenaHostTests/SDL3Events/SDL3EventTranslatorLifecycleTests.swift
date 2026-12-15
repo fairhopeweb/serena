@@ -77,7 +77,7 @@ struct SDL3EventTranslatorLifecycleTests {
     #expect(translator.translate(.dropComplete()) == .empty)
     _ = translator.translate(.dropBegin())
     _ = translator.translate(.dropPosition(x: 3, y: 4))
-    #expect(translator.translate(.dropComplete()) == .empty)
+    #expect(translator.translate(.dropComplete()).events == [.fileDragLeave])
     #expect(!translator.isDropBatchActive)
   }
 

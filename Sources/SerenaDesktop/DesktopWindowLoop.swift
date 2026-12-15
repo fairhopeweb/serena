@@ -202,7 +202,7 @@ extension DesktopWindowLoop {
       initialWindowState: ws, wakeHandle: session.activeWakeProxy
     )
     let nativeSurfaceReconciler = NativeSurfaceReconciler(wakeHandle: session.activeWakeProxy)
-    let clipboard = host.clipboard
+    let drops = installNativeTransfers(host)
     let preferNativeWebGPU = session.options.preferNativeWebGPU
     let openWindowAction = session.openWindowAction
     let panelController = session.daemon.panelController
@@ -215,12 +215,12 @@ extension DesktopWindowLoop {
     pacer.updateEnvironment(isFocused: ws.isFocused, now: session.elapsedSeconds())
     let displayRefreshHz = pacer.maximumRefreshHz
     let shellServices = session.daemon.shellServices
-    let safeArea = ws.safeAreaInsets
     let hooks = session.hooks
     let (appState, isHardware) = MainThreadAwaiter.wait {
       await Self.startWindowAppState(
-        descriptor: descriptor, width: width, height: height, safeAreaInsets: safeArea,
-        scale: ws.scaleFactor, preferNativeWebGPU: preferNativeWebGPU, clipboard: clipboard,
+        descriptor: descriptor, width: width, height: height, safeAreaInsets: ws.safeAreaInsets,
+        scale: ws.scaleFactor, preferNativeWebGPU: preferNativeWebGPU, clipboard: host.clipboard,
+        drops: drops,
         openWindowAction: openWindowAction, panelController: panelController,
         togglePanelAction: togglePanelAction, globalShortcuts: globalShortcuts,
         displayRefreshHz: displayRefreshHz, shellServices: shellServices,

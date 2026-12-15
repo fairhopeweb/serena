@@ -1,4 +1,5 @@
 internal import CSDL3
+private import SerenaCore
 package import SerenaHostSPI
 package import SerenaLayout
 import Synchronization
@@ -6,7 +7,7 @@ import Synchronization
 extension SDL3WindowHost {
   // MARK: - Main-Thread Clipboard Sync
 
-  /// Flushes pending clipboard writes/clears to SDL3 and refreshes external OS clipboard text.
+  /// Flushes writes and reads on the owning platform clipboard, including pending image reads.
   /// Must be called on OS Thread 0.
   package func syncClipboardOnMainThread() {
     guard let lease = beginEventPump() else { return }
@@ -364,8 +365,15 @@ extension SDL3WindowHost {
     output: inout [HostEvent]
   ) {
     for event in events {
-      if case .scroll(let scroll) = event {
-        translator.lastPointerPosition = scroll.position
+      switch event {
+      case .scroll(let scroll): translator.lastPointerPosition = scroll.position
+      case .pointer(let pointer): translator.lastPointerPosition = pointer.position
+      case .modifiersChanged(let flags):
+        guard windowState.isFocused, translator.scenePhaseState.currentPhase == .active else {
+          continue
+        }
+        translator.pressedModifiers = flags
+      default: break
       }
       applyWindowEffects(of: event, to: &windowState)
       output.append(event)

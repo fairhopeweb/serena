@@ -142,7 +142,7 @@ internal enum ListSelectionEngine {
     case .pageUp: target = max(0, (cur ?? (total - 1)) - page)
     case .home: target = 0
     case .end: target = total - 1
-    case .enter, .space:
+    case .enter, .numpadEnter, .space:
       guard !e.isRepeat else { return true }
       let id = s.idAt(cur ?? 0)
       if s.get().isEmpty { s.set([id], id) }

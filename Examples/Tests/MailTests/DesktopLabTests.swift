@@ -113,7 +113,7 @@ struct DesktopLabTests {
 
   @Test func hiddenAndMaskReceiversNeverSeeDropPaths() async throws {
     var receipts: [String] = []
-    func receivers() -> some View {
+    func receivers(_ key: String) -> some View {
       VStack {
         Text("Hidden").onFileDrop { _ in receipts.append("hidden") }.hidden()
         VStack {
@@ -141,7 +141,7 @@ struct DesktopLabTests {
         .onFileDrop { _ in receipts.append("disabled inner") }
         .onFileDrop { _ in receipts.append("disabled outer") }
         .disabled()
-        Text("Visible").mask {
+        Text("Visible").id(key).mask {
           Text("Mask").onFileDrop { _ in receipts.append("mask") }
         }
         .onFileDrop { _ in receipts.append("first") }
@@ -150,22 +150,27 @@ struct DesktopLabTests {
     }
     let session = try await HeadlessSession {
       VStack {
-        receivers()
-        ObservedSubtree(id: "cached") { receivers() }
+        receivers("direct")
+        ObservedSubtree(id: "cached") { receivers("cached-drop") }
         VStack {
-          ObservedSubtree(id: "nested") { receivers() }
+          ObservedSubtree(id: "nested") { receivers("nested-drop") }
         }.hidden()
       }
     }
     for _ in 0..<2 {
       receipts.removeAll()
-      try await session.host.dispatch(.fileDrop(.init(paths: ["synthetic"])))
-      #expect(receipts == ["first", "second", "first", "second"])
+      for key in ["direct", "cached-drop"] {
+        let tree = try MailTests.Tree.decode(try await session.treeJSON())
+        let rect = try #require(tree.tree.frame(key))
+        let point = SIMD2(rect.x + rect.width / 2, rect.y + rect.height / 2)
+        try await session.host.dispatch(.fileDrop(.init(paths: ["synthetic"], position: point)))
+      }
+      #expect(receipts == ["first", "first"])
       try await session.setTheme(.light)
     }
     try await session.host.dispatch(.closeRequested)
     try await session.host.dispatch(.fileDrop(.init(paths: ["after-close"])))
-    #expect(receipts.count == 4)
+    #expect(receipts.count == 2)
   }
 
   @Test func modalScopeExcludesBackgroundReceivers() async throws {
@@ -174,11 +179,14 @@ struct DesktopLabTests {
       VStack {
         Text("Background").onFileDrop { _ in receipts.append("background") }
         VStack {
-          Text("Active").onFileDrop { _ in receipts.append("active") }
+          Text("Active").id("active").onFileDrop { _ in receipts.append("active") }
         }.modal()
       }
     }
-    try await session.host.dispatch(.fileDrop(.init(paths: ["synthetic"])))
+    let tree = try MailTests.Tree.decode(try await session.treeJSON())
+    let rect = try #require(tree.tree.frame("active"))
+    let point = SIMD2(rect.x + rect.width / 2, rect.y + rect.height / 2)
+    try await session.host.dispatch(.fileDrop(.init(paths: ["synthetic"], position: point)))
     #expect(receipts == ["active"])
   }
 

@@ -1,4 +1,5 @@
 internal import CSDL3
+internal import SerenaHostSPI
 
 /// Lifecycle phase of an SDL3 trackpad or touch finger contact event.
 internal enum SDL3FingerPhase: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
@@ -41,6 +42,7 @@ internal enum SDL3DecodedEvent: Sendable, Equatable {
     y: Float,
     timestampNS: UInt64 = 0
   )
+  case pinch(windowID: UInt32, phase: GestureInputPhase, scale: Float, timestampNS: UInt64)
   case mouseWheel(
     windowID: UInt32 = 1,
     x: Float,
@@ -120,6 +122,18 @@ internal enum SDL3EventCodec {
       return .mouseMotion(windowID: m.windowID, x: m.x, y: m.y, timestampNS: m.timestamp)
     case UInt32(SERENA_SDL_EVENT_MOUSE_BUTTON_DOWN), UInt32(SERENA_SDL_EVENT_MOUSE_BUTTON_UP):
       return decodeMouseButton(unsafe raw.button, eventType: eventType)
+    case UInt32(SERENA_SDL_EVENT_PINCH_BEGIN), UInt32(SERENA_SDL_EVENT_PINCH_UPDATE),
+      UInt32(SERENA_SDL_EVENT_PINCH_END):
+      let pinch = unsafe raw.pinch
+      let phase: GestureInputPhase =
+        switch eventType {
+        case UInt32(SERENA_SDL_EVENT_PINCH_BEGIN): .began
+        case UInt32(SERENA_SDL_EVENT_PINCH_END): .ended
+        default: .changed
+        }
+      return .pinch(
+        windowID: pinch.windowID, phase: phase, scale: pinch.scale, timestampNS: pinch.timestamp
+      )
     case UInt32(SERENA_SDL_EVENT_MOUSE_WHEEL):
       return decodeMouseWheel(unsafe raw.wheel)
     case UInt32(SERENA_SDL_EVENT_FINGER_DOWN),

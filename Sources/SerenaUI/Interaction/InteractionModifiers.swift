@@ -11,13 +11,20 @@ public struct KeyEquivalent:
   Sendable, Equatable, Hashable, ExpressibleByExtendedGraphemeClusterLiteral
 {
   public let character: Character
+  private let specificCode: KeyCode?
+
+  private init(_ character: Character, code: KeyCode) {
+    self.character = character
+    self.specificCode = code
+  }
 
   public init(_ character: Character) {
     self.character = character
+    self.specificCode = nil
   }
 
   public init(extendedGraphemeClusterLiteral value: Character) {
-    self.character = value
+    self.init(value)
   }
 
   public static let `return` = Self("\r")
@@ -35,7 +42,43 @@ public struct KeyEquivalent:
   public static let pageUp = Self("\u{F72C}")
   public static let pageDown = Self("\u{F72D}")
 
+  public static let f1 = Self("\u{F704}", code: .f1)
+  public static let f2 = Self("\u{F705}", code: .f2)
+  public static let f3 = Self("\u{F706}", code: .f3)
+  public static let f4 = Self("\u{F707}", code: .f4)
+  public static let f5 = Self("\u{F708}", code: .f5)
+  public static let f6 = Self("\u{F709}", code: .f6)
+  public static let f7 = Self("\u{F70A}", code: .f7)
+  public static let f8 = Self("\u{F70B}", code: .f8)
+  public static let f9 = Self("\u{F70C}", code: .f9)
+  public static let f10 = Self("\u{F70D}", code: .f10)
+  public static let f11 = Self("\u{F70E}", code: .f11)
+  public static let f12 = Self("\u{F70F}", code: .f12)
+
+  public static let minus = Self("-")
+  public static let equal = Self("=")
+  public static let leftBracket = Self("[")
+  public static let rightBracket = Self("]")
+  public static let backslash = Self("\\")
+  public static let nonUSBackslash = Self("<", code: .nonUSBackslash)
+  public static let semicolon = Self(";")
+  public static let quote = Self("'")
+  public static let grave = Self("`")
+  public static let comma = Self(",")
+  public static let period = Self(".")
+  public static let slash = Self("/")
+  public static let capsLock = Self("⇪", code: .capsLock)
+  public static let numpadEnter = Self("⌤", code: .numpadEnter)
+  public static let numpadPlus = Self("+", code: .numpadPlus)
+  public static let numpadMinus = Self("-", code: .numpadMinus)
+  public static let numpadMultiply = Self("*", code: .numpadMultiply)
+  public static let numpadDivide = Self("/", code: .numpadDivide)
+  public static let numpadDecimal = Self(".", code: .numpadDecimal)
+
   internal func matches(_ event: KeyEvent) -> Bool {
+    if let specificCode { return event.code == specificCode }
+    // Keypad operators have independent bindings even when the symbol is identical.
+    if event.code.isNumberPad { return false }
     switch self {
     case .return: return event.code == .enter
     case .escape: return event.code == .escape
@@ -52,25 +95,9 @@ public struct KeyEquivalent:
     case .pageUp: return event.code == .pageUp
     case .pageDown: return event.code == .pageDown
     default:
-      if let codeChar = Self.characterForKeyCode(event.code) {
-        return String(codeChar).lowercased() == String(character).lowercased()
-      }
-      if let text = event.text, text.count == 1, let ch = text.first {
-        return String(ch).lowercased() == String(character).lowercased()
-      }
-      return false
+      return (event.unshiftedCharacter ?? event.text)?.lowercased()
+        == String(character).lowercased()
     }
-  }
-
-  private static func characterForKeyCode(_ code: KeyCode) -> Character? {
-    let letters: [KeyCode: Character] = [
-      .a: "a", .b: "b", .c: "c", .d: "d", .e: "e", .f: "f", .g: "g", .h: "h", .i: "i", .j: "j",
-      .k: "k", .l: "l", .m: "m", .n: "n", .o: "o", .p: "p", .q: "q", .r: "r", .s: "s", .t: "t",
-      .u: "u", .v: "v", .w: "w", .x: "x", .y: "y", .z: "z",
-      .digit0: "0", .digit1: "1", .digit2: "2", .digit3: "3", .digit4: "4",
-      .digit5: "5", .digit6: "6", .digit7: "7", .digit8: "8", .digit9: "9",
-    ]
-    return letters[code]
   }
 }
 
@@ -106,11 +133,15 @@ public struct EventModifiers: OptionSet, BitwiseCopyable, Sendable, Equatable, H
 public struct KeyboardShortcut: Sendable, Equatable, Hashable {
   public var key: KeyEquivalent
   public var modifiers: EventModifiers
+  public var preemptsTextInput: Bool
 
   public static let defaultAction = Self(.return, modifiers: [])
   public static let cancelAction = Self(.escape, modifiers: [])
 
-  public init(_ key: KeyEquivalent, modifiers: EventModifiers = .command) {
+  public init(
+    _ key: KeyEquivalent, modifiers: EventModifiers = .command, preemptsTextInput: Bool = false
+  ) {
+    self.preemptsTextInput = preemptsTextInput
     self.key = key
     self.modifiers = modifiers
   }
@@ -299,9 +330,13 @@ extension View {
   /// Binds a keyboard shortcut (`key` + `modifiers`) to invoke this view's primary press action.
   public func keyboardShortcut(
     _ key: KeyEquivalent,
-    modifiers: EventModifiers = .command
+    modifiers: EventModifiers = .command,
+    preemptsTextInput: Bool = false
   ) -> StyledView {
-    keyboardShortcut(KeyboardShortcut(key, modifiers: modifiers))
+    keyboardShortcut(
+      KeyboardShortcut(
+        key, modifiers: modifiers, preemptsTextInput: preemptsTextInput
+      ))
   }
 
   /// Binds or clears an explicit `KeyboardShortcut` on this view.

@@ -107,6 +107,31 @@ package enum MacCarbonKeyMap {
     return mask
   }
 
+  private static func extendedKey(_ key: KeyCode) -> UInt32? {
+    switch key {
+    case .minus: return 0x1B
+    case .equal: return 0x18
+    case .leftBracket: return 0x21
+    case .rightBracket: return 0x1E
+    case .backslash: return 0x2A
+    case .nonUSBackslash: return 0x0A
+    case .semicolon: return 0x29
+    case .quote: return 0x27
+    case .grave: return 0x32
+    case .comma: return 0x2B
+    case .period: return 0x2F
+    case .slash: return 0x2C
+    case .capsLock: return 0x39
+    case .numpadEnter: return 0x4C
+    case .numpadPlus: return 0x45
+    case .numpadMinus: return 0x4E
+    case .numpadMultiply: return 0x43
+    case .numpadDivide: return 0x4B
+    case .numpadDecimal: return 0x41
+    default: return nil
+    }
+  }
+
   package static func carbonKeyCode(for key: KeyCode) -> UInt32? {
     switch key {
     case .a: return 0x00
@@ -171,7 +196,7 @@ package enum MacCarbonKeyMap {
     case .f10: return 0x6D
     case .f11: return 0x67
     case .f12: return 0x6F
-    case .unknown: return nil
+    default: return extendedKey(key)
     }
   }
 }

@@ -524,7 +524,7 @@ struct LifecycleAndInputTests {
     try await host.dispatch(.key(KeyEvent(code: .a, modifiers: .meta, timestamp: 0.2)), at: 0.2)
     try await host.dispatch(.key(KeyEvent(code: .c, modifiers: .meta, timestamp: 0.21)), at: 0.21)
     try await host.dispatch(.key(KeyEvent(code: .x, modifiers: .meta, timestamp: 0.22)), at: 0.22)
-    #expect(clipboard.read()?.plainText == "preserved")
+    #expect(clipboard.read().plainText == "preserved")
     #expect(secure.text == "secret123")
   }
 }

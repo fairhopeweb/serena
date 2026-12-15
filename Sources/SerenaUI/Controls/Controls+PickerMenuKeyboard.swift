@@ -85,7 +85,7 @@ extension Picker {
       case .end:
         interaction.highlightedIndex = options.lastIndex { !$0.isDisabled }
         return true
-      case .enter, .space:
+      case .enter, .numpadEnter, .space:
         guard !key.isRepeat else { return true }
         let chosen =
           interaction.highlightedIndex

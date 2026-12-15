@@ -34,24 +34,33 @@ internal struct KeyboardRouter {
   internal func handleKey(
     _ key: KeyEvent,
     at timestamp: Double,
-    clipboard: (any ClipboardStore)?,
-    writeClipboard: (String) -> Void,
+    clipboard: any ClipboardStore,
+    serialize: (SelectedTextRange) -> ClipboardPayload,
+    writeClipboard: (ClipboardPayload) -> Void,
     markHighlightChanged: () -> Void,
     dispatchEscape: () -> Bool
   ) {
+    gestureHost.consumesNextTextCommit = false
     guard key.isDown else { return }
     // Candidate navigation, conversion and confirmation belong to the input method. Native
     // platforms can deliver their physical key events alongside preedit / commit events.
-    if key.code != .tab, !key.modifiers.contains(.meta), !key.modifiers.contains(.control),
-      let target = focusedTarget, let field = target.field,
-      field.editBinding.controller.edit.isComposing
-    {
+    if focusedTarget?.field?.editBinding.controller.edit.isComposing == true {
       if key.code == .escape {
         handleIME(.cancel, at: timestamp)
+      } else if key.code == .tab {
+        stepFocus(key.modifiers.contains(.shift) ? .tabPrevious : .tabNext)
       }
+      // Explicit paste belongs to the editor even when there is marked text. It must
+      // bypass the window's shortcut handlers along with all other composition input.
+      guard key.code == .v, !key.modifiers.contains(.alt),
+        !key.modifiers.isDisjoint(with: [.meta, .control])
+      else { return }
+    } else if dispatchWindowKey(key, priority: .intercept)
+      || dispatchShortcut(key, preempting: true) || dispatchToFocusedAncestors(key)
+    {
+      gestureHost.consumesNextTextCommit = key.awaitsTextInput
       return
     }
-    guard !dispatchToFocusedAncestors(key) else { return }
     if key.code == .tab {
       stepFocus(key.modifiers.contains(.shift) ? .tabPrevious : .tabNext)
       return
@@ -63,6 +72,7 @@ internal struct KeyboardRouter {
       textSelection.routeTextFieldKey(
         key, fieldBinding: field, nodeID: NodeID(target.id.rawValue), at: timestamp,
         readOnly: isReadOnly(target), clipboard: clipboard,
+        serialize: serialize, writeClipboard: writeClipboard,
         navigation: TextNavigation(
           session: session, coordinator: textSelection,
           textNodeID: tables.actionsByNodeID[NodeID(target.id.rawValue)]?.textContentNodeID
@@ -74,7 +84,7 @@ internal struct KeyboardRouter {
           )
         },
         onEscape: { escape(target, dispatchEscape: dispatchEscape) },
-        onFallbackShortcut: { dispatchShortcut($0) }
+        onFallbackShortcut: { dispatchShortcut($0) || dispatchWindowKey($0, priority: .fallback) }
       )
       return
     }
@@ -84,18 +94,28 @@ internal struct KeyboardRouter {
     }
     if textSelection.handleReadOnlySelectionKey(
       key, orderedSelectableNodeIDs: tables.orderedSelectableTextNodeIDs, session: session,
-      writeClipboard: writeClipboard, markHighlightChanged: markHighlightChanged
+      serialize: serialize, writeClipboard: writeClipboard,
+      markHighlightChanged: markHighlightChanged
     ) || dispatchShortcut(key) {
+      gestureHost.consumesNextTextCommit = key.awaitsTextInput
       return
     }
     if key.code == .escape {
       escape(target, dispatchEscape: dispatchEscape)
-    } else if let target, !target.isOffscreen {
+    } else if let target, !target.isOffscreen,
+      [.enter, .numpadEnter, .space, .arrowUp, .arrowDown, .arrowLeft, .arrowRight].contains(
+        key.code)
+    {
       navigate(key, focusedID: target.id)
+    } else if dispatchWindowKey(key, priority: .fallback) {
+      gestureHost.consumesNextTextCommit = key.awaitsTextInput
     }
   }
 
   internal func handleIME(_ ime: IMEHostEvent, at timestamp: Double) {
+    let consumed = gestureHost.consumesNextTextCommit
+    gestureHost.consumesNextTextCommit = false
+    if consumed, case .commit = ime { return }
     guard let target = focusedTarget, let field = target.field, !isReadOnly(target) else { return }
     TextSelectionCoordinator.applyIME(ime, at: timestamp) { notify, body in
       TextSelectionCoordinator.mutateTextEdit(
@@ -132,10 +152,17 @@ internal struct KeyboardRouter {
     return false
   }
 
-  private func dispatchShortcut(_ key: KeyEvent) -> Bool {
+  private func dispatchWindowKey(_ key: KeyEvent, priority: WindowKeyPriority) -> Bool {
+    tables.visitWindowInput(session: session, subtreeCache: subtreeCache) { handlers in
+      handlers.keys.contains { $0.0 == priority && $0.1(key) }
+    }
+  }
+
+  private func dispatchShortcut(_ key: KeyEvent, preempting: Bool = false) -> Bool {
     guard !key.isRepeat else { return false }
     for entry in gestureHost.orderedKeyboardShortcuts {
-      guard entry.shortcut.matches(key), isInteractive(SemanticNodeID(entry.nodeID.rawValue)),
+      guard entry.shortcut.preemptsTextInput == preempting, entry.shortcut.matches(key),
+        isInteractive(SemanticNodeID(entry.nodeID.rawValue)),
         tables.actionsByNodeID[entry.nodeID]?.disabled != true,
         let handler = gestureHost.shortcutActionByNodeID[entry.nodeID]
       else { continue }
@@ -156,7 +183,7 @@ internal struct KeyboardRouter {
 
   private func navigate(_ key: KeyEvent, focusedID: SemanticNodeID) {
     switch key.code {
-    case .enter, .space:
+    case .enter, .numpadEnter, .space:
       guard !key.isRepeat else { return }
       if let inlineAction = tables.inlineLinkActionsBySemanticID[focusedID] {
         inlineAction()

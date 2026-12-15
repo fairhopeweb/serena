@@ -64,7 +64,9 @@ internal struct LifecycleOnChangeSpec {
 internal struct NodeLifecycleSpec {
   var onAppearHandlers: [@AppActor () -> Void] = []
   var onDisappearHandlers: [@AppActor () -> Void] = []
-  var fileDropHandlers: [@AppActor ([String]) -> Void] = []
+  var fileDropHandlers: [FileDropTarget] = []
+  var osDrag: OSDragPayload?
+  var copySelection: (@AppActor (SelectedTextRange) -> ClipboardPayload?)?
   var tasks: [LifecycleTaskSpec] = []
   var onChanges: [LifecycleOnChangeSpec] = []
 }
@@ -215,7 +217,9 @@ package struct LifecycleModifierView<Content: View>: PrimitiveView, ViewLowerabl
   internal enum Kind {
     case onAppear(@AppActor () -> Void)
     case onDisappear(@AppActor () -> Void)
-    case onFileDrop(@AppActor ([String]) -> Void)
+    case onFileDrop(FileDropTarget)
+    case osDrag(OSDragPayload)
+    case copySelection(@AppActor (SelectedTextRange) -> ClipboardPayload?)
     case task(LifecycleTaskSpec)
     case onChange(LifecycleOnChangeSpec)
   }
@@ -260,7 +264,12 @@ package struct LifecycleModifierView<Content: View>: PrimitiveView, ViewLowerabl
         target.semantic.states.insert(hidden ? .hidden : .disabled)
       }
     }
-    if case .onFileDrop = kind, !session.environment.isEnabled { return [target] }
+    if !session.environment.isEnabled {
+      switch kind {
+      case .onFileDrop, .osDrag: return [target]
+      default: break
+      }
+    }
     appendLifecycle(to: &target, path: path, environmentLayer: session.environmentLayer)
     return [target]
   }
@@ -277,8 +286,14 @@ package struct LifecycleModifierView<Content: View>: PrimitiveView, ViewLowerabl
       spec.onAppearHandlers.append { environmentLayer.withCurrent { action() } }
     case .onDisappear(let action):
       spec.onDisappearHandlers.append { environmentLayer.withCurrent { action() } }
-    case .onFileDrop(let action):
-      spec.fileDropHandlers.append { paths in environmentLayer.withCurrent { action(paths) } }
+    case .onFileDrop(var target):
+      let action = target.perform
+      target.perform = { drop in environmentLayer.withCurrent { action(drop) } }
+      spec.fileDropHandlers.append(target)
+    case .osDrag(let payload):
+      spec.osDrag = payload
+    case .copySelection(let transform):
+      spec.copySelection = { selection in environmentLayer.withCurrent { transform(selection) } }
     case .task(var taskSpec):
       let count = spec.tasks.count { $0.key.path == path && $0.key.provenance == provenance }
       let originalAction = taskSpec.action
@@ -303,20 +318,6 @@ package struct LifecycleModifierView<Content: View>: PrimitiveView, ViewLowerabl
 }
 
 extension View {
-  /// Receives file paths dropped anywhere in the window while this view is visible and enabled
-  /// in the active modal scope. Each handler runs once per drop, regardless of pointer position.
-  /// Text-only drops are ignored. Treat paths as untrusted input.
-  public func onFileDrop(
-    fileID: StaticString = #fileID,
-    line: UInt = #line,
-    column: UInt = #column,
-    _ action: @escaping @AppActor ([String]) -> Void
-  ) -> some View {
-    LifecycleModifierView(kind: .onFileDrop(action), fileID: fileID, line: line, column: column) {
-      self
-    }
-  }
-
   /// Runs `action` on `@AppActor` once when this view mounts into the retained scene tree.
   public func onAppear(
     fileID: StaticString = #fileID,

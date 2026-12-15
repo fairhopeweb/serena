@@ -17,7 +17,25 @@ extension SerenaAppHost {
     let resolvedTime = resolveTimestamp(timestamp ?? Self.eventTimestamp(event))
     geometry.geometryReaderRetriesByNodeID.removeAll(keepingCapacity: true)
     switch event {
+    case .fileDrop(let drop):
+      guard !isCloseRequested else { return }
+      await routeFileDrag(.init(position: drop.position, kinds: drop.kinds), drop: drop)
+      onFileDrop?(drop)
+      notifyWakeNeeded()
+    case .fileDragHover(let drag):
+      await routeFileDrag(drag)
+      notifyWakeNeeded()
+    case .fileDragLeave:
+      lifecycle.drag.cancel()
+      notifyWakeNeeded()
+    case .modifiersChanged(let flags):
+      updateHeldModifiers(flags)
     case .pointer(let pointer):
+      if pointer.phase == .down, interceptsPointerDown(pointer) {
+        notifyWakeNeeded()
+        return
+      }
+      await routeOutboundDrag(pointer)
       await pointerArena.handlePointer(
         pointer, at: resolvedTime, tables: tables, textSelection: textSelection,
         accentColor: environment.theme.palette.accent, session: session,
@@ -28,7 +46,7 @@ extension SerenaAppHost {
     case .key(let key):
       keyboardRouter.handleKey(
         key, at: resolvedTime, clipboard: clipboard,
-        writeClipboard: { setClipboardText($0) },
+        serialize: serializeSelection, writeClipboard: { clipboard.write($0) },
         markHighlightChanged: {
           subtreeCache.tracker.markRootDirty()
           needsPresent = true
@@ -42,13 +60,17 @@ extension SerenaAppHost {
         subtreeCache: subtreeCache, markNeedsPresent: { needsPresent = true },
         refreshNativeSurfaces: { await refreshNativeSurfaceScrollPlacementsIfNeeded() }
       )
-      await deliverScrollUpdates()
+      // The headless input path submits its frame inline. Desktop workers present later.
+      await deliverScrollUpdates(presented: !(await session.hasAttachedSurface))
       notifyWakeNeeded()
     case .ime(let ime):
       keyboardRouter.handleIME(ime, at: resolvedTime)
       notifyWakeNeeded()
     case .focusChange(let isWindowFocused):
       if !isWindowFocused {
+        pointerArena.gestureHost.consumesNextTextCommit = false
+        updateHeldModifiers([])
+        lifecycle.drag.cancel()
         await pointerArena.handleWindowFocusLost(
           at: resolvedTime, tables: tables, textSelection: textSelection,
           session: session, subtreeCache: subtreeCache, markNeedsPresent: { needsPresent = true }
@@ -67,6 +89,7 @@ extension SerenaAppHost {
 
   /// Controller-driven teardown can bypass the native close event.
   package func markWindowClosed() {
+    lifecycle.drag.cancel()
     isCloseRequested = true
   }
 
@@ -88,21 +111,6 @@ extension SerenaAppHost {
       notifyWakeNeeded()
     case .themeChange(let hostTheme):
       setTheme(.preset(for: ColorScheme(hostTheme)))
-    case .fileDrop(let drop):
-      onFileDrop?(drop)
-      let handlers = lifecycle.fileDropHandlers
-      if !drop.paths.isEmpty && !handlers.isEmpty && !isCloseRequested {
-        // A single walk excludes mask nodes and hidden ancestors, including cached subtrees.
-        semanticTree.traversePreOrder(
-          from: tables.focusState.activeScopeID,
-          skipHiddenSubtrees: true,
-          skipDisabledSubtrees: true
-        ) { node, _ in
-          guard let actions = handlers[NodeID(node.id.rawValue)] else { return }
-          for action in actions { action(drop.paths) }
-        }
-      }
-      notifyWakeNeeded()
     case .safeAreaChange(let insets):
       let sanitized = EnvironmentValues.sanitizeInsets(insets)
       if environment.safeAreaInsets != sanitized {
@@ -113,10 +121,15 @@ extension SerenaAppHost {
     case .liveResizeChange:
       break
     case .scenePhaseChange(let phase):
+      if phase != .active {
+        pointerArena.gestureHost.consumesNextTextCommit = false
+        updateHeldModifiers([])
+      }
       handleScenePhaseChange(phase)
     case .openURL(let urlString):
       _ = dispatchOpenURL(urlString)
-    case .pointer, .key, .scroll, .ime, .focusChange, .magnify:
+    case .pointer, .key, .modifiersChanged, .scroll, .ime, .focusChange, .magnify, .fileDrop,
+      .fileDragHover, .fileDragLeave:
       break
     }
   }

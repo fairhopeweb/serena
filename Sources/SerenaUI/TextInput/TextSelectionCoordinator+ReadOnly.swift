@@ -234,7 +234,8 @@ extension TextSelectionCoordinator {
     _ key: KeyEvent,
     orderedSelectableNodeIDs: [NodeID],
     session: AppSession,
-    writeClipboard: (String) -> Void,
+    serialize: (SelectedTextRange) -> ClipboardPayload,
+    writeClipboard: (ClipboardPayload) -> Void,
     markHighlightChanged: () -> Void
   ) -> Bool {
     guard readOnlySelection != nil else { return false }
@@ -244,7 +245,10 @@ extension TextSelectionCoordinator {
       if let selected = selectedReadOnlyText(
         orderedSelectableNodeIDs: orderedSelectableNodeIDs, session: session
       ), !selected.isEmpty {
-        writeClipboard(selected)
+        let segments = resolvedReadOnlySelectionRanges(
+          orderedSelectableNodeIDs: orderedSelectableNodeIDs, session: session
+        )
+        writeClipboard(serialize(.init(text: selected, segments: segments)))
         return true
       }
       return false

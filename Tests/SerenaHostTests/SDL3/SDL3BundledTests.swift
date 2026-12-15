@@ -194,6 +194,41 @@ struct SDL3BundledTests {
 }
 
 extension SDL3LiveIntegrationTests {
+  @Test("Live SDL keeps layout symbols in letter and number-row keyboard events")
+  func liveLayoutSymbols() throws {
+    let driver = try SDL3Driver.acquire(videoDriverOverride: "dummy")
+    defer { driver.release() }
+    typealias GetHint = @convention(c) (UnsafePointer<CChar>?) -> UnsafePointer<CChar>?
+    typealias KeyFromScan = @convention(c) (UInt32, UInt16, Bool) -> UInt32
+    guard let getHint: GetHint = unsafe driver.box.loadSymbol("SDL_GetHint"),
+      let keyFromScan: KeyFromScan = unsafe driver.box.loadSymbol("SDL_GetKeyFromScancode")
+    else {
+      Issue.record("SDL is missing the layout or hint queries")
+      return
+    }
+    let options = "SDL_KEYCODE_OPTIONS".withCString { name -> String? in
+      guard let value = unsafe getHint(name) else { return nil }
+      return unsafe String(cString: value)
+    }
+    #expect(options == "none")
+    var translator = SDL3EventTranslator(activeWindowID: 1)
+    for scan in UInt32(4)...39 {
+      let unmodified = keyFromScan(scan, 0, false)
+      let eventKey = keyFromScan(scan, 0, true)
+      #expect(eventKey == unmodified)
+      guard let scalar = UnicodeScalar(unmodified), unmodified != 0 else {
+        Issue.record("No base symbol at scancode \(scan)")
+        continue
+      }
+      let result = translator.translate(.key(scancode: scan, key: eventKey, down: true))
+      guard case .key(let key)? = result.events.first else {
+        Issue.record("No keyboard event for scancode \(scan)")
+        continue
+      }
+      #expect(key.unshiftedCharacter == String(scalar))
+    }
+  }
+
   @Test(
     "Bundled static libSDL3.a runs SDL3WindowHost dummy lifecycle, IME, clipboard, and wake",
     .enabled(if: SDL3BundledTests.isBundledStaticActiveWithoutEnvOverride)
@@ -235,7 +270,7 @@ extension SDL3LiveIntegrationTests {
     #expect(host.clipboard.readPlainText() == "bundled-sdl3-clipboard")
     host.clipboard.clear()
     host.syncClipboardOnMainThread()
-    #expect(host.clipboard.read() == nil)
+    #expect(host.clipboard.read().isEmpty)
 
     let wake = host.wakeHandle
     let clock = ContinuousClock()

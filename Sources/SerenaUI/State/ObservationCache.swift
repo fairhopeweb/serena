@@ -447,6 +447,11 @@ package struct ActionRecord {
     set { ensureExtras().onSwipePointer = newValue }
   }
 
+  internal var inputHandlers: InputHandlers {
+    get { interactionExtras?.inputHandlers ?? InputHandlers() }
+    set { ensureExtras().inputHandlers = newValue }
+  }
+
   internal var onSelect: (@AppActor () -> Void)? {
     get { interactionExtras?.onSelect }
     set { ensureExtras().onSelect = newValue }
@@ -462,11 +467,6 @@ package struct ActionRecord {
   }
 
   private mutating func ensureExtras() -> ActionInteractionExtras {
-    if interactionExtras == nil {
-      let created = ActionInteractionExtras()
-      interactionExtras = created
-      return created
-    }
     if !isKnownUniquelyReferenced(&interactionExtras), let current = interactionExtras {
       interactionExtras = current.copy()
     }

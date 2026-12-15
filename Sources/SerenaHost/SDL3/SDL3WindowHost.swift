@@ -44,6 +44,7 @@ package final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
     var cachedCursors: [CursorStyle: SDLCursorHandle] = [:]
     var windowState: WindowState
     var translator: SDL3EventTranslator
+    var nativeDropBridge: (any NativeDropBridge)?
     var syntheticQueue: [HostEvent] = []
     var activeEventPumpCount: Int = 0
     var closeRequested: Bool = false
@@ -113,7 +114,8 @@ package final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
     )
     let wakeState = SDL3WakeHandle.SharedState(driver: driver, windowID: windowID)
     let macScrollBridge = Self.installMacScrollBridgeIfSupported(
-      driver: driver, window: window, wakeShared: wakeState
+      driver: driver, window: window, drawsWhileInactive: config.drawsWhileInactive,
+      wakeShared: wakeState
     )
     let liveResizeWatcher = Self.installLiveResizeWatcherIfSupported(
       driver: driver, windowID: windowID, nsWindow: nsWindow, wakeShared: wakeState
@@ -132,9 +134,8 @@ package final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
     self.videoDriverName = driver.videoDriverName
     self.sdlVersion = driver.sdlVersion
     self.wakeShared = wakeState
-    self.sdlClipboard = SDL3Clipboard(
-      initialOSText: driver.getClipboardText(), wakeShared: wakeState
-    )
+    self.sdlClipboard = SDL3Clipboard { wakeState.wake() }
+    sdlClipboard.refreshFromOSOnMainThread(driver: driver)
     self.state = Mutex(
       InternalState(
         driver: driver, window: window, windowID: windowID, nsWindow: nsWindow,
@@ -208,7 +209,9 @@ extension SDL3WindowHost {
     if !isCloseRequested() {
       sdlClipboard.flushPendingWritesOnMainThread(driver: lease.driver)
       if Self.shouldRefreshClipboard(for: decodedEvents) {
-        sdlClipboard.refreshFromOSOnMainThread(driver: lease.driver)
+        sdlClipboard.refreshFromOSOnMainThread(
+          driver: lease.driver, offerChanged: decodedEvents.contains(.clipboardUpdate)
+        )
       }
     }
     return finalizeEventBatch(decodedEvents: decodedEvents, lease: lease)
@@ -241,7 +244,9 @@ extension SDL3WindowHost {
     if !isCloseRequested() {
       sdlClipboard.flushPendingWritesOnMainThread(driver: lease.driver)
       if Self.shouldRefreshClipboard(for: decodedEvents) {
-        sdlClipboard.refreshFromOSOnMainThread(driver: lease.driver)
+        sdlClipboard.refreshFromOSOnMainThread(
+          driver: lease.driver, offerChanged: decodedEvents.contains(.clipboardUpdate)
+        )
       }
     }
     return finalizeEventBatch(decodedEvents: decodedEvents, lease: lease)
@@ -307,7 +312,9 @@ extension SDL3WindowHost {
     if !isCloseRequested() {
       sdlClipboard.flushPendingWritesOnMainThread(driver: lease.driver)
       if Self.shouldRefreshClipboard(for: decodedEvents) {
-        sdlClipboard.refreshFromOSOnMainThread(driver: lease.driver)
+        sdlClipboard.refreshFromOSOnMainThread(
+          driver: lease.driver, offerChanged: decodedEvents.contains(.clipboardUpdate)
+        )
       }
     }
     return finalizeEventBatch(
@@ -349,6 +356,7 @@ extension SDL3WindowHost {
   // MARK: - Shutdown & Event Pump Lifetime Fencing
 
   package func close() {
+    var nativeDropBridge: (any NativeDropBridge)?
     var shouldWakeBlockedPump = false
     var immediateTeardown: TeardownResources?
     var windowIDToUnregister: UInt32 = 0
@@ -366,12 +374,15 @@ extension SDL3WindowHost {
       current.syntheticQueue.removeAll(keepingCapacity: false)
       current.translator.setTextInputActive(false)
       current.translator.resetDropBatch()
+      nativeDropBridge = current.nativeDropBridge
+      current.nativeDropBridge = nil
       if current.activeEventPumpCount > 0 {
         shouldWakeBlockedPump = true
       } else {
         immediateTeardown = Self.takeTeardownResources(from: &current)
       }
     }
+    nativeDropBridge?.close()
     if windowIDToUnregister != 0 {
       SDL3EventRouter.shared.unregister(windowID: windowIDToUnregister)
     }

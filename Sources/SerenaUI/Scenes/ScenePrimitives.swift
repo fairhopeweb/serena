@@ -73,6 +73,7 @@ public struct Window<Content: View>: PrimitiveScene, SceneLowerable {
       maxSize: context.maxSize,
       resizable: context.resolvedResizable,
       resizability: context.windowResizability ?? .automatic,
+      drawsWhileInactive: context.drawsWhileInactive,
       titlebarStyle: context.resolvedTitlebarStyle,
       decorations: context.decorations ?? true,
       transparent: context.transparent ?? false,
@@ -217,6 +218,7 @@ public struct WindowGroup<Content: View>: PrimitiveScene, SceneLowerable {
       maxSize: context.maxSize,
       resizable: context.resolvedResizable,
       resizability: context.windowResizability ?? .automatic,
+      drawsWhileInactive: context.drawsWhileInactive,
       titlebarStyle: context.resolvedTitlebarStyle,
       decorations: context.decorations ?? true,
       transparent: context.transparent ?? false,
@@ -293,6 +295,18 @@ internal struct DefaultSizeScene<Content: Scene>: PrimitiveScene, SceneLowerable
     var next = context
     next.defaultWidth = max(width, 1)
     next.defaultHeight = max(height, 1)
+    AppSceneCatalog.collect(content, into: &catalog, context: next)
+  }
+}
+
+internal struct InactivePointerScene<Content: Scene>: PrimitiveScene, SceneLowerable {
+  let content: Content
+  let enabled: Bool
+
+  @AppActor
+  package func collectScenes(into catalog: inout SceneCatalog, context: SceneEnvironmentContext) {
+    var next = context
+    next.drawsWhileInactive = enabled
     AppSceneCatalog.collect(content, into: &catalog, context: next)
   }
 }
@@ -432,6 +446,11 @@ extension Scene {
   /// Sets default logical window dimensions for all scenes in this subtree.
   public func defaultSize(width: Int, height: Int) -> some Scene {
     DefaultSizeScene(content: self, width: width, height: height)
+  }
+
+  /// Keeps receiving pointer motion over inactive windows on macOS.
+  public func drawsWhileInactive(_ enabled: Bool = true) -> some Scene {
+    InactivePointerScene(content: self, enabled: enabled)
   }
 
   /// Configures desktop window titlebar presentation style for scenes in this subtree.

@@ -203,7 +203,7 @@ struct ModalInteractionMachineTests {
       Issue.record("Expected accumulated magnification")
       return
     }
-    #expect(value.magnification == 1)
+    #expect(value.magnification == 0.9375)
     #expect(value.startLocation == SIMD2(3, 4))
     #expect(!next.hasRecognized && !next.isTerminal)
     let rotate = RotateGestureRecognizer(minimumAngleDelta: .radians(1))

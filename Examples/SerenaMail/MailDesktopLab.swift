@@ -77,9 +77,9 @@ struct MailDesktopLab: View {
     .padding(28)
     .frame(width: .percent(1), height: .percent(1))
     .id("desktop-lab").accessibilityLabel("Desktop lab")
-    .onFileDrop { paths in
+    .onFileDrop { drop in
       dropCount += 1
-      fileCount += paths.count
+      fileCount += drop.paths.count
     }
     .task(id: attempt) {
       guard let attempt else { return }

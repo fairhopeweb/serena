@@ -78,7 +78,7 @@ package protocol MacDisplayLinkHandle: AnyObject, Sendable {
 
 /// Platform-neutral handle owning a local macOS scroll-wheel monitor bound to an `NSWindow`.
 package protocol MacScrollMonitorHandle: AnyObject, Sendable {
-  func drainSamples(maxCount: Int) -> [MacScrollSample]
+  func drainSamples(maxCount: Int) -> [MacInputSample]
   func uninstall()
 }
 

@@ -25,11 +25,14 @@ package final class SDL3MacScrollBridge: Sendable {
   /// platforms or when `nsWindow` is null / invalid.
   static func install(
     nsWindow: NativeSurfaceHandle,
+    drawsWhileInactive: Bool = false,
     wakeShared: SDL3WakeHandle.SharedState
   ) -> SDL3MacScrollBridge? {
     #if os(macOS)
       guard !nsWindow.isNull,
-        let handle = MacScrollMonitor.install(window: nsWindow, wake: { wakeShared.wake() })
+        let handle = MacScrollMonitor.install(
+          window: nsWindow, drawsWhileInactive: drawsWhileInactive, wake: { wakeShared.wake() }
+        )
       else {
         return nil
       }
@@ -50,8 +53,12 @@ package final class SDL3MacScrollBridge: Sendable {
     var events: [HostEvent] = []
     events.reserveCapacity(samples.count)
     for sample in samples {
-      if let scroll = Self.translateSample(sample) {
-        events.append(.scroll(scroll))
+      switch sample {
+      case .scroll(let sample):
+        if let scroll = Self.translateSample(sample) { events.append(.scroll(scroll)) }
+      case .magnify(let event): events.append(.magnify(event))
+      case .modifiersChanged(let flags): events.append(.modifiersChanged(flags))
+      case .pointer(let event): events.append(.pointer(event))
       }
     }
     return events
@@ -74,7 +81,7 @@ package final class SDL3MacScrollBridge: Sendable {
   package static func translateSample(_ sample: MacScrollSample) -> ScrollEvent? {
     let rawX = sample.deltaX.isFinite ? sample.deltaX : 0.0
     let rawY = sample.deltaY.isFinite ? sample.deltaY : 0.0
-    let isPrecise = sample.hasPrecise != 0
+    let isPrecise = sample.isPrecise
     if !isPrecise {
       guard rawX != 0.0 || rawY != 0.0 else {
         return nil
@@ -88,6 +95,8 @@ package final class SDL3MacScrollBridge: Sendable {
         phase: .discrete,
         momentumPhase: .none,
         isPrecise: false,
+        isDirectionInvertedFromDevice: sample.isDirectionInvertedFromDevice,
+        velocity: sample.velocity * scale,
         hasNativePhases: false,
         modifiers: decodeModifiers(sample.modifiers),
         timestamp: sample.timestamp
@@ -130,6 +139,8 @@ package final class SDL3MacScrollBridge: Sendable {
       phase: mappedPhase,
       momentumPhase: mappedMomentum,
       isPrecise: true,
+      isDirectionInvertedFromDevice: sample.isDirectionInvertedFromDevice,
+      velocity: sample.velocity,
       hasNativePhases: hasNativePhases,
       modifiers: decodeModifiers(sample.modifiers),
       timestamp: sample.timestamp
@@ -157,6 +168,7 @@ package final class SDL3MacScrollBridge: Sendable {
     if (mask & (1 << 1)) != 0 { result.insert(.control) }
     if (mask & (1 << 2)) != 0 { result.insert(.alt) }
     if (mask & (1 << 3)) != 0 { result.insert(.meta) }
+    if (mask & (1 << 4)) != 0 { result.insert(.capsLock) }
     return result
   }
 }

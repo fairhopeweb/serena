@@ -35,6 +35,9 @@ internal final class CommitTableIndex {
   internal var orderedFocusRegistrations:
     [(nodeID: NodeID, registration: FocusBindingRegistration)] = []
   internal var previousFocusStoresByID: [ObjectIdentifier: any AnyFocusBindingStore] = [:]
+  internal var orderedWindowInputNodeIDs: [NodeID] = []
+  internal var hasHoverHandlers = false
+  internal var hasScrollHandlers = false
   internal var orderedSelectableTextNodeIDs: [NodeID] = []
   internal var orderedWindowDragRegionNodeIDs: [NodeID] = []
   internal var inlineLinkActionsBySemanticID: [SemanticNodeID: @AppActor () -> Void] = [:]
@@ -135,6 +138,9 @@ internal final class CommitTableIndex {
     actionsByNodeID.removeAll(keepingCapacity: true)
     focusRegistrationsByNodeID.removeAll(keepingCapacity: true)
     orderedFocusRegistrations.removeAll(keepingCapacity: true)
+    orderedWindowInputNodeIDs.removeAll(keepingCapacity: true)
+    hasHoverHandlers = false
+    hasScrollHandlers = false
     orderedSelectableTextNodeIDs.removeAll(keepingCapacity: true)
     orderedWindowDragRegionNodeIDs.removeAll(keepingCapacity: true)
     lifecycle.resetForCommit()
@@ -167,7 +173,7 @@ internal final class CommitTableIndex {
       }
     }
     if let action = node.action {
-      actionsByNodeID[id] = action
+      registerInput(action, id: id)
       if action.isTextSelectable && !action.disabled {
         orderedSelectableTextNodeIDs.append(id)
       }
@@ -227,7 +233,7 @@ internal final class CommitTableIndex {
     nativeSurfaceState: NativeSurfaceHostState,
     matchedEntries: inout [(nodeID: NodeID, spec: MatchedGeometrySpec)]
   ) {
-    for entry in tables.actions { actionsByNodeID[entry.nodeID] = entry.action }
+    for entry in tables.actions { registerInput(entry.action, id: entry.nodeID) }
     if !tables.selectableTextNodeIDs.isEmpty {
       orderedSelectableTextNodeIDs.append(contentsOf: tables.selectableTextNodeIDs)
     }

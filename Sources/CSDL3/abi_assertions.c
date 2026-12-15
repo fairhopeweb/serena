@@ -18,6 +18,9 @@ _Static_assert(offsetof(SerenaSDLMouseButtonEvent, x) == 28, "SDL_MouseButtonEve
 _Static_assert(offsetof(SerenaSDLMouseWheelEvent, x) == 24, "SDL_MouseWheelEvent.x offset");
 _Static_assert(offsetof(SerenaSDLMouseWheelEvent, direction) == 32, "SDL_MouseWheelEvent.direction offset");
 _Static_assert(offsetof(SerenaSDLMouseWheelEvent, mouse_x) == 36, "SDL_MouseWheelEvent.mouse_x offset");
+_Static_assert(sizeof(SerenaSDLPinchFingerEvent) == 24, "SDL_PinchFingerEvent size");
+_Static_assert(offsetof(SerenaSDLPinchFingerEvent, scale) == 16, "pinch scale offset");
+_Static_assert(offsetof(SerenaSDLPinchFingerEvent, windowID) == 20, "pinch windowID offset");
 _Static_assert(offsetof(SerenaSDLUserEvent, code) == 20, "SDL_UserEvent.code offset");
 _Static_assert(sizeof(SerenaSDLDropEvent) == 48, "SDL_DropEvent must be 48 bytes");
 _Static_assert(offsetof(SerenaSDLDropEvent, windowID) == 16, "SDL_DropEvent.windowID offset");

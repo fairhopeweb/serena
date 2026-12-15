@@ -31,19 +31,33 @@ extension TextSelectionCoordinator {
     nodeID: NodeID,
     at timestamp: Double,
     readOnly: Bool,
-    clipboard: (any ClipboardStore)?,
+    clipboard: any ClipboardStore,
+    serialize: (SelectedTextRange) -> ClipboardPayload,
+    writeClipboard: (ClipboardPayload) -> Void,
     navigation: TextNavigation,
     mutateTextEdit: (TextEditBinding, NodeID, Bool, (inout TextEdit) -> Void) -> Void,
     onEscape: () -> Void,
     onFallbackShortcut: (KeyEvent) -> Bool
   ) {
+    // A printable physical key reaches traps first. Only its native text commit inserts it.
+    guard !key.awaitsTextInput else { return }
     let binding = fieldBinding.editBinding
     let duration = Duration.seconds(timestamp)
     let mods = key.modifiers
-    if (mods.contains(.meta) || mods.contains(.control)) && !mods.contains(.alt) {
+    // A layout may deliver printable AltGr text with Control and Alt both set.
+    let altGr =
+      mods.contains([.control, .alt]) && !mods.contains(.meta)
+      && key.text?.isEmpty == false
+    if !altGr && (mods.contains(.meta) || mods.contains(.control)) {
+      if mods.contains(.alt) || mods.contains([.meta, .control])
+        || (mods.contains(.shift) && key.code != .z && key.code != .v)
+      {
+        _ = onFallbackShortcut(key)
+        return
+      }
       handleCommandShortcut(
         key, fieldBinding: fieldBinding, nodeID: nodeID, at: duration, readOnly: readOnly,
-        clipboard: clipboard,
+        clipboard: clipboard, serialize: serialize, writeClipboard: writeClipboard,
         mutateTextEdit: mutateTextEdit, onFallbackShortcut: onFallbackShortcut
       )
       return
@@ -51,7 +65,7 @@ extension TextSelectionCoordinator {
     applyNonCommandTextFieldKey(
       key, fieldBinding: fieldBinding, binding: binding, nodeID: nodeID, at: duration,
       readOnly: readOnly, navigation: navigation,
-      mutateTextEdit: mutateTextEdit, onEscape: onEscape
+      mutateTextEdit: mutateTextEdit, onEscape: onEscape, onFallbackShortcut: onFallbackShortcut
     )
   }
 
@@ -64,11 +78,12 @@ extension TextSelectionCoordinator {
     readOnly: Bool,
     navigation: TextNavigation,
     mutateTextEdit: (TextEditBinding, NodeID, Bool, (inout TextEdit) -> Void) -> Void,
-    onEscape: () -> Void
+    onEscape: () -> Void,
+    onFallbackShortcut: (KeyEvent) -> Bool
   ) {
     let mods = key.modifiers
     switch key.code {
-    case .enter:
+    case .enter, .numpadEnter:
       if fieldBinding.isMultiline {
         guard !readOnly else { return }
         mutateTextEdit(binding, nodeID, true) { $0.apply(.insertText("\n"), timestamp: duration) }
@@ -93,7 +108,11 @@ extension TextSelectionCoordinator {
         onEscape()
       }
     default:
-      guard !readOnly, let inserted = Self.printableText(for: key) else { return }
+      guard let inserted = Self.printableText(for: key) else {
+        _ = onFallbackShortcut(key)
+        return
+      }
+      guard !readOnly else { return }
       mutateTextEdit(binding, nodeID, true) {
         $0.apply(.insertText(inserted), timestamp: duration)
       }
@@ -106,7 +125,9 @@ extension TextSelectionCoordinator {
     nodeID: NodeID,
     at duration: Duration,
     readOnly: Bool,
-    clipboard: (any ClipboardStore)?,
+    clipboard: any ClipboardStore,
+    serialize: (SelectedTextRange) -> ClipboardPayload,
+    writeClipboard: (ClipboardPayload) -> Void,
     mutateTextEdit: (TextEditBinding, NodeID, Bool, (inout TextEdit) -> Void) -> Void,
     onFallbackShortcut: (KeyEvent) -> Bool
   ) {
@@ -125,23 +146,22 @@ extension TextSelectionCoordinator {
     case .a:
       guard !shift && !key.isRepeat else { return }
       mutateTextEdit(binding, nodeID, true) { $0.apply(.selectAll, timestamp: duration) }
-    case .c:
-      guard !isSecure && !shift && !key.isRepeat, let clipboard else { return }
-      guard !binding.controller.edit.isComposing else { return }
-      let selected = Self.nonEmptySelectedText(for: binding)
-      if !selected.isEmpty { clipboard.write(.plainText(selected)) }
-    case .x:
-      guard !isSecure && !readOnly && !shift && !key.isRepeat, let clipboard else { return }
-      guard !binding.controller.edit.isComposing else { return }
+    case .c, .x:
+      guard !isSecure, !shift, !key.isRepeat, !binding.controller.edit.isComposing,
+        key.code == .c || !readOnly
+      else { return }
       let selected = Self.nonEmptySelectedText(for: binding)
       guard !selected.isEmpty else { return }
-      clipboard.write(.plainText(selected))
+      let segments = binding.controller.edit.selections.filter { !$0.isCollapsed }
+        .map { (nodeID, $0.range) }
+      writeClipboard(serialize(.init(text: selected, segments: segments)))
+      guard key.code == .x else { return }
       mutateTextEdit(binding, nodeID, true) { edit in
         edit.breakUndoGroup()
         edit.apply(.insertText(""), timestamp: duration)
       }
     case .v:
-      guard !readOnly, let clipboard, let rawPasted = clipboard.read()?.plainText,
+      guard !readOnly, let rawPasted = clipboard.read().plainText,
         !rawPasted.isEmpty
       else { return }
       let pasted = fieldBinding.isMultiline ? rawPasted : Self.sanitizeSingleLinePaste(rawPasted)
@@ -210,16 +230,7 @@ extension TextSelectionCoordinator {
     {
       return nil
     }
-    if key.code == .space { return " " }
-    let raw = key.code.rawValue
-    if raw <= KeyCode.z.rawValue {
-      let base: UInt32 = key.modifiers.contains(.shift) ? 65 : 97
-      if let scalar = UnicodeScalar(base + UInt32(raw)) { return String(scalar) }
-    }
-    if raw >= KeyCode.digit0.rawValue && raw <= KeyCode.digit9.rawValue {
-      let digit = UInt32(raw - KeyCode.digit0.rawValue)
-      if let scalar = UnicodeScalar(48 + digit) { return String(scalar) }
-    }
-    return nil
+    guard let base = key.unshiftedCharacter else { return nil }
+    return key.modifiers.contains(.shift) ? base.uppercased() : base
   }
 }

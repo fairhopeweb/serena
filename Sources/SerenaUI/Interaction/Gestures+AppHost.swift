@@ -69,6 +69,7 @@ package final class ActionInteractionExtras {
   package var cursorStyle: CursorStyle?
   internal var onScrollSwipe: (@AppActor (ScrollEvent, LayoutRect) -> Bool)?
   internal var onSwipePointer: (@AppActor (PointerEvent, LayoutRect) -> Bool)?
+  internal var inputHandlers = InputHandlers()
   internal var onSelect: (@AppActor () -> Void)?
 
   package init(
@@ -111,6 +112,7 @@ package final class ActionInteractionExtras {
       onScrollSwipe: onScrollSwipe,
       onSwipePointer: onSwipePointer
     )
+    clone.inputHandlers = inputHandlers
     clone.onSelect = onSelect
     return clone
   }
@@ -192,6 +194,7 @@ internal final class GestureHostState {
   internal var lastPointerPosition: SIMD2<Float> = .zero
   internal var suppressChildPress = false
 
+  internal var consumesNextTextCommit = false
   internal var orderedKeyboardShortcuts: [(nodeID: NodeID, shortcut: KeyboardShortcut)] = []
   internal var shortcutActionByNodeID: [NodeID: @AppActor () -> Void] = [:]
 
@@ -332,11 +335,10 @@ extension SerenaAppHost {
   }
 
   internal func handleMagnifyEvent(_ magnify: MagnifyEvent, at timestamp: Double) async {
-    let phase: GestureInputPhase = abs(magnify.delta) <= 1e-6 ? .ended : .changed
     await dispatchMagnify(
       delta: magnify.delta,
       at: magnify.position,
-      phase: phase,
+      phase: magnify.phase,
       timestamp: timestamp
     )
   }

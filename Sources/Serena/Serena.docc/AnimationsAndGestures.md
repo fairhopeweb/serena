@@ -80,6 +80,21 @@ Attach ``TapGesture``, ``LongPressGesture``, ``DragGesture``, ``MagnifyGesture``
 
 ``DragGesture`` tracks pointer velocity internally via `VelocityTracker` (least-squares velocity estimation over recent pointer samples) so flicks hand off continuous momentum into spring settle targets without velocity discontinuities:
 
+Use `.onWindowKeyDown(priority: .intercept)` for a window command that takes precedence over
+the focused control. Use `.fallback` to handle an unclaimed key. `KeyEvent.unshiftedCharacter`
+identifies the layout-specific key. Read `@Environment(\.heldModifiers)` or attach
+`.onModifiersChange` for held-key hints. The window clears its modifiers on focus loss.
+
+`.onWindowPointerDown` can consume an outside click or pass it through. With
+`.onContinuousHover(coordinateSpace:)`, a pointer resting over scrolling content gets updated
+local or named coordinates as the content moves. The callback receives `.ended` on exit.
+Set `.drawsWhileInactive()` on a scene to track movement while the window is inactive.
+
+`.onScrollEvent` can consume a sample, pass it through to scrolling or return `.latchToSelf`
+to keep a gesture and its momentum on one handler. Trackpad velocity and device direction are
+available on the event. Pinch magnification multiplies successive scale factors. A sample with
+zero delta keeps the gesture alive until an explicit end or cancellation.
+
 ```swift
 RoundedRectangle(cornerRadius: 12)
   .fill(theme.palette.surfaceElevated)

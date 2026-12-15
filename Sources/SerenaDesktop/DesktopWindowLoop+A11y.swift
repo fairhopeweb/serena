@@ -409,6 +409,8 @@ extension DesktopWindowLoop {
             phase: next.phase,
             momentumPhase: next.momentumPhase,
             isPrecise: next.isPrecise,
+            isDirectionInvertedFromDevice: next.isDirectionInvertedFromDevice,
+            velocity: next.velocity,
             hasNativePhases: next.hasNativePhases,
             modifiers: next.modifiers,
             timestamp: next.timestamp
@@ -435,6 +437,7 @@ extension DesktopWindowLoop {
       && previous.modifiers == next.modifiers && previous.phase == next.phase
       && previous.momentumPhase == next.momentumPhase
       && previous.isPrecise == next.isPrecise
+      && previous.isDirectionInvertedFromDevice == next.isDirectionInvertedFromDevice
       && previous.hasNativePhases == next.hasNativePhases
   }
 

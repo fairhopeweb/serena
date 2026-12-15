@@ -118,11 +118,27 @@ Pair controls with `Text` (supporting rich `Text(spans:)`, `AttributedString`, a
 
 See <doc:AssetsFontsAndSymbols> for bundle packaging, custom fonts, and `SymbolPack` authoring.
 
-Use `.onFileDrop { paths in ... }` to receive file paths dropped anywhere in the window.
-Registration follows the mounted view: only visible, enabled receivers in the active modal
-scope participate. Each receiver runs once per drop. This isn't a pointer hit test, and
-text-only drops don't invoke the handler. Treat the paths as untrusted. Mail's `--desktop-lab`
-window demonstrates receipt without opening files.
+### Clipboard and desktop file drops
+
+Read the window clipboard through `@Environment(\.clipboard)`. Use `read()` for the cached
+representations and `await clipboard.readFresh()` when pasting a large image. The payload can
+carry plain text, HTML, RTF, RTFD, PNG, JPEG, GIF and URI lists together. Observe `changeCount`
+when deciding whether to refresh. Use `.onCopySelection` to serialize UTF-8 ranges for copy
+and cut. Returning `nil` uses the default plain text.
+
+```swift
+Text("Drop a screenshot")
+  .onFileDrop(of: [.image], isTargeted: $hovering) { drop in
+    importScreenshot(drop)
+  }
+```
+
+Serena hit-tests the drop point against the displayed scene. The nearest matching target on
+the topmost hit's ancestor chain receives the event. The target binding clears on leave,
+cancellation or delivery. Only visible, enabled receivers in the active modal scope participate.
+Validate `drop.paths` and pasteboard data before use. Mail's `--desktop-lab` demonstrates
+receipt without opening files. Use `.osDraggable(.files(paths))` to offer local files to
+the operating system or `.draggable` for typed drags within your app.
 
 ## Analytic shapes, Path, and immediate-mode Canvas
 

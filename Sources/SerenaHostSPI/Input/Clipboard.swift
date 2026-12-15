@@ -5,6 +5,13 @@ public enum ClipboardMIME: Sendable, Equatable, Hashable, CustomStringConvertibl
   case plainText
   case html
   case png
+  case rtf
+  case rtfd
+  case jpeg
+  case gif
+  case tiff
+  case heic
+  case webP
   case uriList
   case custom(String)
 
@@ -15,6 +22,13 @@ public enum ClipboardMIME: Sendable, Equatable, Hashable, CustomStringConvertibl
       return "text/plain;charset=utf-8"
     case .html:
       return "text/html;charset=utf-8"
+    case .rtf: return "text/rtf"
+    case .rtfd: return "application/rtfd"
+    case .jpeg: return "image/jpeg"
+    case .gif: return "image/gif"
+    case .tiff: return "image/tiff"
+    case .heic: return "image/heic"
+    case .webP: return "image/webp"
     case .png:
       return "image/png"
     case .uriList:
@@ -30,11 +44,18 @@ public enum ClipboardMIME: Sendable, Equatable, Hashable, CustomStringConvertibl
 
   /// Parses a MIME string into a canonical `ClipboardMIME` representation.
   public init(mimeString: String) {
-    switch mimeString {
-    case "text/plain", "text/plain;charset=utf-8":
+    switch mimeString.lowercased() {
+    case "text/plain", "text/plain;charset=utf-8", "text/plain; charset=utf-8", "utf8_string":
       self = .plainText
-    case "text/html", "text/html;charset=utf-8":
+    case "text/html", "text/html;charset=utf-8", "text/html; charset=utf-8":
       self = .html
+    case "text/rtf", "application/rtf": self = .rtf
+    case "application/rtfd": self = .rtfd
+    case "image/jpeg": self = .jpeg
+    case "image/gif": self = .gif
+    case "image/tiff": self = .tiff
+    case "image/heic": self = .heic
+    case "image/webp": self = .webP
     case "image/png":
       self = .png
     case "text/uri-list":
@@ -46,7 +67,7 @@ public enum ClipboardMIME: Sendable, Equatable, Hashable, CustomStringConvertibl
 }
 
 /// Multi-MIME clipboard payload supporting rich representations and password-manager concealment.
-public struct ClipboardPayload: Sendable, Equatable {
+public struct ClipboardPayload: Sendable, Hashable {
   public var representations: [ClipboardMIME: [UInt8]]
   /// Asks clipboard history managers to omit sensitive contents such as passwords.
   public var isConcealed: Bool
@@ -127,21 +148,26 @@ public struct ClipboardPayload: Sendable, Equatable {
 
 /// Cross-platform clipboard abstraction implemented by headless and native host backends.
 public protocol ClipboardStore: Sendable {
-  func read() -> ClipboardPayload?
+  var changeCount: UInt64 { get }
+  /// Cached representations. Native stores may defer images until `readFresh()`.
+  func read() -> ClipboardPayload
+  func readFresh() async -> ClipboardPayload
   func write(_ payload: ClipboardPayload)
   func availableTypes() -> [ClipboardMIME]
   func clear()
 }
 
 extension ClipboardStore {
+  public func readFresh() async -> ClipboardPayload { read() }
+
   /// Reads raw bytes for a specific MIME representation, if present.
   public func read(mime: ClipboardMIME) -> [UInt8]? {
-    read()?.data(for: mime)
+    read().data(for: mime)
   }
 
   /// Reads the UTF-8 plain text representation from the clipboard, if present.
   public func readPlainText() -> String? {
-    read()?.plainText
+    read().plainText
   }
 
   /// Writes a single UTF-8 plain text representation to the clipboard.
@@ -168,8 +194,8 @@ package final class MemoryClipboard: ClipboardStore, Sendable {
     storage.withLock { $0.changeCount }
   }
 
-  package func read() -> ClipboardPayload? {
-    storage.withLock { $0.payload }
+  package func read() -> ClipboardPayload {
+    storage.withLock { $0.payload ?? ClipboardPayload() }
   }
 
   package func write(_ payload: ClipboardPayload) {
@@ -189,4 +215,23 @@ package final class MemoryClipboard: ClipboardStore, Sendable {
       state.changeCount &+= 1
     }
   }
+}
+
+/// A lightweight refresh may advertise data that hasn't been materialized yet.
+package struct ClipboardSnapshot: Sendable, Equatable {
+  package var payload: ClipboardPayload
+  package var types: [ClipboardMIME]
+  package var revision: Int?
+
+  package init(payload: ClipboardPayload, types: [ClipboardMIME]? = nil, revision: Int? = nil) {
+    self.payload = payload
+    self.types = types ?? payload.availableTypes
+    self.revision = revision
+  }
+}
+
+/// Called exclusively by the platform event pump. A nil snapshot means unchanged.
+package protocol NativeClipboardDriver: Sendable {
+  func snapshot(after revision: Int?, includeData: Bool) -> ClipboardSnapshot?
+  func write(_ payload: ClipboardPayload) -> Int?
 }

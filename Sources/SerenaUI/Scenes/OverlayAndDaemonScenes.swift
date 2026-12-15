@@ -127,6 +127,7 @@ public struct OverlayPanel<Content: View>: PrimitiveScene, SceneLowerable {
       maxSize: context.maxSize,
       resizable: false,
       resizability: context.windowResizability ?? .contentSize,
+      drawsWhileInactive: context.drawsWhileInactive,
       titlebarStyle: .hiddenTitleBar,
       decorations: false,
       transparent: context.transparent ?? transparent,

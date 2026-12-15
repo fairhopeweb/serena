@@ -77,7 +77,10 @@ struct SDL3ResizeAndDropTests {
       ).events.isEmpty
     )
     #expect(
-      translator.translateSynthetic(.dropPosition(windowID: 3, x: 150.5, y: 275.25)).events.isEmpty
+      translator.translateSynthetic(.dropPosition(windowID: 3, x: 150.5, y: 275.25)).events == [
+        .fileDragHover(
+          .init(position: SIMD2(150.5, 275.25), kinds: [.file, .text, .image, .video]))
+      ]
     )
     let flushed = translator.translateSynthetic(.dropComplete(windowID: 3))
     #expect(
@@ -95,7 +98,9 @@ struct SDL3ResizeAndDropTests {
     // Real SDL3 order: DROP_POSITION precedes DROP_FILE(x: 0, y: 0); position must be preserved.
     #expect(translator.translateSynthetic(.dropBegin(windowID: 3)).events.isEmpty)
     #expect(
-      translator.translateSynthetic(.dropPosition(windowID: 3, x: 42.0, y: 84.0)).events.isEmpty
+      translator.translateSynthetic(.dropPosition(windowID: 3, x: 42.0, y: 84.0)).events == [
+        .fileDragHover(.init(position: SIMD2(42.0, 84.0), kinds: [.file, .text, .image, .video]))
+      ]
     )
     #expect(
       translator.translateSynthetic(
@@ -114,9 +119,11 @@ struct SDL3ResizeAndDropTests {
     // Drag-leave cancel (DROP_BEGIN -> DROP_POSITION -> DROP_COMPLETE with no files/text).
     #expect(translator.translateSynthetic(.dropBegin(windowID: 3)).events.isEmpty)
     #expect(
-      translator.translateSynthetic(.dropPosition(windowID: 3, x: 10.0, y: 10.0)).events.isEmpty
+      translator.translateSynthetic(.dropPosition(windowID: 3, x: 10.0, y: 10.0)).events == [
+        .fileDragHover(.init(position: SIMD2(10.0, 10.0), kinds: [.file, .text, .image, .video]))
+      ]
     )
-    #expect(translator.translateSynthetic(.dropComplete(windowID: 3)).events.isEmpty)
+    #expect(translator.translateSynthetic(.dropComplete(windowID: 3)).events == [.fileDragLeave])
   }
 
   @Test("Standalone DROP_FILE and DROP_TEXT emit immediately without enclosing DROP_BEGIN")

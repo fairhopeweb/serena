@@ -56,6 +56,10 @@ public struct PointerEvent: BitwiseCopyable, Sendable, Equatable, Hashable {
 /// Keyboard press or release event carrying optional committed text.
 public struct KeyEvent: Sendable, Equatable, Hashable {
   public var code: KeyCode
+  /// Base character supplied by the active keyboard layout, independent of modifiers.
+  public var unshiftedCharacter: String?
+  /// A native text event owns insertion. This physical event is for routing only.
+  package var awaitsTextInput = false
   public var text: String?
   public var modifiers: KeyModifiers
   public var isRepeat: Bool
@@ -64,6 +68,7 @@ public struct KeyEvent: Sendable, Equatable, Hashable {
 
   public init(
     code: KeyCode,
+    unshiftedCharacter: String? = nil,
     text: String? = nil,
     modifiers: KeyModifiers = [],
     isRepeat: Bool = false,
@@ -71,6 +76,7 @@ public struct KeyEvent: Sendable, Equatable, Hashable {
     timestamp: Double = 0.0
   ) {
     self.code = code
+    self.unshiftedCharacter = unshiftedCharacter ?? code.character
     self.text = text
     self.modifiers = modifiers
     self.isRepeat = isRepeat
@@ -119,6 +125,9 @@ public struct ScrollEvent: BitwiseCopyable, Sendable, Equatable, Hashable {
   public var phase: ScrollInputPhase
   public var momentumPhase: ScrollMomentumPhase
   public var isPrecise: Bool
+  public var isDirectionInvertedFromDevice: Bool
+  /// Instantaneous velocity in logical points per second.
+  public var velocity: SIMD2<Float>
   public var hasNativePhases: Bool
   public var modifiers: KeyModifiers
   public var timestamp: Double
@@ -130,6 +139,8 @@ public struct ScrollEvent: BitwiseCopyable, Sendable, Equatable, Hashable {
     phase: ScrollInputPhase = .changed,
     momentumPhase: ScrollMomentumPhase = .none,
     isPrecise: Bool = true,
+    isDirectionInvertedFromDevice: Bool = false,
+    velocity: SIMD2<Float> = .zero,
     hasNativePhases: Bool = false,
     modifiers: KeyModifiers = [],
     timestamp: Double = 0.0
@@ -145,6 +156,9 @@ public struct ScrollEvent: BitwiseCopyable, Sendable, Equatable, Hashable {
     self.phase = phase
     self.momentumPhase = momentumPhase
     self.isPrecise = isPrecise
+    self.isDirectionInvertedFromDevice = isDirectionInvertedFromDevice
+    self.velocity = SIMD2(
+      velocity.x.isFinite ? velocity.x : 0, velocity.y.isFinite ? velocity.y : 0)
     self.hasNativePhases = hasNativePhases
     self.modifiers = modifiers
     self.timestamp = timestamp.isFinite ? timestamp : 0.0
@@ -170,15 +184,18 @@ public enum HostTheme: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, Ca
 /// OS file or text drag-and-drop payload delivered in logical window coordinates.
 public struct FileDropEvent: Sendable, Equatable, Hashable {
   public var paths: [String]
+  public var payload: ClipboardPayload
   public var text: String?
   public var position: SIMD2<Float>
 
   public init(
     paths: [String] = [],
+    payload: ClipboardPayload = .init(),
     text: String? = nil,
     position: SIMD2<Float> = .zero
   ) {
     self.paths = paths
+    self.payload = payload
     self.text = text
     self.position = SIMD2(
       position.x.isFinite ? position.x : 0.0,
@@ -191,10 +208,14 @@ public struct FileDropEvent: Sendable, Equatable, Hashable {
 @frozen
 public struct MagnifyEvent: BitwiseCopyable, Sendable, Equatable, Hashable {
   public var delta: Float
+  public var phase: GestureInputPhase
   public var position: SIMD2<Float>
 
   @inlinable
-  public init(delta: Float, position: SIMD2<Float> = .zero) {
+  public init(
+    delta: Float, position: SIMD2<Float> = .zero, phase: GestureInputPhase = .changed
+  ) {
+    self.phase = phase
     self.delta = delta.isFinite ? delta : 0.0
     self.position = SIMD2(
       position.x.isFinite ? position.x : 0.0,
@@ -207,6 +228,7 @@ public struct MagnifyEvent: BitwiseCopyable, Sendable, Equatable, Hashable {
 public enum HostEvent: Sendable, Equatable, Hashable {
   case pointer(PointerEvent)
   case key(KeyEvent)
+  case modifiersChanged(KeyModifiers)
   case scroll(ScrollEvent)
   case ime(IMEHostEvent)
   case resize(width: Float, height: Float)
@@ -214,6 +236,8 @@ public enum HostEvent: Sendable, Equatable, Hashable {
   case focusChange(Bool)
   case closeRequested
   case themeChange(HostTheme)
+  case fileDragHover(FileDragEvent)
+  case fileDragLeave
   case fileDrop(FileDropEvent)
   case magnify(MagnifyEvent)
   case safeAreaChange(EdgeInsets)
@@ -232,6 +256,7 @@ package struct WindowConfig: Sendable, Equatable, Hashable {
   package var resizable: Bool
   package var transparent: Bool
   package var decorations: Bool
+  package var drawsWhileInactive: Bool
   package var titlebarStyle: TitlebarStyle
   package var scaleFactor: Float
   package var visible: Bool
@@ -245,6 +270,7 @@ package struct WindowConfig: Sendable, Equatable, Hashable {
     resizable: Bool = true,
     transparent: Bool = false,
     decorations: Bool = true,
+    drawsWhileInactive: Bool = false,
     titlebarStyle: TitlebarStyle = .standard,
     scaleFactor: Float = 1.0,
     visible: Bool = true
@@ -277,6 +303,7 @@ package struct WindowConfig: Sendable, Equatable, Hashable {
     self.resizable = resizable
     self.transparent = transparent
     self.decorations = decorations
+    self.drawsWhileInactive = drawsWhileInactive
     self.titlebarStyle = titlebarStyle
     self.scaleFactor = Self.sanitizeScale(scaleFactor)
     self.visible = visible

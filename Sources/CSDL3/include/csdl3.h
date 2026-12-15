@@ -70,6 +70,9 @@ enum {
   SERENA_SDL_EVENT_FINGER_DOWN = 0x700u,
   SERENA_SDL_EVENT_FINGER_UP = 0x701u,
   SERENA_SDL_EVENT_FINGER_CANCELED = 0x703u,
+  SERENA_SDL_EVENT_PINCH_BEGIN = 0x710u,
+  SERENA_SDL_EVENT_PINCH_UPDATE = 0x711u,
+  SERENA_SDL_EVENT_PINCH_END = 0x712u,
   SERENA_SDL_EVENT_CLIPBOARD_UPDATE = 0x900u,
   SERENA_SDL_EVENT_DROP_FILE = 0x1000u,
   SERENA_SDL_EVENT_DROP_TEXT = 0x1001u,
@@ -204,6 +207,14 @@ typedef struct SerenaSDLMouseButtonEvent {
   float y;
 } SerenaSDLMouseButtonEvent;
 
+typedef struct SerenaSDLPinchFingerEvent {
+  uint32_t type;
+  uint32_t reserved;
+  uint64_t timestamp;
+  float scale;
+  uint32_t windowID;
+} SerenaSDLPinchFingerEvent;
+
 typedef struct SerenaSDLMouseWheelEvent {
   uint32_t type;
   uint32_t reserved;
@@ -265,6 +276,7 @@ typedef union SerenaSDLEvent {
   SerenaSDLMouseMotionEvent motion;
   SerenaSDLMouseButtonEvent button;
   SerenaSDLMouseWheelEvent wheel;
+  SerenaSDLPinchFingerEvent pinch;
   SerenaSDLTouchFingerEvent tfinger;
   SerenaSDLDropEvent drop;
   SerenaSDLUserEvent user;
@@ -277,7 +289,12 @@ typedef void (*SerenaSDLProcQuit)(void);
 typedef int32_t (*SerenaSDLProcGetVersion)(void);
 typedef const char *(*SerenaSDLProcGetError)(void);
 typedef const char *(*SerenaSDLProcGetCurrentVideoDriver)(void);
-typedef bool (*SerenaSDLProcSetHint)(const char *name, const char *value);
+enum {
+  SERENA_SDL_HINT_NORMAL = 1u,
+  SERENA_SDL_HINT_OVERRIDE = 2u
+};
+typedef bool (*SerenaSDLProcSetHintWithPriority)(
+    const char *name, const char *value, uint32_t priority);
 typedef void *(*SerenaSDLProcCreateWindow)(
     const char *title,
     int32_t w,
@@ -313,6 +330,15 @@ typedef bool (*SerenaSDLProcSetTextInputArea)(
     const SerenaSDLRect *rect,
     int32_t cursor);
 typedef char *(*SerenaSDLProcGetClipboardText)(void);
+typedef const void *(*SerenaSDLClipboardDataCallback)(void *, const char *, size_t *);
+typedef void (*SerenaSDLClipboardCleanupCallback)(void *);
+typedef bool (*SerenaSDLProcSetClipboardData)(SerenaSDLClipboardDataCallback,
+                                              SerenaSDLClipboardCleanupCallback,
+                                              void *, const char *const *, size_t);
+typedef void *(*SerenaSDLProcGetClipboardData)(const char *, size_t *);
+typedef bool (*SerenaSDLProcHasClipboardData)(const char *);
+typedef char **(*SerenaSDLProcGetClipboardMimeTypes)(size_t *);
+typedef bool (*SerenaSDLProcClearClipboardData)(void);
 typedef bool (*SerenaSDLProcSetClipboardText)(const char *text);
 typedef void (*SerenaSDLProcFree)(void *mem);
 typedef void *(*SerenaSDLProcCreateSystemCursor)(int32_t id);

@@ -427,7 +427,7 @@ extension ContextMenuModifierView {
       state.highlightedIndex =
         state.highlightedIndex.map { ($0 - 1 + count) % count } ?? (count - 1)
       return true
-    case .enter, .space:
+    case .enter, .numpadEnter, .space:
       guard !key.isRepeat, let idx = state.highlightedIndex, idx >= 0 && idx < itemActions.count
       else { return false }
       itemActions[idx]()

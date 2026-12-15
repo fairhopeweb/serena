@@ -76,13 +76,19 @@ extension SerenaAppHost {
 
   /// One drain preserves transitions that happen between two displayed frames. The same
   /// path handles headless input and the desktop render worker's final settling tick.
-  internal func deliverScrollUpdates(afterCommit: Bool = false) async {
+  internal func deliverScrollUpdates(
+    afterCommit: Bool = false, presented: Bool = false
+  ) async {
     let bucket = subtreeCache.scrollHost
     let pipeline = session.pipeline
     if !afterCommit || (bucket.scrollRegistrations.isEmpty && !geometry.hasScrollAncestors) {
       guard await pipeline.hasPendingScrollUpdates else { return }
     }
-    let events = await pipeline.drainScrollPhaseChanges()
+    let observesHover = tables.hasHoverHandlers && pointerArena.lastPointerPosition != nil
+    let events = await pipeline.drainScrollPhaseChanges(
+      keepGeometryPending: observesHover && !presented
+    )
+    if observesHover && presented { await refreshHoverAfterScroll() }
     for event in events {
       bucket.scrollRegistrations[event.nodeID]?.phaseChange?(event.from, event.to)
     }

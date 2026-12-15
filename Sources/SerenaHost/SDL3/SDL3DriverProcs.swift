@@ -149,7 +149,7 @@ internal struct SDL3NativeProcs: Sendable {
   let getVersion: SerenaSDLProcGetVersion
   let getError: SerenaSDLProcGetError
   let getCurrentVideoDriver: SerenaSDLProcGetCurrentVideoDriver
-  let setHint: SerenaSDLProcSetHint
+  let setHintWithPriority: SerenaSDLProcSetHintWithPriority
   let createWindow: SerenaSDLProcCreateWindow
   let destroyWindow: SerenaSDLProcDestroyWindow
   let getWindowID: SerenaSDLProcGetWindowID
@@ -172,6 +172,11 @@ internal struct SDL3NativeProcs: Sendable {
   let stopTextInput: SerenaSDLProcStopTextInput
   let setTextInputArea: SerenaSDLProcSetTextInputArea
   let getClipboardText: SerenaSDLProcGetClipboardText
+  let getClipboardData: SerenaSDLProcGetClipboardData
+  let setClipboardData: SerenaSDLProcSetClipboardData
+  let hasClipboardData: SerenaSDLProcHasClipboardData
+  let getClipboardMimeTypes: SerenaSDLProcGetClipboardMimeTypes
+  let clearClipboardData: SerenaSDLProcClearClipboardData
   let setClipboardText: SerenaSDLProcSetClipboardText
   let free: SerenaSDLProcFree
   let createSystemCursor: SerenaSDLProcCreateSystemCursor
@@ -203,7 +208,7 @@ internal struct SDL3NativeProcs: Sendable {
       getVersion: core.getVersion,
       getError: core.getError,
       getCurrentVideoDriver: core.getCurrentVideoDriver,
-      setHint: core.setHint,
+      setHintWithPriority: core.setHintWithPriority,
       createWindow: window.createWindow,
       destroyWindow: window.destroyWindow,
       getWindowID: window.getWindowID,
@@ -226,6 +231,11 @@ internal struct SDL3NativeProcs: Sendable {
       stopTextInput: io.stopTextInput,
       setTextInputArea: io.setTextInputArea,
       getClipboardText: io.getClipboardText,
+      getClipboardData: io.getClipboardData,
+      setClipboardData: io.setClipboardData,
+      hasClipboardData: io.hasClipboardData,
+      getClipboardMimeTypes: io.getClipboardMimeTypes,
+      clearClipboardData: io.clearClipboardData,
       setClipboardText: io.setClipboardText,
       free: io.free,
       createSystemCursor: io.createSystemCursor,
@@ -268,7 +278,7 @@ private struct SDL3CoreProcs: Sendable {
   let getVersion: SerenaSDLProcGetVersion
   let getError: SerenaSDLProcGetError
   let getCurrentVideoDriver: SerenaSDLProcGetCurrentVideoDriver
-  let setHint: SerenaSDLProcSetHint
+  let setHintWithPriority: SerenaSDLProcSetHintWithPriority
 }
 
 @safe
@@ -299,6 +309,11 @@ private struct SDL3EventAndIOProcs: Sendable {
   let stopTextInput: SerenaSDLProcStopTextInput
   let setTextInputArea: SerenaSDLProcSetTextInputArea
   let getClipboardText: SerenaSDLProcGetClipboardText
+  let getClipboardData: SerenaSDLProcGetClipboardData
+  let setClipboardData: SerenaSDLProcSetClipboardData
+  let hasClipboardData: SerenaSDLProcHasClipboardData
+  let getClipboardMimeTypes: SerenaSDLProcGetClipboardMimeTypes
+  let clearClipboardData: SerenaSDLProcClearClipboardData
   let setClipboardText: SerenaSDLProcSetClipboardText
   let free: SerenaSDLProcFree
   let createSystemCursor: SerenaSDLProcCreateSystemCursor
@@ -316,7 +331,7 @@ extension SDL3NativeProcs {
       getVersion: requireSym(box, "SDL_GetVersion"),
       getError: requireSym(box, "SDL_GetError"),
       getCurrentVideoDriver: requireSym(box, "SDL_GetCurrentVideoDriver"),
-      setHint: requireSym(box, "SDL_SetHint")
+      setHintWithPriority: requireSym(box, "SDL_SetHintWithPriority")
     )
   }
 
@@ -353,6 +368,11 @@ extension SDL3NativeProcs {
       stopTextInput: requireSym(box, "SDL_StopTextInput"),
       setTextInputArea: requireSym(box, "SDL_SetTextInputArea"),
       getClipboardText: requireSym(box, "SDL_GetClipboardText"),
+      getClipboardData: requireSym(box, "SDL_GetClipboardData"),
+      setClipboardData: requireSym(box, "SDL_SetClipboardData"),
+      hasClipboardData: requireSym(box, "SDL_HasClipboardData"),
+      getClipboardMimeTypes: requireSym(box, "SDL_GetClipboardMimeTypes"),
+      clearClipboardData: requireSym(box, "SDL_ClearClipboardData"),
       setClipboardText: requireSym(box, "SDL_SetClipboardText"),
       free: requireSym(box, "SDL_free"),
       createSystemCursor: requireSym(box, "SDL_CreateSystemCursor"),

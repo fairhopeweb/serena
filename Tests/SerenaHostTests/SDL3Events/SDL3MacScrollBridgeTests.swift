@@ -22,7 +22,7 @@ struct SDL3MacScrollBridgeTests {
           deltaY: 0.0,
           phase: 1,
           momentumPhase: 0,
-          hasPrecise: 1,
+          isPrecise: true,
           modifiers: 0,
           timestamp: 10.5
         )
@@ -46,7 +46,7 @@ struct SDL3MacScrollBridgeTests {
           deltaY: 12.25,
           phase: 2,
           momentumPhase: 0,
-          hasPrecise: 1,
+          isPrecise: true,
           timestamp: 10.51
         )
       )
@@ -66,7 +66,7 @@ struct SDL3MacScrollBridgeTests {
           deltaY: 18.75,
           phase: 3,
           momentumPhase: 0,
-          hasPrecise: 1,
+          isPrecise: true,
           timestamp: 10.52
         )
       )
@@ -84,7 +84,7 @@ struct SDL3MacScrollBridgeTests {
       SDL3MacScrollBridge.translateSample(
         MacScrollSample(
           x: 122.0, y: 244.0, deltaX: 0.0, deltaY: 0.0,
-          phase: 4, momentumPhase: 0, hasPrecise: 1, timestamp: 10.53
+          phase: 4, momentumPhase: 0, isPrecise: true, timestamp: 10.53
         )
       )
     )
@@ -95,7 +95,7 @@ struct SDL3MacScrollBridgeTests {
       SDL3MacScrollBridge.translateSample(
         MacScrollSample(
           x: 122.0, y: 244.0, deltaX: 0.0, deltaY: 0.0,
-          phase: 5, momentumPhase: 0, hasPrecise: 1, timestamp: 10.54
+          phase: 5, momentumPhase: 0, isPrecise: true, timestamp: 10.54
         )
       )
     )
@@ -122,7 +122,7 @@ struct SDL3MacScrollBridgeTests {
             deltaY: dy,
             phase: 0,
             momentumPhase: rawMomentum,
-            hasPrecise: 1,
+            isPrecise: true,
             timestamp: 22.0 + Double(rawMomentum)
           )
         )
@@ -145,7 +145,7 @@ struct SDL3MacScrollBridgeTests {
         deltaY: 0.0,
         phase: 6,
         momentumPhase: 0,
-        hasPrecise: 1,
+        isPrecise: true,
         timestamp: 30.0
       )
     )
@@ -159,7 +159,7 @@ struct SDL3MacScrollBridgeTests {
         deltaY: .infinity,
         phase: 6,
         momentumPhase: 0,
-        hasPrecise: 1,
+        isPrecise: true,
         timestamp: 30.1
       )
     )
@@ -174,7 +174,7 @@ struct SDL3MacScrollBridgeTests {
           deltaY: 2.0,
           phase: 6,
           momentumPhase: 0,
-          hasPrecise: 1,
+          isPrecise: true,
           timestamp: 30.2
         )
       )
@@ -192,7 +192,7 @@ struct SDL3MacScrollBridgeTests {
           deltaY: 0.0,
           phase: 6,
           momentumPhase: 3,
-          hasPrecise: 1,
+          isPrecise: true,
           timestamp: 30.3
         )
       )
@@ -212,7 +212,7 @@ struct SDL3MacScrollBridgeTests {
           deltaY: 1.0,
           phase: 0,
           momentumPhase: 0,
-          hasPrecise: 0,
+          isPrecise: false,
           timestamp: 40.0
         )
       )
@@ -233,7 +233,7 @@ struct SDL3MacScrollBridgeTests {
           deltaY: -1.5,
           phase: 0,
           momentumPhase: 0,
-          hasPrecise: 0,
+          isPrecise: false,
           timestamp: 40.1
         )
       )
@@ -253,7 +253,7 @@ struct SDL3MacScrollBridgeTests {
           deltaY: 7.5,
           phase: 0,
           momentumPhase: 0,
-          hasPrecise: 1,
+          isPrecise: true,
           timestamp: 40.2
         )
       )
@@ -288,7 +288,7 @@ extension SDL3MacScrollBridgeTests {
           deltaY: dy,
           phase: phase,
           momentumPhase: momentum,
-          hasPrecise: 0,
+          isPrecise: false,
           timestamp: 45.0
         )
       )
@@ -305,7 +305,7 @@ extension SDL3MacScrollBridgeTests {
           deltaY: 2.0,
           phase: 3,
           momentumPhase: 0,
-          hasPrecise: 0,
+          isPrecise: false,
           timestamp: 45.1
         )
       )
@@ -325,7 +325,7 @@ extension SDL3MacScrollBridgeTests {
           deltaY: 1.0,
           phase: 0,
           momentumPhase: 2,
-          hasPrecise: 0,
+          isPrecise: false,
           timestamp: 45.2
         )
       )
@@ -345,7 +345,7 @@ extension SDL3MacScrollBridgeTests {
     #expect(SDL3MacScrollBridge.decodeModifiers(1 << 2) == [.alt])
     #expect(SDL3MacScrollBridge.decodeModifiers(1 << 3) == [.meta])
     #expect(
-      SDL3MacScrollBridge.decodeModifiers(0xFF) == [.shift, .control, .alt, .meta]
+      SDL3MacScrollBridge.decodeModifiers(0xFF) == [.shift, .control, .alt, .meta, .capsLock]
     )
 
     let event = try #require(
@@ -357,7 +357,7 @@ extension SDL3MacScrollBridgeTests {
           deltaY: 5.0,
           phase: 3,
           momentumPhase: 0,
-          hasPrecise: 1,
+          isPrecise: true,
           modifiers: (1 << 0) | (1 << 3),
           timestamp: 50.0
         )
@@ -421,7 +421,7 @@ extension SDL3MacScrollBridgeTests {
       SDL3MacScrollBridge.translateSample(
         MacScrollSample(
           x: 64.0, y: 96.0, deltaX: -2.5, deltaY: 11.25,
-          phase: 3, momentumPhase: 0, hasPrecise: 1,
+          phase: 3, momentumPhase: 0, isPrecise: true,
           modifiers: (1 << 0) | (1 << 2), timestamp: 123.456
         )
       )
@@ -430,12 +430,12 @@ extension SDL3MacScrollBridgeTests {
     #expect(event.delta == SIMD2<Float>(-2.5, 11.25))
     #expect(event.phase == .changed && event.momentumPhase == .none)
     #expect(event.isPrecise && event.hasNativePhases && event.modifiers == [.shift, .alt])
-    #expect(MemoryLayout<MacScrollSample>.size == 32)
+    #expect(MemoryLayout<MacScrollSample>.size == 40)
   }
 
-  @Test("Native scroll draining syncs translator.lastPointerPosition and MacScrollSample is 32B")
+  @Test("Native scroll draining syncs translator.lastPointerPosition and MacScrollSample is 40B")
   func pointerSyncAndSampleLayout() {
-    #expect(MemoryLayout<MacScrollSample>.size == 32)
+    #expect(MemoryLayout<MacScrollSample>.size == 40)
 
     var translator = SDL3EventTranslator(activeWindowID: 1, hasNativeMacScrollMonitor: true)
     var windowState = WindowState(config: WindowConfig(width: 800.0, height: 600.0))
@@ -509,7 +509,9 @@ extension SDL3LiveIntegrationTests {
       )
       defer { MacOverlayPanel.destroyNativePanel(panelHandle) }
       let bridge = try #require(
-        SDL3MacScrollBridge.install(nsWindow: panelHandle, wakeShared: host.wakeShared)
+        SDL3MacScrollBridge.install(
+          nsWindow: panelHandle, drawsWhileInactive: true, wakeShared: host.wakeShared
+        )
       )
       #expect(bridge.drainEvents().isEmpty)
 

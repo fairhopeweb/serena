@@ -3,7 +3,23 @@ internal import SerenaHostSPI
 
 /// No batch means standalone payloads are delivered immediately. An open batch owns all
 /// pending data, so completion or cancellation cannot leak position or content into the next.
-internal enum SDL3DropMachine: PureStateMachine {
+internal enum DragDropMachine: PureStateMachine {
+  enum Phase: Sendable {
+    case idle
+    case hovering(FileDragEvent)
+    case dropped
+    case cancelled
+  }
+
+  struct State: Sendable {
+    var phase: Phase = .idle
+    var batch = Batch()
+    var hovering: Bool {
+      if case .hovering = phase { return true }
+      return false
+    }
+  }
+
   struct Batch: Sendable {
     var paths: [String] = []
     var text: String?
@@ -34,42 +50,53 @@ internal enum SDL3DropMachine: PureStateMachine {
     case file(String?, SIMD2<Float>)
     case text(String?, SIMD2<Float>)
     case complete
+    case cancel
   }
 
-  static func step(state: inout Batch?, event: Event) -> Effects<FileDropEvent> {
+  static func step(state: inout State, event: Event) -> Effects<HostEvent> {
     switch event {
     case .begin:
-      if state == nil {
-        state = Batch()
-      } else {
-        state?.paths.removeAll(keepingCapacity: true)
-        state?.text = nil
-        state?.position = nil
-      }
+      let interrupted = state.hovering
+      state.phase = .hovering(.init(position: .zero))
+      state.batch = Batch()
+      if interrupted { return .one(.fileDragLeave) }
     case .position(let point):
-      state?.record(point, explicit: true)
+      guard state.hovering, point.x.isFinite, point.y.isFinite else { return .none }
+      state.batch.record(point, explicit: true)
+      // SDL reports MIME data only at delivery. Advertise all possible file kinds until then.
+      let drag = FileDragEvent(position: point, kinds: [.file, .text, .image, .video])
+      state.phase = .hovering(drag)
+      return .one(.fileDragHover(drag))
     case .file(let path, let point):
-      state?.record(point)
       guard let path, !path.isEmpty else { return .none }
-      guard let count = state?.paths.count else {
-        return .one(FileDropEvent(paths: [path], text: nil, position: sanitized(point)))
+      guard state.hovering else {
+        state.phase = .dropped
+        return .one(.fileDrop(.init(paths: [path], position: sanitized(point))))
       }
-      if count < SDL3EventTranslator.maxDropPathCount { state?.paths.append(path) }
+      state.batch.record(point)
+      if state.batch.paths.count < SDL3EventTranslator.maxDropPathCount {
+        state.batch.paths.append(path)
+      }
     case .text(let chunk, let point):
-      state?.record(point)
       guard let chunk, !chunk.isEmpty else { return .none }
-      guard state != nil else {
+      guard state.hovering else {
         let text = truncateUTF8(chunk, maxBytes: SDL3EventTranslator.maxDropTextBytes)
-        return .one(FileDropEvent(paths: [], text: text, position: sanitized(point)))
+        state.phase = .dropped
+        return .one(.fileDrop(.init(text: text, position: sanitized(point))))
       }
-      state?.appendText(chunk)
-    case .complete:
-      guard let batch = state else { return .none }
-      state = nil
-      guard !batch.paths.isEmpty || batch.text != nil else { return .none }
+      state.batch.record(point)
+      state.batch.appendText(chunk)
+    case .complete, .cancel:
+      guard state.hovering else { return .none }
+      let batch = state.batch
+      state.batch = Batch()
+      guard case .complete = event, !batch.paths.isEmpty || batch.text != nil else {
+        state.phase = .cancelled
+        return .one(.fileDragLeave)
+      }
+      state.phase = .dropped
       return .one(
-        FileDropEvent(paths: batch.paths, text: batch.text, position: batch.position ?? .zero)
-      )
+        .fileDrop(.init(paths: batch.paths, text: batch.text, position: batch.position ?? .zero)))
     }
     return .none
   }

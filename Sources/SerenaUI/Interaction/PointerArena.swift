@@ -221,6 +221,8 @@ internal final class PointerArena {
   internal var hoveredNodeIDs: Set<NodeID> = []
   internal var lastHoverHitNodeIDs: [NodeID] = []
   internal var lastHoverHits: [PickHit] = []
+  internal var continuousHover = ContinuousHoverState()
+  internal var scrollLatch = ScrollLatchMachine.State()
 
   internal var activePressedNodeID: NodeID? {
     switch dragState {
@@ -266,43 +268,6 @@ internal final class PointerArena {
         actions[nodeID]?.multiTap?.action()
       }
     }
-  }
-
-  // MARK: - Hover Tracking
-
-  internal func updateHoverState(
-    for phase: PointerPhase,
-    hits: [PickHit],
-    actions: [NodeID: ActionRecord]
-  ) {
-    if phase == .exited || phase == .cancelled {
-      clearHoverState(actions: actions)
-      return
-    }
-    lastHoverHits = hits
-    lastHoverHitNodeIDs = hits.map(\.nodeID)
-    let nextHovered = Set(
-      hits.map(\.nodeID).filter { id in
-        actions[id]?.onHover != nil && actions[id]?.disabled != true
-      }
-    )
-    for exited in hoveredNodeIDs where !nextHovered.contains(exited) {
-      actions[exited]?.onHover?(false)
-    }
-    for entered in nextHovered where !hoveredNodeIDs.contains(entered) {
-      actions[entered]?.onHover?(true)
-    }
-    hoveredNodeIDs = nextHovered
-  }
-
-  internal func clearHoverState(actions: [NodeID: ActionRecord]) {
-    for exited in hoveredNodeIDs {
-      actions[exited]?.onHover?(false)
-    }
-    hoveredNodeIDs.removeAll(keepingCapacity: true)
-    lastHoverHitNodeIDs.removeAll(keepingCapacity: true)
-    lastHoverHits.removeAll(keepingCapacity: true)
-    lastPointerPosition = nil
   }
 
   // MARK: - Pointer Capture & Swipe Routing
@@ -479,6 +444,14 @@ internal final class PointerArena {
     keeping liveNodeIDs: Set<NodeID>,
     actions: [NodeID: ActionRecord]
   ) {
+    continuousHover.prune(actions: actions)
+    if let owner = scrollLatch.owner,
+      !liveNodeIDs.contains(owner.id)
+        || actions[owner.id]?.inputHandlers.scroll.indices.contains(owner.index) != true
+        || actions[owner.id]?.disabled == true
+    {
+      _ = ScrollLatchMachine.step(state: &scrollLatch, event: .reset)
+    }
     hoveredNodeIDs = hoveredNodeIDs.filter { id in
       liveNodeIDs.contains(id) && actions[id]?.onHover != nil && actions[id]?.disabled != true
     }

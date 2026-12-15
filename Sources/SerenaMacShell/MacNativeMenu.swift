@@ -76,7 +76,7 @@
             menu.addItem(.separator())
             continue
           }
-          let keyEq = spec.keyEquivalent ?? ""
+          let keyEq = spec.shortcutCode?.menuCharacter ?? spec.keyEquivalent ?? ""
           let mi = NSMenuItem(
             title: spec.title,
             action: #selector(handleMenuItem(_:)),
@@ -86,7 +86,10 @@
           mi.isEnabled = spec.isEnabled
           mi.state = spec.isChecked ? .on : .off
           if !keyEq.isEmpty {
-            mi.keyEquivalentModifierMask = Self.mapModifiers(spec.modifiers)
+            var mask = Self.mapModifiers(spec.modifiers)
+            if spec.shortcutCode?.isNumberPad == true { mask.insert(.numericPad) }
+            if spec.shortcutCode == .capsLock { mask.insert(.capsLock) }
+            mi.keyEquivalentModifierMask = mask
           }
           if !spec.id.isEmpty {
             mi.representedObject = spec.id
@@ -124,6 +127,7 @@
         if modifiers.contains(.control) { flags.insert(.control) }
         if modifiers.contains(.alt) { flags.insert(.option) }
         if modifiers.contains(.meta) { flags.insert(.command) }
+        if modifiers.contains(.capsLock) { flags.insert(.capsLock) }
         return flags
       }
     }

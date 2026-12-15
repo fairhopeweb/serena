@@ -168,7 +168,7 @@ public final class HeadlessSession<Root: View> {
         event = KeyEvent(code: .tab, text: nil, isDown: true, timestamp: now)
       } else {
         event = KeyEvent(
-          code: Self.keyCode(for: character),
+          code: KeyCode.printable(character) ?? .unknown,
           text: String(character),
           isDown: true,
           timestamp: now
@@ -221,6 +221,19 @@ public final class HeadlessSession<Root: View> {
     )
     try await host.dispatch(.pointer(down), at: now)
     try await host.dispatch(.pointer(up), at: now)
+    if host.needsCommit {
+      _ = try await host.commitAndRender(at: now, recordTrace: false)
+    }
+  }
+
+  /// Delivers a pinch phase at a logical window position. Deltas are relative to the last scale.
+  public func magnify(
+    at point: SIMD2<Float>, delta: Float, phase: GestureInputPhase = .changed
+  ) async throws {
+    try await flushIfNeeded()
+    let now = clock.now.seconds
+    let event = MagnifyEvent(delta: delta, position: point, phase: phase)
+    try await host.dispatch(.magnify(event), at: now)
     if host.needsCommit {
       _ = try await host.commitAndRender(at: now, recordTrace: false)
     }
@@ -523,19 +536,5 @@ extension HeadlessSession {
       start.advanced(by: effective),
       Duration.seconds(clampedSeconds / Double(stepCount))
     )
-  }
-
-  private static func keyCode(for character: Character) -> KeyCode {
-    if character == " " { return .space }
-    guard let ascii = character.lowercased().utf8.first, character.utf8.count == 1 else {
-      return .unknown
-    }
-    if ascii >= 97 && ascii <= 122 {
-      return KeyCode(rawValue: UInt16(ascii - 97)) ?? .unknown
-    }
-    if ascii >= 48 && ascii <= 57 {
-      return KeyCode(rawValue: KeyCode.digit0.rawValue + UInt16(ascii - 48)) ?? .unknown
-    }
-    return .unknown
   }
 }

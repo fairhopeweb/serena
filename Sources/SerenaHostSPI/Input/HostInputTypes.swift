@@ -90,6 +90,25 @@ public enum KeyCode: UInt16, BitwiseCopyable, Sendable, Equatable, Hashable, Cas
   case f10 = 59
   case f11 = 60
   case f12 = 61
+  case minus = 62
+  case equal = 63
+  case leftBracket = 64
+  case rightBracket = 65
+  case backslash = 66
+  case nonUSBackslash = 67
+  case semicolon = 68
+  case quote = 69
+  case grave = 70
+  case comma = 71
+  case period = 72
+  case slash = 73
+  case capsLock = 74
+  case numpadEnter = 75
+  case numpadPlus = 76
+  case numpadMinus = 77
+  case numpadMultiply = 78
+  case numpadDivide = 79
+  case numpadDecimal = 80
   case unknown = 255
 }
 
@@ -333,8 +352,10 @@ package struct MacScrollSample: BitwiseCopyable, Sendable, Equatable, Hashable {
   package var deltaY: Float
   package var phase: UInt8
   package var momentumPhase: UInt8
-  package var hasPrecise: UInt8
+  package var isPrecise: Bool
+  package var isDirectionInvertedFromDevice: Bool
   package var modifiers: UInt8
+  package var velocity: SIMD2<Float>
   package var timestamp: Double
 
   @inlinable
@@ -345,7 +366,9 @@ package struct MacScrollSample: BitwiseCopyable, Sendable, Equatable, Hashable {
     deltaY: Float = 0.0,
     phase: UInt8 = 0,
     momentumPhase: UInt8 = 0,
-    hasPrecise: UInt8 = 1,
+    isPrecise: Bool = true,
+    isDirectionInvertedFromDevice: Bool = false,
+    velocity: SIMD2<Float> = .zero,
     modifiers: UInt8 = 0,
     timestamp: Double = 0.0
   ) {
@@ -355,7 +378,9 @@ package struct MacScrollSample: BitwiseCopyable, Sendable, Equatable, Hashable {
     self.deltaY = deltaY
     self.phase = phase
     self.momentumPhase = momentumPhase
-    self.hasPrecise = hasPrecise
+    self.isPrecise = isPrecise
+    self.isDirectionInvertedFromDevice = isDirectionInvertedFromDevice
+    self.velocity = velocity
     self.modifiers = modifiers
     self.timestamp = timestamp
   }

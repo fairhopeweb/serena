@@ -243,6 +243,7 @@ extension SDL3EventTranslatorTests {
             delta: SIMD2(5.0, -2.5),
             phase: .changed,
             isPrecise: true,
+            isDirectionInvertedFromDevice: true,
             timestamp: 2.5
           )
         )
@@ -280,7 +281,8 @@ extension SDL3EventTranslatorTests {
       wheel(0.0, -0.5, flipped: true, tsNS: 1_000_000_000) == [
         .scroll(
           ScrollEvent(
-            position: pos, delta: SIMD2(0.0, 5.0), phase: .changed, isPrecise: true, timestamp: 1.0
+            position: pos, delta: SIMD2(0.0, 5.0), phase: .changed, isPrecise: true,
+            isDirectionInvertedFromDevice: true, timestamp: 1.0
           )
         )
       ]
@@ -292,7 +294,7 @@ extension SDL3EventTranslatorTests {
         .scroll(
           ScrollEvent(
             position: pos, delta: SIMD2(0.0, 10.0), phase: .changed, isPrecise: true,
-            timestamp: 1.016
+            isDirectionInvertedFromDevice: true, velocity: SIMD2(0, 625), timestamp: 1.016
           )
         )
       ]
@@ -385,7 +387,7 @@ extension SDL3EventTranslatorTests {
     var translator = SDL3EventTranslator(activeWindowID: 1)
     let checks: [(UInt32, KeyCode)] = [
       (4, .a), (29, .z), (30, .digit1), (38, .digit9), (39, .digit0),
-      (40, .enter), (88, .enter), (41, .escape), (42, .backspace), (43, .tab),
+      (40, .enter), (88, .numpadEnter), (41, .escape), (42, .backspace), (43, .tab),
       (44, .space), (58, .f1), (69, .f12), (74, .home), (75, .pageUp),
       (76, .delete), (77, .end), (78, .pageDown), (79, .arrowRight),
       (80, .arrowLeft), (81, .arrowDown), (82, .arrowUp), (999, .unknown),
@@ -408,6 +410,7 @@ extension SDL3EventTranslatorTests {
     )
     #expect(
       down.events == [
+        .modifiersChanged(expectedMods),
         .key(
           KeyEvent(
             code: .a,
@@ -417,7 +420,7 @@ extension SDL3EventTranslatorTests {
             isDown: true,
             timestamp: 1.25
           )
-        )
+        ),
       ]
     )
 
@@ -433,6 +436,7 @@ extension SDL3EventTranslatorTests {
     )
     #expect(
       up.events == [
+        .modifiersChanged([]),
         .key(
           KeyEvent(
             code: .a,
@@ -442,7 +446,7 @@ extension SDL3EventTranslatorTests {
             isDown: false,
             timestamp: 1.5
           )
-        )
+        ),
       ]
     )
 
@@ -464,11 +468,15 @@ extension SDL3EventTranslatorTests {
     #expect(otherUser.events.isEmpty && !otherUser.wasWakeEvent)
 
     translator.setTextInputActive(true)
+    var physical = KeyEvent(code: .a)
+    physical.awaitsTextInput = true
     #expect(
-      translator.translateSynthetic(.key(windowID: 1, scancode: 4, down: true)).events.isEmpty
+      translator.translateSynthetic(.key(windowID: 1, scancode: 4, down: true)).events
+        == [.key(physical)]
     )
     #expect(
-      translator.translateSynthetic(.key(windowID: 1, scancode: 4, down: false)).events.isEmpty
+      translator.translateSynthetic(.key(windowID: 1, scancode: 4, down: false)).events
+        == [.key(KeyEvent(code: .a, isDown: false))]
     )
     #expect(
       translator.translateSynthetic(.textInput(windowID: 1, text: "a")).events
@@ -478,9 +486,12 @@ extension SDL3EventTranslatorTests {
     let cmdZ = translator.translateSynthetic(
       .key(windowID: 1, scancode: 29, mod: 0x0400, down: true)
     )
-    #expect(cmdZ.events == [.key(KeyEvent(code: .z, modifiers: [.meta], isDown: true))])
+    #expect(
+      cmdZ.events == [
+        .modifiersChanged([.meta]), .key(KeyEvent(code: .z, modifiers: [.meta], isDown: true)),
+      ])
     let bs = translator.translateSynthetic(.key(windowID: 1, scancode: 42, down: true))
-    #expect(bs.events == [.key(KeyEvent(code: .backspace, isDown: true))])
+    #expect(bs.events == [.modifiersChanged([]), .key(KeyEvent(code: .backspace, isDown: true))])
 
     let cjk = translator.translateSynthetic(
       .textEditing(windowID: 1, text: "日本語", start: 1, length: 1)

@@ -23,7 +23,8 @@ struct SDL3HostPureRegressionTests {
     )
     #expect(
       azertyCmdZ.events == [
-        .key(KeyEvent(code: .z, modifiers: [.meta], isDown: true, timestamp: 1.0))
+        .modifiersChanged([.meta]),
+        .key(KeyEvent(code: .z, modifiers: [.meta], isDown: true, timestamp: 1.0)),
       ]
     )
 
@@ -31,7 +32,10 @@ struct SDL3HostPureRegressionTests {
     let maskedArrow = translator.translateSynthetic(
       .key(windowID: 1, scancode: 4, key: 0x4000_004F, down: true)
     )
-    #expect(maskedArrow.events == [.key(KeyEvent(code: .arrowRight, isDown: true))])
+    #expect(
+      maskedArrow.events == [
+        .modifiersChanged([]), .key(KeyEvent(code: .arrowRight, isDown: true)),
+      ])
 
     // Numpad scancodes 89...98 map to .digit1 ... .digit9 and .digit0.
     let numpadChecks: [(UInt32, KeyCode)] = [
@@ -64,7 +68,14 @@ struct SDL3HostPureRegressionTests {
     let naturalDown = translator.translateSynthetic(
       .mouseWheel(windowID: 1, x: 0.25, y: -0.5, flipped: true, mouseX: 10.0, mouseY: 20.0)
     )
-    #expect(normalDown.events == naturalDown.events)
+    guard case .scroll(let normal)? = normalDown.events.first,
+      case .scroll(let flipped)? = naturalDown.events.first
+    else {
+      Issue.record("Expected both wheel events")
+      return
+    }
+    #expect(normal.delta == flipped.delta)
+    #expect(!normal.isDirectionInvertedFromDevice)
     #expect(
       naturalDown.events == [
         .scroll(
@@ -72,7 +83,7 @@ struct SDL3HostPureRegressionTests {
             position: SIMD2(10.0, 20.0),
             delta: SIMD2(2.5, 5.0),
             phase: .changed,
-            isPrecise: true
+            isPrecise: true, isDirectionInvertedFromDevice: true
           )
         )
       ]
@@ -231,7 +242,7 @@ extension SDL3LiveIntegrationTests {
 
     // Flush queued off-main-thread write onto OS Thread 0 and confirm rich MIME preserved.
     host.syncClipboardOnMainThread()
-    let synced = try #require(clipboard.read())
+    let synced = clipboard.read()
     #expect(synced.plainText?.hasPrefix("bg-text-") == true)
     #expect(synced.html?.hasPrefix("<b>") == true)
 
@@ -239,9 +250,9 @@ extension SDL3LiveIntegrationTests {
     await Task.detached {
       clipboard.clear()
     }.value
-    #expect(clipboard.read() == nil)
+    #expect(clipboard.read().isEmpty)
     host.syncClipboardOnMainThread()
-    #expect(clipboard.read() == nil)
+    #expect(clipboard.read().isEmpty)
   }
 
   @Test("SDL3WindowHost synthetic queue drains in FIFO order with zero duplicate retention")

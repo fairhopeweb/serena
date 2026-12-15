@@ -53,8 +53,10 @@ internal enum MagnifyGestureMachine: PureStateMachine {
     guard case .magnify(let delta, let position, let phase, let time) = event.input else {
       return .none
     }
+    if phase == .began { state = .idle }
     let (previous, start) = state.sample(initial: 1, position: position)
-    let scale = max(previous + delta, 0.01)
+    let product = previous * (1 + delta)
+    let scale = product.isFinite ? max(product, 0.01) : previous
     return state.advance(
       phase: phase, total: scale, start: start,
       meetsThreshold: abs(scale - 1) >= event.minimumScaleDelta,

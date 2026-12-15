@@ -101,7 +101,7 @@ struct SDL3LiveIntegrationTests {
     rich.set([0x89, 0x50, 0x4E, 0x47], for: .png)
     host.clipboard.write(rich)
     host.syncClipboardOnMainThread()
-    let readBack = try #require(host.clipboard.read())
+    let readBack = host.clipboard.read()
     #expect(readBack.plainText == "Serena Rich")
     #expect(readBack.html == "<em>Serena Rich</em>")
     #expect(readBack.pngBytes == [0x89, 0x50, 0x4E, 0x47])
@@ -110,12 +110,12 @@ struct SDL3LiveIntegrationTests {
     let pngOnly = ClipboardPayload(representations: [.png: [1, 2, 3, 4]])
     host.clipboard.write(pngOnly)
     host.syncClipboardOnMainThread()
-    #expect(host.clipboard.read()?.pngBytes == [1, 2, 3, 4])
+    #expect(host.clipboard.read().pngBytes == [1, 2, 3, 4])
     #expect(host.clipboard.readPlainText() == nil)
 
     host.clipboard.clear()
     host.syncClipboardOnMainThread()
-    #expect(host.clipboard.read() == nil)
+    #expect(host.clipboard.read().isEmpty)
 
     #expect(throws: SDL3HostError.unsupportedVideoDriver("dummy")) {
       _ = try host.extractNativeSurface()
@@ -176,7 +176,7 @@ struct SDL3LiveIntegrationTests {
     host.stopTextInput()
     #expect(host.pollEvents().isEmpty)
     #expect(host.waitEvents(timeoutMilliseconds: 10).isEmpty)
-    #expect(host.clipboard.read() == nil)
+    #expect(host.clipboard.read().isEmpty)
   }
 
   @Test(

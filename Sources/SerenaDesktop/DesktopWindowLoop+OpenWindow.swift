@@ -166,6 +166,7 @@ extension DesktopWindowLoop {
         maxSize: descriptor.maxSize,
         resizable: descriptor.resizable,
         resizability: descriptor.resizability,
+        drawsWhileInactive: descriptor.drawsWhileInactive,
         titlebarStyle: descriptor.titlebarStyle,
         decorations: descriptor.decorations,
         transparent: descriptor.transparent,

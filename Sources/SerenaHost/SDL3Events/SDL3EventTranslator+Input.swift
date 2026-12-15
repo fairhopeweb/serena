@@ -84,11 +84,12 @@ extension SDL3EventTranslator {
     windowID: UInt32,
     x: Float,
     y: Float,
+    flipped: Bool,
     mouseX: Float,
     mouseY: Float,
     timestampNS: UInt64
   ) -> SDL3TranslationResult {
-    guard matchesWindow(windowID) else { return .empty }
+    guard matchesWindow(windowID), !hasNativeMacScrollMonitor else { return .empty }
     // SDL3 deltas already incorporate OS natural scrolling when direction == FLIPPED.
     let raw = SIMD2(Self.sanitizeCoord(x), Self.sanitizeCoord(y))
     let effects = SDL3ScrollMachine.step(
@@ -109,6 +110,8 @@ extension SDL3EventTranslator {
         delta: delta,
         phase: phase,
         isPrecise: phase == .changed,
+        isDirectionInvertedFromDevice: flipped,
+        velocity: wheelVelocity.sample(delta, at: Self.nanosecondsToSeconds(timestampNS)),
         modifiers: pressedModifiers,
         timestamp: Self.nanosecondsToSeconds(timestampNS)
       )

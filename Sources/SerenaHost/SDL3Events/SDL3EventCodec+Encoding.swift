@@ -1,4 +1,5 @@
 internal import CSDL3
+private import SerenaHostSPI
 
 extension SDL3EventCodec {
   /// Round-trips a decoded event through a real C `SerenaSDLEvent` union and back via `decode(_:)`
@@ -74,6 +75,16 @@ extension SDL3EventCodec {
     case .mouseButton(let wid, let btn, let down, let clicks, let x, let y, let ts):
       unsafe raw.button = encodeButton(
         windowID: wid, button: btn, down: down, clicks: clicks, x: x, y: y, timestamp: ts
+      )
+    case .pinch(let wid, let phase, let scale, let ts):
+      let type =
+        switch phase {
+        case .began: SERENA_SDL_EVENT_PINCH_BEGIN
+        case .changed: SERENA_SDL_EVENT_PINCH_UPDATE
+        case .ended, .cancelled: SERENA_SDL_EVENT_PINCH_END
+        }
+      unsafe raw.pinch = SerenaSDLPinchFingerEvent(
+        type: UInt32(type), reserved: 0, timestamp: ts, scale: scale, windowID: wid
       )
     case .mouseWheel(let wid, let x, let y, let flipped, let mx, let my, let ts):
       unsafe raw.wheel = encodeWheel(

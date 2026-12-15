@@ -15,34 +15,33 @@ extension SDL3EventTranslator {
   ) -> SDL3TranslationResult {
     guard matchesWindow(windowID) else { return .empty }
     let mods = Self.mapModifiers(mod)
+    let changed = pressedModifiers != mods
     pressedModifiers = mods
     let code = Self.mapKey(keycode: key, scancode: scancode)
-    let isRepeat = down && repeatKey
-
-    if isTextInputActive {
-      if down {
-        if !mods.contains(.control) && !mods.contains(.meta) && Self.isPrintableCharacterKey(code) {
-          suppressedTextScancodes.insert(scancode)
-          return .empty
-        }
-      } else if suppressedTextScancodes.remove(scancode) != nil {
-        return .empty
-      }
+    var events: [HostEvent] = []
+    if changed && !hasNativeMacScrollMonitor { events.append(.modifiersChanged(mods)) }
+    if !(224...231).contains(scancode) {
+      var hostKey = KeyEvent(
+        code: code,
+        unshiftedCharacter: unshiftedCharacter(key: key),
+        modifiers: mods,
+        isRepeat: down && repeatKey,
+        isDown: down,
+        timestamp: Self.nanosecondsToSeconds(timestampNS)
+      )
+      hostKey.awaitsTextInput =
+        isTextInputActive && down
+        && !mods.contains(.control) && !mods.contains(.meta)
+        && (Self.isPrintableCharacterKey(code) || hostKey.unshiftedCharacter != nil)
+      events.append(.key(hostKey))
     }
+    return SDL3TranslationResult(events: events, needsRedraw: false, wasWakeEvent: false)
+  }
 
-    let hostKey = KeyEvent(
-      code: code,
-      text: nil,
-      modifiers: mods,
-      isRepeat: isRepeat,
-      isDown: down,
-      timestamp: Self.nanosecondsToSeconds(timestampNS)
-    )
-    return SDL3TranslationResult(
-      events: [.key(hostKey)],
-      needsRedraw: false,
-      wasWakeEvent: false
-    )
+  // SDL_KeyboardEvent.key carries the base symbol for the active keyboard layout.
+  private func unshiftedCharacter(key: UInt32) -> String? {
+    guard key >= 0x20 && key != 0x7F, let scalar = UnicodeScalar(key) else { return nil }
+    return String(scalar)
   }
 
   internal func translateTextInput(windowID: UInt32, text: String?) -> SDL3TranslationResult {
@@ -124,6 +123,8 @@ extension SDL3EventTranslator {
   /// Resolves logical `SDL_Keycode` first (preserving AZERTY/Dvorak/Colemak shortcuts) and falls
   /// back to physical USB `SDL_Scancode` when keycode is unset or unmapped.
   static func mapKey(keycode: UInt32, scancode: UInt32) -> KeyCode {
+    // Keep keypad and ISO keys distinct even on layouts assigning a printable keycode.
+    if (84...99).contains(scancode) || scancode == 100 { return mapScancode(scancode) }
     if let mapped = mapKeycode(keycode) {
       return mapped
     }
@@ -137,12 +138,6 @@ extension SDL3EventTranslator {
       return mapped == .unknown ? nil : mapped
     }
     switch keycode {
-    case 0x61...0x7A:
-      return KeyCode(rawValue: UInt16(keycode - 0x61))
-    case 0x41...0x5A:
-      return KeyCode(rawValue: UInt16(keycode - 0x41))
-    case 0x30...0x39:
-      return KeyCode(rawValue: KeyCode.digit0.rawValue + UInt16(keycode - 0x30))
     case 0x0D:
       return .enter
     case 0x1B:
@@ -151,12 +146,11 @@ extension SDL3EventTranslator {
       return .backspace
     case 0x09:
       return .tab
-    case 0x20:
-      return .space
     case 0x7F:
       return .delete
     default:
-      return nil
+      guard keycode < 128, let scalar = UnicodeScalar(keycode) else { return nil }
+      return KeyCode.printable(Character(scalar))
     }
   }
 
@@ -168,7 +162,7 @@ extension SDL3EventTranslator {
       return KeyCode(rawValue: KeyCode.digit1.rawValue + UInt16(scancode - 30)) ?? .unknown
     case 39, 98:
       return .digit0
-    case 40, 88:
+    case 40:
       return .enter
     case 41:
       return .escape
@@ -178,6 +172,26 @@ extension SDL3EventTranslator {
       return .tab
     case 44:
       return .space
+    case 45: return .minus
+    case 46: return .equal
+    case 47: return .leftBracket
+    case 48: return .rightBracket
+    case 49: return .backslash
+    case 100: return .nonUSBackslash
+    case 51: return .semicolon
+    case 52: return .quote
+    case 53: return .grave
+    case 54: return .comma
+    case 55: return .period
+    case 56: return .slash
+    case 57: return .capsLock
+    case 88: return .numpadEnter
+    case 87: return .numpadPlus
+    case 86: return .numpadMinus
+    case 85: return .numpadMultiply
+    case 84: return .numpadDivide
+    case 99: return .numpadDecimal
+    case 50: return .backslash
     case 58...69:
       return KeyCode(rawValue: KeyCode.f1.rawValue + UInt16(scancode - 58)) ?? .unknown
     case 74:
@@ -206,10 +220,7 @@ extension SDL3EventTranslator {
   }
 
   static func isPrintableCharacterKey(_ code: KeyCode) -> Bool {
-    let raw = code.rawValue
-    return raw <= KeyCode.z.rawValue
-      || (raw >= KeyCode.digit0.rawValue && raw <= KeyCode.digit9.rawValue)
-      || code == .space
+    code.character != nil
   }
 
   /// Converts SDL3's Unicode scalar cursor `(start, length)` offsets into UTF-8 byte offsets

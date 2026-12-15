@@ -176,6 +176,7 @@ package struct NativeMenuItem: Sendable, Equatable, Hashable {
   package var id: String
   package var title: String
   package var keyEquivalent: String?
+  package var shortcutCode: KeyCode?
   package var modifiers: KeyModifiers
   package var isSeparator: Bool
   package var isEnabled: Bool
@@ -186,6 +187,7 @@ package struct NativeMenuItem: Sendable, Equatable, Hashable {
     id: String,
     title: String,
     keyEquivalent: String? = nil,
+    shortcutCode: KeyCode? = nil,
     modifiers: KeyModifiers = [],
     isSeparator: Bool = false,
     isEnabled: Bool = true,
@@ -195,6 +197,7 @@ package struct NativeMenuItem: Sendable, Equatable, Hashable {
     self.id = id
     self.title = title
     self.keyEquivalent = keyEquivalent
+    self.shortcutCode = shortcutCode
     self.modifiers = modifiers
     self.isSeparator = isSeparator
     self.isEnabled = isEnabled

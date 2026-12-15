@@ -279,7 +279,7 @@
     "family PointerArena" : 4
   },
   "Sources/SerenaUI/Interaction/PointerArena+Dispatch.swift" : {
-    "extension PointerArena" : 538
+    "extension PointerArena" : 531
   },
   "Sources/SerenaUI/Layout" : {
     "family CustomLayout" : 3,

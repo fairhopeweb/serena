@@ -207,7 +207,10 @@ struct MailTests {
     #expect(try await session.treeJSON().contains("\(MailFixtures.draft.subject)!"))
   }
 
-  private struct Tree: Decodable {
+  struct Tree: Decodable {
+    static func decode(_ json: String) throws -> Tree {
+      try JSONDecoder().decode(Tree.self, from: Data(json.utf8))
+    }
     let tree: Node
     struct Node: Decodable {
       let key: String?
@@ -225,7 +228,7 @@ struct MailTests {
 
   private func click(_ id: String, in session: HeadlessSession<MailView>) async throws {
     let json = try await session.treeJSON()
-    let tree = try JSONDecoder().decode(Tree.self, from: Data(json.utf8))
+    let tree = try Tree.decode(json)
     let rect = try #require(tree.tree.frame(id), "Missing \(id)")
     #expect(rect.width >= 24 && rect.height >= 24)
     #expect(rect.x >= 0 && rect.x + rect.width <= session.viewport.x)

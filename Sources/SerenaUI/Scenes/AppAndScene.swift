@@ -112,6 +112,7 @@ package struct SceneEnvironmentContext: Sendable {
   package var defaultHeight: Int?
   package var minSize: SIMD2<Float>? = nil
   package var maxSize: SIMD2<Float>? = nil
+  package var drawsWhileInactive = false
   package var windowStyle: WindowStyle? = nil
   package var windowToolbarStyle: WindowToolbarStyle? = nil
   package var windowResizability: WindowResizability? = nil
@@ -243,6 +244,7 @@ public struct WindowSceneDescriptor: Sendable {
   public let maxSize: SIMD2<Float>?
   public let resizable: Bool
   public let resizability: WindowResizability
+  public let drawsWhileInactive: Bool
   public let titlebarStyle: TitlebarStyle
   public let decorations: Bool
   public let transparent: Bool
@@ -272,6 +274,7 @@ public struct WindowSceneDescriptor: Sendable {
     maxSize: SIMD2<Float>? = nil,
     resizable: Bool = true,
     resizability: WindowResizability = .automatic,
+    drawsWhileInactive: Bool = false,
     titlebarStyle: TitlebarStyle = .standard,
     decorations: Bool = true,
     transparent: Bool = false,
@@ -300,6 +303,7 @@ public struct WindowSceneDescriptor: Sendable {
     self.maxSize = maxSize
     self.resizable = resizable
     self.resizability = resizability
+    self.drawsWhileInactive = drawsWhileInactive
     self.titlebarStyle = titlebarStyle
     self.decorations = decorations
     self.transparent = transparent
@@ -336,6 +340,7 @@ public struct WindowSceneDescriptor: Sendable {
       resizable: resizable,
       transparent: transparent,
       decorations: decorations,
+      drawsWhileInactive: drawsWhileInactive,
       titlebarStyle: titlebarStyle,
       scaleFactor: 1.0,
       visible: visible && initiallyVisible

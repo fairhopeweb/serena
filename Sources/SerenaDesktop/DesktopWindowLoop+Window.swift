@@ -121,7 +121,8 @@ internal final class DesktopWindowAppState {
     _ events: [HostEvent],
     elapsedSeconds: @escaping @Sendable () -> Double
   ) async throws -> DesktopBatchOutcome {
-    let coalesced = DesktopWindowLoop.coalesceScrollEvents(events)
+    let coalesced =
+      appHost.interceptsScrollEvents ? events : DesktopWindowLoop.coalesceScrollEvents(events)
     var closeRequested = false
     var surfaceResized = false
     var scenePhaseChanged = false
@@ -288,6 +289,7 @@ extension DesktopWindowLoop {
     scale: Float,
     preferNativeWebGPU: Bool,
     clipboard: any ClipboardStore,
+    drops: (any NativeDropBridge)? = nil,
     openWindowAction: OpenWindowAction,
     panelController: PanelController = .default,
     togglePanelAction: TogglePanelAction = .default,
@@ -345,6 +347,7 @@ extension DesktopWindowLoop {
       hooks.applyEnvironment?(&env)
     }
     appHost.clipboard = clipboard
+    appHost.nativeDropBridge = drops
     appHost.setOnWakeNeeded { appChannel.signalDirty() }
     await appHost.pipeline.setLiveWakeHandler { renderChannel.signalLiveValueChanged() }
     let appState = DesktopWindowAppState(

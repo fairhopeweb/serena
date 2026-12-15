@@ -51,7 +51,7 @@ struct SDL3ClipboardIdleTests {
   @Test("SDL3Clipboard performs zero OS calls when idle, flushes writes once, and refreshes on cue")
   func clipboardZeroIdleOSCallsAndExplicitRefresh() {
     let wakeCount = Mutex(0)
-    let clipboard = SDL3Clipboard(initialOSText: "initial") {
+    let clipboard = SDL3Clipboard(initial: .plainText("initial")) {
       wakeCount.withLock { $0 += 1 }
     }
     #expect(clipboard.readPlainText() == "initial")
@@ -60,7 +60,7 @@ struct SDL3ClipboardIdleTests {
     var setCalls: [String] = []
     #expect(
       !clipboard.flushPendingWrites { text in
-        setCalls.append(text)
+        setCalls.append(text.plainText ?? "")
         return true
       })
     #expect(setCalls.isEmpty)
@@ -72,13 +72,13 @@ struct SDL3ClipboardIdleTests {
     #expect(clipboard.readPlainText() == "copied-from-app")
     #expect(
       clipboard.flushPendingWrites { text in
-        setCalls.append(text)
+        setCalls.append(text.plainText ?? "")
         return true
       })
     #expect(setCalls == ["copied-from-app"])
     #expect(
       !clipboard.flushPendingWrites { text in
-        setCalls.append(text)
+        setCalls.append(text.plainText ?? "")
         return true
       })
     #expect(setCalls == ["copied-from-app"])
@@ -87,7 +87,7 @@ struct SDL3ClipboardIdleTests {
     var getCalls = 0
     clipboard.refreshFromOS {
       getCalls += 1
-      return "copied-externally"
+      return .init(payload: .plainText("copied-externally"))
     }
     #expect(getCalls == 1)
     #expect(clipboard.readPlainText() == "copied-externally")
@@ -96,12 +96,12 @@ struct SDL3ClipboardIdleTests {
     clipboard.writePlainText("local-pending")
     clipboard.refreshFromOS {
       getCalls += 1
-      return "stale-external"
+      return .init(payload: .plainText("stale-external"))
     }
     #expect(clipboard.readPlainText() == "local-pending")
     #expect(
       clipboard.flushPendingWrites { text in
-        setCalls.append(text)
+        setCalls.append(text.plainText ?? "")
         return true
       })
     #expect(setCalls == ["copied-from-app", "local-pending"])
@@ -110,16 +110,16 @@ struct SDL3ClipboardIdleTests {
     clipboard.clear()
     #expect(
       clipboard.flushPendingWrites { text in
-        setCalls.append(text)
+        setCalls.append(text.plainText ?? "")
         return true
       })
     #expect(setCalls == ["copied-from-app", "local-pending", ""])
     #expect(
       !clipboard.flushPendingWrites { text in
-        setCalls.append(text)
+        setCalls.append(text.plainText ?? "")
         return true
       })
-    #expect(clipboard.read() == nil)
+    #expect(clipboard.read().isEmpty)
   }
 }
 
@@ -143,6 +143,51 @@ extension SDL3LiveIntegrationTests {
 
     host.clipboard.clear()
     host.syncClipboardOnMainThread()
-    #expect(host.clipboard.read() == nil)
+    #expect(host.clipboard.read().isEmpty)
+  }
+}
+
+extension SDL3LiveIntegrationTests {
+  @Test("SDL clipboard callbacks serve bytes to independent readers and clear on replacement")
+  func dataOfferRoundTrip() throws {
+    let driver = try SDL3Driver.acquire(videoDriverOverride: "dummy")
+    defer { driver.release() }
+    var payload = ClipboardPayload.plainText("Serena")
+    payload.set([255, 216, 0, 255, 217], for: .jpeg)
+    payload.setString("GIF89a", for: .gif)
+    payload.setString("{\\rtf1 sample}", for: .rtf)
+    payload.setString("file:///tmp/first\r\nfile:///tmp/second", for: .uriList)
+    #expect(driver.offerClipboard(payload))
+    let metadata = driver.readClipboard(includeData: false)
+    #expect(metadata.types == payload.availableTypes)
+    #expect(metadata.payload == .plainText("Serena"))
+    #expect(driver.readClipboard(includeData: true).payload == payload)
+    let replacement = ClipboardPayload(representations: [.png: [0, 1, 2, 3]])
+    #expect(driver.offerClipboard(replacement))
+    #expect(driver.readClipboard(includeData: true).payload == replacement)
+    #expect(driver.offerClipboard(.init()))
+    #expect(driver.readClipboard(includeData: true).payload.isEmpty)
+  }
+
+  @Test("Fresh readers resume on the next host wake, including shutdown with pending reads")
+  func asyncReadAndInvalidate() async throws {
+    let driver = try SDL3Driver.acquire(videoDriverOverride: "dummy")
+    defer { driver.release() }
+    let (wakes, wake) = AsyncStream<Void>.makeStream()
+    let clipboard = SDL3Clipboard { wake.yield() }
+    let payload = ClipboardPayload(representations: [.png: [5, 6, 7]])
+    #expect(driver.offerClipboard(payload))
+    let pending = Task { await clipboard.readFresh() }
+    var iterator = wakes.makeAsyncIterator()
+    _ = await iterator.next()
+    clipboard.flushPendingWritesOnMainThread(driver: driver)
+    #expect(await pending.value == payload)
+    #expect(clipboard.read() == payload)
+    let last = Task { await clipboard.readFresh() }
+    _ = await iterator.next()
+    clipboard.invalidate()
+    #expect(await last.value.isEmpty)
+    #expect(await clipboard.readFresh().isEmpty)
+    wake.finish()
   }
 }

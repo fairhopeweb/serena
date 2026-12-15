@@ -76,6 +76,7 @@
   /// Keeps the opaque `NSEvent` monitor token on Thread 0.
   @MainActor
   internal final class EventMonitorTokenBox {
+    internal var removeTracker: (@MainActor () -> Void)?
     private let token: Any
 
     internal init(_ token: Any) {
@@ -83,6 +84,8 @@
     }
 
     internal func remove() {
+      removeTracker?()
+      removeTracker = nil
       NSEvent.removeMonitor(token)
     }
   }

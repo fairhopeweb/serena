@@ -113,7 +113,7 @@ extension SerenaAppHost {
   }
 
   package func syncVirtualScrollOffsetsIfNeeded() async {
-    await deliverScrollUpdates()
+    await deliverScrollUpdates(presented: true)
     await subtreeCache.scrollHost.syncVirtualScrollOffsetsIfNeeded(
       tables: tables,
       session: session

@@ -107,7 +107,7 @@ struct SerenaHostClipboardTests {
   @Test("MemoryClipboard preserves multi-MIME payloads, concealed flag, and change count")
   func multiMIMEAndConcealedClipboard() throws {
     let clipboard = MemoryClipboard()
-    #expect(clipboard.read() == nil)
+    #expect(clipboard.read().isEmpty)
     #expect(clipboard.availableTypes().isEmpty)
     #expect(clipboard.changeCount == 0)
 
@@ -130,7 +130,7 @@ struct SerenaHostClipboardTests {
       ]
     )
 
-    let readBack = try #require(clipboard.read())
+    let readBack = clipboard.read()
     #expect(readBack.plainText == "Serena UI")
     #expect(readBack.html == "<b>Serena UI</b>")
     #expect(readBack.pngBytes == [0x89, 0x50, 0x4E, 0x47])
@@ -140,14 +140,14 @@ struct SerenaHostClipboardTests {
 
     clipboard.writePlainText("s3cr3t-token", isConcealed: true)
     #expect(clipboard.changeCount == 2)
-    let secret = try #require(clipboard.read())
+    let secret = clipboard.read()
     #expect(secret.isConcealed == true)
     #expect(secret.plainText == "s3cr3t-token")
     #expect(clipboard.availableTypes() == [.plainText])
 
     clipboard.clear()
     #expect(clipboard.changeCount == 3)
-    #expect(clipboard.read() == nil)
+    #expect(clipboard.read().isEmpty)
     #expect(clipboard.availableTypes().isEmpty)
   }
 
@@ -164,7 +164,7 @@ struct SerenaHostClipboardTests {
       }
     }
     #expect(clipboard.changeCount == 32)
-    #expect(clipboard.read() != nil)
+    #expect(!clipboard.read().isEmpty)
   }
 }
 

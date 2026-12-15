@@ -43,9 +43,10 @@ extension ScrollCoordinator {
     containers[id] = entry
   }
 
-  internal func drainScrollPhaseChanges() -> [(nodeID: NodeID, from: ScrollPhase, to: ScrollPhase)]
-  {
-    geometryChanged = false
+  internal func drainScrollPhaseChanges(
+    keepGeometryPending: Bool
+  ) -> [(nodeID: NodeID, from: ScrollPhase, to: ScrollPhase)] {
+    if !keepGeometryPending { geometryChanged = false }
     guard !phaseChanges.isEmpty else { return [] }
     var result: [(NodeID, ScrollPhase, ScrollPhase)] = []
     result.reserveCapacity(phaseChanges.count)
@@ -64,9 +65,12 @@ extension RenderPipeline {
     scroll.geometryChanged || !scroll.phaseChanges.isEmpty
   }
 
-  /// Delivers ordered transitions for mounted observers and acknowledges geometry changes.
-  package func drainScrollPhaseChanges() -> [(nodeID: NodeID, from: ScrollPhase, to: ScrollPhase)] {
-    scroll.drainScrollPhaseChanges()
+  /// Phase transitions can be consumed during input. A stationary pointer still needs a
+  /// new pick when the render actor has published the corresponding presentation geometry.
+  package func drainScrollPhaseChanges(
+    keepGeometryPending: Bool = false
+  ) -> [(nodeID: NodeID, from: ScrollPhase, to: ScrollPhase)] {
+    scroll.drainScrollPhaseChanges(keepGeometryPending: keepGeometryPending)
   }
 
   /// Child displacement subtracted at paint time, including virtual bases and content alignment.

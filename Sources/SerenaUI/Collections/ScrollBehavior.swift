@@ -139,6 +139,7 @@ extension ScrollLayoutHelpers {
 extension LoweredNode {
   fileprivate var hasLiveGeometry: Bool {
     geometryReaderReport != nil || !geometryChangeObservers.isEmpty
+      || action?.interactionExtras?.inputHandlers.hasHover == true || action?.onHover != nil
       || children.contains(where: { $0.hasLiveGeometry })
   }
 }

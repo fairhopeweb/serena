@@ -186,7 +186,7 @@ extension SDL3TouchFingerTests {
         .scroll(
           ScrollEvent(
             position: pos, delta: SIMD2(0.0, 10.0), phase: .changed, isPrecise: true,
-            timestamp: 0.32
+            isDirectionInvertedFromDevice: true, timestamp: 0.32
           )
         )
       ]

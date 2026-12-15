@@ -62,13 +62,14 @@ package struct SDL3ProcTable: BitwiseCopyable, Sendable, Equatable {
   package let hasPollEvent: Bool
   package let hasGetClipboardText: Bool
   package let hasSetClipboardText: Bool
+  package let hasClipboardData: Bool
 
   package var isComplete: Bool {
     hasGetVersion && hasInit && hasQuit && hasCreateWindow && hasDestroyWindow && hasPollEvent
   }
 
   package var supportsClipboard: Bool {
-    hasGetClipboardText && hasSetClipboardText
+    hasGetClipboardText && hasSetClipboardText && hasClipboardData
   }
 
   package init(
@@ -79,7 +80,8 @@ package struct SDL3ProcTable: BitwiseCopyable, Sendable, Equatable {
     hasDestroyWindow: Bool,
     hasPollEvent: Bool,
     hasGetClipboardText: Bool,
-    hasSetClipboardText: Bool
+    hasSetClipboardText: Bool,
+    hasClipboardData: Bool
   ) {
     self.hasGetVersion = hasGetVersion
     self.hasInit = hasInit
@@ -89,6 +91,7 @@ package struct SDL3ProcTable: BitwiseCopyable, Sendable, Equatable {
     self.hasPollEvent = hasPollEvent
     self.hasGetClipboardText = hasGetClipboardText
     self.hasSetClipboardText = hasSetClipboardText
+    self.hasClipboardData = hasClipboardData
   }
 }
 
@@ -208,7 +211,11 @@ package final class SDL3DynamicLoader: Sendable {
       hasDestroyWindow: box.hasSymbol("SDL_DestroyWindow"),
       hasPollEvent: box.hasSymbol("SDL_PollEvent"),
       hasGetClipboardText: box.hasSymbol("SDL_GetClipboardText"),
-      hasSetClipboardText: box.hasSymbol("SDL_SetClipboardText")
+      hasSetClipboardText: box.hasSymbol("SDL_SetClipboardText"),
+      hasClipboardData: [
+        "SDL_GetClipboardData", "SDL_SetClipboardData", "SDL_HasClipboardData",
+        "SDL_GetClipboardMimeTypes", "SDL_ClearClipboardData",
+      ].allSatisfy { box.hasSymbol($0) }
     )
   }
 }

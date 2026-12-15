@@ -11,7 +11,8 @@
     private static let ringCapacity: Int = 256
 
     private struct RingStorage: Sendable {
-      var ring: [MacScrollSample]
+      var ring: [MacInputSample]
+      var velocity = ScrollVelocitySampler()
       var head: Int = 0
       var count: Int = 0
       var wake: (@Sendable () -> Void)?
@@ -19,8 +20,8 @@
       var monitorToken: EventMonitorTokenBox?
 
       init(wake: @escaping @Sendable () -> Void) {
-        self.ring = [MacScrollSample](
-          repeating: MacScrollSample(),
+        self.ring = [MacInputSample](
+          repeating: .scroll(MacScrollSample()),
           count: MacScrollMonitor.ringCapacity
         )
         self.wake = wake
@@ -38,15 +39,25 @@
 
       @MainActor
       func recordEvent(_ event: NSEvent) {
-        guard let eventWindow = event.window,
+        // A flags-only event may be dispatched without a window by AppKit.
+        let keyWindow = event.type == .flagsChanged ? NSApp?.keyWindow : nil
+        guard let eventWindow = event.window ?? keyWindow,
           let targetWindow = windowRef.window,
           eventWindow === targetWindow
         else {
           return
         }
-        let sample = MacScrollMonitor.extractSample(from: event, in: eventWindow)
+        let native = MacScrollMonitor.extractSample(from: event, in: eventWindow)
         let wakeToCall: (@Sendable () -> Void)? = storage.withLock { current in
           guard !current.isUninstalled else { return nil }
+          var sample = native
+          if case .scroll(var scroll) = native {
+            scroll.velocity = current.velocity.sample(
+              SIMD2(scroll.deltaX, scroll.deltaY), at: scroll.timestamp,
+              reset: scroll.phase == MacScrollPhase.began.rawValue
+            )
+            sample = .scroll(scroll)
+          }
           if current.count < MacScrollMonitor.ringCapacity {
             let tail = (current.head + current.count) % MacScrollMonitor.ringCapacity
             current.ring[tail] = sample
@@ -74,6 +85,7 @@
     /// Installs a local scroll-wheel monitor bound strictly to `window` on OS Thread 0.
     package static func install(
       window: NativeSurfaceHandle,
+      drawsWhileInactive: Bool = false,
       wake: @escaping @Sendable () -> Void
     ) -> MacScrollMonitor? {
       MacThread0Trampoline.runIfMainThread {
@@ -84,7 +96,7 @@
         let shared = SharedState(windowRef: WeakWindowBox(nsWindow), wake: wake)
         guard
           let rawToken = NSEvent.addLocalMonitorForEvents(
-            matching: .scrollWheel,
+            matching: [.scrollWheel, .flagsChanged, .magnify],
             handler: { event in
               MainActor.assumeIsolated {
                 shared.recordEvent(event)
@@ -96,18 +108,24 @@
           return nil
         }
         let tokenBox = EventMonitorTokenBox(rawToken)
+        if drawsWhileInactive, let content = nsWindow.contentView {
+          let tracker = InactivePointerTracker(view: content) { [weak shared] event in
+            shared?.recordEvent(event)
+          }
+          tokenBox.removeTracker = { tracker.remove() }
+        }
         shared.storage.withLock { $0.monitorToken = tokenBox }
         return MacScrollMonitor(state: shared)
       } ?? nil
     }
 
     /// Drains up to `maxCount` buffered scroll samples in FIFO order.
-    package func drainSamples(maxCount: Int) -> [MacScrollSample] {
+    package func drainSamples(maxCount: Int) -> [MacInputSample] {
       guard maxCount > 0 else { return [] }
       return state.storage.withLock { current in
         guard !current.isUninstalled, current.count > 0 else { return [] }
         let toCopy = min(current.count, maxCount)
-        var out: [MacScrollSample] = []
+        var out: [MacInputSample] = []
         out.reserveCapacity(toCopy)
         for index in 0..<toCopy {
           out.append(current.ring[(current.head + index) % Self.ringCapacity])
@@ -144,7 +162,9 @@
     // MARK: - Sample Extraction
 
     @MainActor
-    private static func extractSample(from event: NSEvent, in window: NSWindow) -> MacScrollSample {
+    private static func extractSample(from event: NSEvent, in window: NSWindow) -> MacInputSample {
+      let modifiers = KeyModifiers(rawValue: mapModifiers(event.modifierFlags))
+      if event.type == .flagsChanged { return .modifiersChanged(modifiers) }
       let contentView = window.contentView
       let bounds = contentView?.bounds ?? window.contentRect(forFrameRect: window.frame)
       let loc =
@@ -152,6 +172,35 @@
       let x = Float(loc.x)
       let y: Float =
         (contentView?.isFlipped == true) ? Float(loc.y) : Float(bounds.size.height - loc.y)
+
+      if event.type == .magnify {
+        let phase: GestureInputPhase
+        if event.phase.contains(.cancelled) {
+          phase = .cancelled
+        } else if event.phase.contains(.ended) {
+          phase = .ended
+        } else if event.phase.contains(.began) {
+          phase = .began
+        } else {
+          phase = .changed
+        }
+        return .magnify(
+          MagnifyEvent(
+            delta: Float(event.magnification), position: SIMD2(x, y), phase: phase
+          ))
+      }
+      if event.type != .scrollWheel {
+        let phase: PointerPhase =
+          switch event.type {
+          case .mouseEntered: .entered
+          case .mouseExited: .exited
+          default: .moved
+          }
+        return .pointer(
+          PointerEvent(
+            position: SIMD2(x, y), phase: phase, modifiers: modifiers, timestamp: event.timestamp
+          ))
+      }
 
       let precise = event.hasPreciseScrollingDeltas
       var rawX = event.scrollingDeltaX
@@ -165,17 +214,19 @@
       let deltaX: Float = negX == 0.0 ? 0.0 : negX
       let deltaY: Float = negY == 0.0 ? 0.0 : negY
 
-      return MacScrollSample(
-        x: x,
-        y: y,
-        deltaX: deltaX,
-        deltaY: deltaY,
-        phase: mapEventPhase(event.phase),
-        momentumPhase: mapMomentumPhase(event.momentumPhase),
-        hasPrecise: precise ? 1 : 0,
-        modifiers: mapModifiers(event.modifierFlags),
-        timestamp: event.timestamp
-      )
+      return .scroll(
+        MacScrollSample(
+          x: x,
+          y: y,
+          deltaX: deltaX,
+          deltaY: deltaY,
+          phase: mapEventPhase(event.phase),
+          momentumPhase: mapMomentumPhase(event.momentumPhase),
+          isPrecise: precise,
+          isDirectionInvertedFromDevice: event.isDirectionInvertedFromDevice,
+          modifiers: modifiers.rawValue,
+          timestamp: event.timestamp
+        ))
     }
 
     private static func mapEventPhase(_ phase: NSEvent.Phase) -> UInt8 {
@@ -202,7 +253,43 @@
       if flags.contains(.control) { out |= (1 << 1) }
       if flags.contains(.option) { out |= (1 << 2) }
       if flags.contains(.command) { out |= (1 << 3) }
+      if flags.contains(.capsLock) { out |= (1 << 4) }
       return out
+    }
+  }
+
+  /// The tracking area observes inactive windows only. SDL supplies active-window motion.
+  @MainActor
+  private final class InactivePointerTracker: NSResponder {
+    private weak var view: NSView?
+    private var area: NSTrackingArea?
+    private let record: @MainActor (NSEvent) -> Void
+
+    init(view: NSView, record: @escaping @MainActor (NSEvent) -> Void) {
+      self.view = view
+      self.record = record
+      super.init()
+      let area = NSTrackingArea(
+        rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited],
+        owner: self, userInfo: nil
+      )
+      self.area = area
+      view.addTrackingArea(area)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func remove() {
+      if let area { view?.removeTrackingArea(area) }
+      area = nil
+    }
+
+    override func mouseMoved(with event: NSEvent) { capture(event) }
+    override func mouseEntered(with event: NSEvent) { capture(event) }
+    override func mouseExited(with event: NSEvent) { capture(event) }
+
+    private func capture(_ event: NSEvent) {
+      if event.window?.isKeyWindow == false { record(event) }
     }
   }
 #endif

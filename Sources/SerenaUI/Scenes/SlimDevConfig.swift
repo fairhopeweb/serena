@@ -248,6 +248,7 @@ extension WindowSceneDescriptor {
       maxSize: nextMaxSize,
       resizable: resizable,
       resizability: resizability,
+      drawsWhileInactive: drawsWhileInactive,
       titlebarStyle: titlebarStyle,
       decorations: decorations,
       transparent: transparent,

@@ -34,6 +34,7 @@ extension SDL3DecodedEvent {
       .windowMouseLeave(let wid, _),
       .mouseMotion(let wid, _, _, _),
       .mouseButton(let wid, _, _, _, _, _, _),
+      .pinch(let wid, _, _, _),
       .mouseWheel(let wid, _, _, _, _, _, _),
       .key(let wid, _, _, _, _, _, _),
       .textInput(let wid, _),

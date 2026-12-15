@@ -204,12 +204,15 @@ extension SDL3WindowHost {
   internal static func installMacScrollBridgeIfSupported(
     driver: SDL3Driver,
     window: SDLWindowHandle,
+    drawsWhileInactive: Bool,
     wakeShared: SDL3WakeHandle.SharedState
   ) -> SDL3MacScrollBridge? {
     guard let nsWindow = resolveCocoaWindowHandle(driver: driver, window: window) else {
       return nil
     }
-    return SDL3MacScrollBridge.install(nsWindow: nsWindow, wakeShared: wakeShared)
+    return SDL3MacScrollBridge.install(
+      nsWindow: nsWindow, drawsWhileInactive: drawsWhileInactive, wakeShared: wakeShared
+    )
   }
 
   /// Reinterprets an SDL3 signed `Int64` X11 window property as an unsigned `UInt64` `Window` ID,
@@ -367,7 +370,8 @@ extension SDL3WindowHost {
       windowState.needsRedraw = true
     case .liveResizeChange(let active):
       windowState.isInLiveResize = active
-    case .pointer, .key, .scroll, .ime, .fileDrop, .magnify, .scenePhaseChange, .openURL:
+    case .pointer, .key, .modifiersChanged, .scroll, .ime, .fileDragHover, .fileDragLeave,
+      .fileDrop, .magnify, .scenePhaseChange, .openURL:
       break
     }
   }

@@ -5,12 +5,17 @@
 @_exported public import struct SerenaEdit.TextEdit
 @_exported public import struct SerenaEdit.TextSelection
 @_exported public import enum SerenaHostSPI.BehindWindowMaterial
+@_exported public import enum SerenaHostSPI.ClipboardMIME
+@_exported public import struct SerenaHostSPI.ClipboardPayload
+@_exported public import protocol SerenaHostSPI.ClipboardStore
 @_exported public import enum SerenaHostSPI.ContentSizing
 @_exported public import enum SerenaHostSPI.CursorStyle
 @_exported public import enum SerenaHostSPI.DesktopLaunchResult
 @_exported public import struct SerenaHostSPI.EmbeddedSurfaceHandle
 @_exported public import enum SerenaHostSPI.FileDialogResult
+@_exported public import struct SerenaHostSPI.FileDragEvent
 @_exported public import struct SerenaHostSPI.FileDropEvent
+@_exported public import enum SerenaHostSPI.FileDropKind
 @_exported public import enum SerenaHostSPI.GestureInputPhase
 @_exported public import struct SerenaHostSPI.GlobalModifierTrigger
 @_exported public import enum SerenaHostSPI.GlobalModifierTriggerMode
@@ -32,6 +37,7 @@
 @_exported public import struct SerenaHostSPI.NativeSurfaceID
 @_exported public import struct SerenaHostSPI.NativeSurfacePlacement
 @_exported public import struct SerenaHostSPI.NativeSurfaceSnapshot
+@_exported public import struct SerenaHostSPI.OSDragPayload
 @_exported public import struct SerenaHostSPI.OSNotificationAction
 @_exported public import enum SerenaHostSPI.OSNotificationDeliveryStatus
 @_exported public import struct SerenaHostSPI.OSNotificationResponse

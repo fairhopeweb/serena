@@ -35,10 +35,7 @@ internal struct SDL3TranslationResult: Sendable, Equatable {
 
 /// Pure, stateful translator converting decoded SDL3 events into portable `HostEvent`s.
 ///
-/// Tracks `lastPointerPosition`, `activeWindowID`, `scaleFactor`, `pressedModifiers`,
-/// `wakeEventType`, batched OS drag-and-drop state, and `isTextInputActive` (suppressing
-/// duplicate character-producing `KEY_DOWN` events while SDL text input is active so
-/// `SerenaAppHost` does not double-type characters).
+/// Tracks per-window modifiers, pointer contacts, drag batches and text-input ownership.
 internal struct SDL3EventTranslator: Sendable {
   static let defaultScrollLinePixels: Float = 32.0
   static let defaultPreciseScrollPixels: Float = 10.0
@@ -59,14 +56,15 @@ internal struct SDL3EventTranslator: Sendable {
   var scrollLinePixels: Float
   var preciseScrollPixels: Float
   let hasNativeMacScrollMonitor: Bool
+  var wheelVelocity = ScrollVelocitySampler()
   var scrollState = SDL3ScrollMachine.State()
-  private var dropBatch: SDL3DropMachine.Batch?
-  internal var suppressedTextScancodes: Set<UInt32>
+  private var dropState = DragDropMachine.State()
+  var nativeMacDropBridgeActive = false
 
   var lastPreciseWheelTimestampNS: UInt64 { scrollState.lastPreciseNS ?? 0 }
   var activeTouchFingers: [TouchFingerKey: UInt64] { scrollState.fingers }
   var isTwoFingerTrackpadContact: Bool { scrollState.hasContact }
-  var isDropBatchActive: Bool { dropBatch != nil }
+  var isDropBatchActive: Bool { dropState.hovering }
 
   internal var scenePhaseState: ScenePhaseMachine.State
   internal var scenePhaseSequence: AttemptSequence
@@ -98,7 +96,6 @@ internal struct SDL3EventTranslator: Sendable {
       (preciseScrollPixels.isFinite && preciseScrollPixels > 0.0)
       ? preciseScrollPixels : Self.defaultPreciseScrollPixels
     self.hasNativeMacScrollMonitor = hasNativeMacScrollMonitor
-    self.suppressedTextScancodes = []
     self.scenePhaseState = ScenePhaseMachine.State(
       focused: initialFocused,
       visible: initialVisible
@@ -108,13 +105,10 @@ internal struct SDL3EventTranslator: Sendable {
 
   mutating func setTextInputActive(_ active: Bool) {
     isTextInputActive = active
-    if !active {
-      suppressedTextScancodes.removeAll(keepingCapacity: true)
-    }
   }
 
   mutating func resetDropBatch() {
-    dropBatch = nil
+    dropState = .init()
   }
 
   private mutating func translateClose() -> SDL3TranslationResult {
@@ -171,7 +165,7 @@ internal struct SDL3EventTranslator: Sendable {
       return translateWindowEvent(event, queries: queries)
     case .mouseMotion,
       .mouseButton,
-      .mouseWheel,
+      .mouseWheel, .pinch,
       .finger,
       .key,
       .textInput,
@@ -201,12 +195,19 @@ internal struct SDL3EventTranslator: Sendable {
         y: y,
         timestampNS: ts
       )
-    case .mouseWheel(let windowID, let x, let y, _, let mx, let my, let ts):
+    case .pinch(let windowID, let phase, let scale, _):
+      guard matchesWindow(windowID), !hasNativeMacScrollMonitor else { return .empty }
+      let magnify = MagnifyEvent(
+        delta: phase == .changed ? scale - 1 : 0, position: lastPointerPosition, phase: phase
+      )
+      return SDL3TranslationResult(
+        events: [.magnify(magnify)], needsRedraw: false, wasWakeEvent: false)
+    case .mouseWheel(let windowID, let x, let y, let flipped, let mx, let my, let ts):
       return translateMouseWheel(
         windowID: windowID,
         x: x,
         y: y,
-        mouseX: mx,
+        flipped: flipped, mouseX: mx,
         mouseY: my,
         timestampNS: ts
       )
@@ -248,12 +249,12 @@ internal struct SDL3EventTranslator: Sendable {
   }
 
   private mutating func translateDrop(
-    _ event: SDL3DropMachine.Event, windowID: UInt32
+    _ event: DragDropMachine.Event, windowID: UInt32
   ) -> SDL3TranslationResult {
-    guard matchesWindow(windowID) else { return .empty }
+    guard !nativeMacDropBridgeActive, matchesWindow(windowID) else { return .empty }
     var result = SDL3TranslationResult.empty
-    SDL3DropMachine.step(state: &dropBatch, event: event).forEachEffect {
-      result.events.append(.fileDrop($0))
+    DragDropMachine.step(state: &dropState, event: event).forEachEffect {
+      result.events.append($0)
     }
     return result
   }
@@ -461,13 +462,13 @@ extension SDL3EventTranslator {
   private mutating func translateWindowFocusLost(windowID: UInt32) -> SDL3TranslationResult {
     guard matchesWindow(windowID) else { return .empty }
     let cancelScroll = cancelScrollGesture(timestampNS: 0)
+    let hadModifiers = !pressedModifiers.isEmpty
     pressedModifiers = []
-    suppressedTextScancodes.removeAll(keepingCapacity: true)
-    resetDropBatch()
-    var events: [HostEvent] = []
+    var events = translateDrop(.cancel, windowID: windowID).events
     if let cancelScroll {
       events.append(.scroll(cancelScroll))
     }
+    if hadModifiers { events.append(.modifiersChanged([])) }
     events.append(.focusChange(false))
     appendScenePhaseTransition(.focusChanged(false), to: &events)
     return SDL3TranslationResult(events: events, needsRedraw: false, wasWakeEvent: false)
@@ -484,6 +485,10 @@ extension SDL3EventTranslator {
     )
     effects.forEachEffect { effect in
       if case .phaseChanged(_, let to) = effect {
+        if to != .active && !pressedModifiers.isEmpty {
+          pressedModifiers = []
+          events.append(.modifiersChanged([]))
+        }
         events.append(.scenePhaseChange(to))
       }
     }

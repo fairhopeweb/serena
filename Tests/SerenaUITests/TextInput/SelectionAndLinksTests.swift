@@ -6,6 +6,7 @@ import SerenaRender
 import SerenaRuntime
 import SerenaText
 import Testing
+
 @testable import SerenaUI
 
 #if canImport(FoundationEssentials)
@@ -97,7 +98,7 @@ struct SelectionAndLinksTests {
       try await sendPointer(host, at: pt0, phase: .up, clickCount: 2, timestamp: 0.12)
       #expect(host.selectedReadOnlyText == "Hello")
       try await sendCmdC(host, at: 0.14)
-      #expect(clipboard.read()?.plainText == "Hello")
+      #expect(clipboard.read().plainText == "Hello")
 
       // Triple-click line.
       try await sendPointer(host, at: pt0, phase: .down, clickCount: 3, timestamp: 0.2)
@@ -114,7 +115,7 @@ struct SelectionAndLinksTests {
       #expect(multiSelected.contains("\n") && multiSelected.hasPrefix("Hello"))
       #expect(multiSelected.hasSuffix("copy"))
       try await sendCmdC(host, at: 0.4)
-      #expect(clipboard.read()?.plainText == multiSelected)
+      #expect(clipboard.read().plainText == multiSelected)
 
       _ = try await host.commitAndRender(at: 0.45)
       let fb = await host.pipeline.framebuffer()

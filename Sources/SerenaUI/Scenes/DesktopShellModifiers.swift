@@ -16,6 +16,7 @@ public struct CommandMenuItem: Sendable {
   public let explicitID: String?
   public let title: String
   public let keyEquivalent: String?
+  internal var shortcutCode: KeyCode?
   public let modifiers: KeyModifiers
   public let isSeparator: Bool
   public let isEnabled: Bool
@@ -115,6 +116,7 @@ public struct CommandMenuItem: Sendable {
       id: effectiveID,
       title: title,
       keyEquivalent: keyEquivalent,
+      shortcutCode: shortcutCode,
       modifiers: modifiers,
       isSeparator: false,
       isEnabled: isEnabled,
