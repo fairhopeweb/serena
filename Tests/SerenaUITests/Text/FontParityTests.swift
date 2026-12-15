@@ -57,7 +57,7 @@ struct FontParityTests {
 
     let fluent = Font.body.weight(.semiBold).width(.condensed).italic().monospaced()
       .resolvedTextStyle(in: theme)
-    #expect(fluent.fontFamily == "JetBrains Mono")
+    #expect(fluent.fontFamily == theme.typography.mono.fontFamily)
     #expect(fluent.weight == .semiBold)
     #expect(fluent.fontWidth == 85.0)
     #expect(fluent.style == .italic)
@@ -116,7 +116,7 @@ struct FontParityTests {
     #expect(inherited.weight == .semiBold)
 
     let innerDesign = try #require(Self.findNode(desc, key: "t-inner-design")?.text?.1)
-    #expect(innerDesign.fontFamily == "JetBrains Mono")
+    #expect(innerDesign.fontFamily == host.environment.theme.typography.mono.fontFamily)
     #expect(innerDesign.fontWidth == 85.0)
 
     let innerWidth = try #require(Self.findNode(desc, key: "t-inner-width")?.text?.1)
@@ -140,8 +140,38 @@ struct FontParityTests {
     #expect(nested.fontWidth == 75.0)
 
     let concat = try #require(Self.findNode(desc, key: "t-concat")?.text?.1)
-    #expect(concat.fontFamily == "JetBrains Mono")
+    #expect(concat.fontFamily == host.environment.theme.typography.mono.fontFamily)
     #expect(concat.fontWidth == 85.0)
+  }
+
+  @Test("Custom fixed sizes, proportional scale and OpenType overrides reach paragraphs and runs")
+  @AppActor
+  func textScale() async throws {
+    var theme = Theme.light
+    theme.typography.mono.fontFamily = "Custom Mono"
+    let font = Font.custom("My Font", size: 15)
+      .features(["liga": 0, "calt": 0]).monospacedDigit()
+      .variation(.init("wght"), 400).variation(.init("wght"), 450)
+    let run = StyledTextRun("hello", fontSize: 11)
+    let root = VStack {
+      Text(styledRuns: [run]).font(font).id("zoom")
+      Text(styledRuns: [run]).font(.custom("My Font", fixedSize: 15)).id("fixed")
+      Text("code").font(.body.monospaced()).id("mono")
+      Text("floor").font(.system(size: 20)).environment(\.textScale, -1).id("floor")
+    }.environment(\.textScale, 4)
+    let host = await SerenaAppHost.start(root: root, theme: theme)
+    let desc = host.lowerDescriptor()
+    let zoom = try #require(Self.findNode(desc, key: "zoom"))
+    let style = try #require(zoom.text?.1)
+    #expect(style.fontFeatures == ["liga": 0, "calt": 0, "tnum": 1])
+    #expect(style.variationCoords == [.init(tag: .init("wght"), value: 450)])
+    #expect(style.fontSize == 45)
+    #expect(zoom.textSpans.first?.fontSize == 33)
+    let fixed = try #require(Self.findNode(desc, key: "fixed"))
+    #expect(fixed.text?.1.fontSize == 15)
+    #expect(fixed.textSpans.first?.fontSize == 11)
+    #expect(Self.findNode(desc, key: "mono")?.text?.1.fontFamily == "Custom Mono")
+    #expect(Self.findNode(desc, key: "floor")?.text?.1.fontSize == 10)
   }
 
   @Test("Host schedules a reissued family while the prior attempt is still claimed")

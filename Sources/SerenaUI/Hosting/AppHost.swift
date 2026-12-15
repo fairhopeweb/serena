@@ -73,6 +73,7 @@ public final class SerenaAppHost<Root: View> {
   internal let nativeSurfaceState = NativeSurfaceHostState()
   internal let motionState = MotionHostState()
   internal let systemFontTaskStore = SystemFontTaskStore()
+  private var fontObservation: FontRegistry.Observation?
   internal let defaultFontResolutionPolicy: FontResolutionPolicy
 
   internal var activePresentationEscapeHandlers: [PresentationEscapeHandler] = []
@@ -120,6 +121,15 @@ public final class SerenaAppHost<Root: View> {
     env.clipboard = MemoryClipboard()
     env.appStorageProvider = appStorageProvider ?? MemoryAppStorageProvider()
     self.environment = env
+    textSelection.scrollHost = subtreeCache.scrollHost
+    fontObservation = FontRegistry.observe { [weak self] in
+      Task { @AppActor [weak self] in
+        guard let self, self.session.syncRegisteredFonts() else { return }
+        needsPresent = true
+        subtreeCache.tracker.markRootDirty()
+        onWakeNeeded?()
+      }
+    }
   }
 
   /// Convenience factory spinning up `AppSession` and `@RenderActor RenderPipeline` for `root`.
@@ -235,6 +245,7 @@ extension SerenaAppHost {
     resyncRoot: inout LoweredNode?
   ) -> SceneCommit {
     let resolvedTime = resolveTimestamp(timestamp)
+    if session.syncRegisteredFonts() { subtreeCache.tracker.markRootDirty() }
     geometry.resetExternalRetriesIfNeeded(
       externalEpoch: subtreeCache.tracker.externalInvalidationEpoch
     )

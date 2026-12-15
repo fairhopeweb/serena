@@ -26,6 +26,7 @@ extension TextSystem {
   }
 
   internal mutating func resolveFontCached(for style: TextStyle) -> SFNTFontFace {
+    syncRegisteredFonts()
     let opszBits: UInt32 =
       hasVariableFonts ? (style.fontSize.isFinite ? style.fontSize.bitPattern : 0) : 0
     let key = FontResolveKey(

@@ -81,35 +81,68 @@ internal struct ContinuousHoverState {
 
 extension SerenaAppHost {
   /// Re-pick the committed presentation without synthesizing a pointer move or drag.
-  internal func refreshHoverAfterScroll() async {
+  internal func refreshStationaryHover() async {
     guard tables.hasHoverHandlers, let point = pointerArena.lastPointerPosition else { return }
     let (result, presented) = await session.pipeline.pickPointer(
       at: point, lastPosition: point,
       includePresentation: !pointerArena.gestureHost.coordinateSpaceNodeIDs.isEmpty
     )
     guard pointerArena.lastPointerPosition == point else { return }
-    pointerArena.updateHoverState(
+    if pointerArena.updateHoverState(
       for: .moved, hits: effectiveHits(from: result.hits), actions: tables.actionsByNodeID,
-      presented: presented, stationary: true
-    )
+      session: session, presented: presented, stationary: true
+    ) {
+      needsPresent = true
+    }
   }
 }
 
 extension PointerArena {
   // MARK: - Hover Tracking
 
+  internal func pickAndUpdateHover(
+    _ pointer: PointerEvent, tables: CommitTableIndex, textSelection: TextSelectionCoordinator,
+    session: AppSession, subtreeCache: SubtreeCacheStore, markNeedsPresent: () -> Void
+  ) async -> (PickResult, [HitEntry], [PickHit]) {
+    if pointer.phase == .exited || pointer.phase == .cancelled {
+      lastPointerPosition = nil
+    } else if pointer.position.x.isFinite && pointer.position.y.isFinite {
+      lastPointerPosition = pointer.position
+    }
+    let needsPresentation =
+      pointer.phase == .down || !gestureHost.coordinateSpaceNodeIDs.isEmpty
+      || (pointer.phase == .moved && textSelection.editableDragState != .idle)
+    let (result, presented) = await session.pipeline.pickPointer(
+      at: pointer.position, lastPosition: lastPointerPosition,
+      includePresentation: needsPresentation
+    )
+    let activeHits = tables.effectiveHits(
+      from: result.hits, session: session, subtreeCache: subtreeCache
+    )
+    if updateHoverState(
+      for: pointer.phase, hits: activeHits, actions: tables.actionsByNodeID, session: session,
+      presented: presented
+    ) {
+      markNeedsPresent()
+    }
+
+    return (result, presented, activeHits)
+  }
+
   internal func updateHoverState(
     for phase: PointerPhase,
     hits: [PickHit],
     actions: [NodeID: ActionRecord],
+    session: AppSession,
     presented: [HitEntry] = [],
     stationary: Bool = false
-  ) {
+  ) -> Bool {
     if phase == .exited || phase == .cancelled {
-      clearHoverState(actions: actions)
-      return
+      return clearHoverState(actions: actions)
     }
+    var changed = false
     if let point = lastPointerPosition {
+      changed = inlineHover.update(point: point, hits: hits, actions: actions, session: session)
       continuousHover.update(
         point: point, hits: hits, actions: actions,
         spaces: gestureHost.coordinateSpaceNodeIDs, presented: presented, stationary: stationary
@@ -129,9 +162,10 @@ extension PointerArena {
       actions[entered]?.onHover?(true)
     }
     hoveredNodeIDs = nextHovered
+    return changed
   }
 
-  internal func clearHoverState(actions: [NodeID: ActionRecord]) {
+  internal func clearHoverState(actions: [NodeID: ActionRecord]) -> Bool {
     continuousHover.clear()
     for exited in hoveredNodeIDs {
       actions[exited]?.onHover?(false)
@@ -140,5 +174,75 @@ extension PointerArena {
     lastHoverHitNodeIDs.removeAll(keepingCapacity: true)
     lastHoverHits.removeAll(keepingCapacity: true)
     lastPointerPosition = nil
+    return inlineHover.clear()
+  }
+}
+
+/// Keeps the active fragment independent of the owning text node's ordinary hover state.
+@AppActor
+internal struct InlineHoverState {
+  private struct Active {
+    let nodeID: NodeID
+    var link: TextLinkRange
+    let hit: InlineTextHit
+
+    @AppActor func notify(_ entered: Bool) {
+      hit.hoverTarget?.set(entered ? 1 : 0)
+      link.hover?.value(entered, hit.rect, hit.wasTruncated)
+    }
+  }
+
+  private var active: Active?
+
+  mutating func update(
+    point: SIMD2<Float>, hits: [PickHit], actions: [NodeID: ActionRecord], session: AppSession
+  ) -> Bool {
+    for hit in hits {
+      guard let record = actions[hit.nodeID], !record.disabled, !record.textLinkRanges.isEmpty,
+        let fragment = session.inlineTextHit(at: point, in: hit),
+        let link = record.textLinkRanges.first(where: { $0.range == fragment.range }),
+        link.hasHoverPaint || link.hover != nil
+      else { continue }
+      let next = Active(nodeID: hit.nodeID, link: link, hit: fragment)
+      if let previous = active, previous.nodeID == hit.nodeID,
+        previous.link.linkID == link.linkID, previous.link.url == link.url,
+        previous.hit.range == fragment.range,
+        previous.hit.hoverTarget === fragment.hoverTarget
+      {
+        active = next
+        if previous.hit.rect != fragment.rect || previous.hit.wasTruncated != fragment.wasTruncated
+        {
+          next.notify(true)
+        }
+        return false
+      }
+      let changed = clear()
+      active = next
+      next.notify(true)
+      return changed || fragment.hoverTarget != nil
+    }
+    return clear()
+  }
+
+  @discardableResult
+  mutating func clear() -> Bool {
+    let previous = active
+    active = nil
+    previous?.notify(false)
+    return previous?.hit.hoverTarget != nil
+  }
+
+  mutating func prune(actions: [NodeID: ActionRecord]) {
+    guard let previous = active else { return }
+    guard let action = actions[previous.nodeID], !action.disabled,
+      let current = action.textLinkRanges.first(where: {
+        $0.range == previous.link.range && $0.linkID == previous.link.linkID
+          && $0.url == previous.link.url && ($0.hasHoverPaint || $0.hover != nil)
+      })
+    else {
+      clear()
+      return
+    }
+    active?.link = current
   }
 }

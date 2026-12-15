@@ -14,10 +14,8 @@ extension TextLayout {
     mutating func next() -> ClusterCell? {
       while line.glyphs.indices.contains(index) {
         let first = line.glyphs[index]
-        if first.isSynthetic {
-          index += reversed ? -1 : 1
-          continue
-        }
+        // Inline ellipses own their elided source bytes. Paragraph ellipses own none and
+        // therefore drop out below. Keep both separate from adjacent retained mark clusters.
         let begin = index
         var length = 0
         var minX = Float.greatestFiniteMagnitude
@@ -26,7 +24,7 @@ extension TextLayout {
         while line.glyphs.indices.contains(index) {
           let glyph = line.glyphs[index]
           guard glyph.cluster == first.cluster, glyph.direction == first.direction,
-            !glyph.isSynthetic
+            glyph.isSynthetic == first.isSynthetic
           else { break }
           length += glyph.byteLength
           if glyph.advance.isFinite && glyph.advance > 0 {

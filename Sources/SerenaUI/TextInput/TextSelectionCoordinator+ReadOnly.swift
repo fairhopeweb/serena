@@ -31,25 +31,6 @@ internal struct PendingInlineLinkClick {
 // MARK: - Read-Only Text Selection & Inline Links
 
 extension TextSelectionCoordinator {
-  internal func selectedReadOnlyText(
-    orderedSelectableNodeIDs: [NodeID],
-    session: AppSession
-  ) -> String? {
-    let ranges = resolvedReadOnlySelectionRanges(
-      orderedSelectableNodeIDs: orderedSelectableNodeIDs,
-      session: session
-    )
-    guard !ranges.isEmpty else { return nil }
-    var parts: [String] = []
-    parts.reserveCapacity(ranges.count)
-    for entry in ranges {
-      guard let text = session.committedText(for: entry.nodeID) else { continue }
-      let slice = Self.utf8Slice(of: text, range: entry.range)
-      if !slice.isEmpty { parts.append(slice) }
-    }
-    return parts.isEmpty ? nil : parts.joined(separator: "\n")
-  }
-
   internal func inlineLink(
     at windowPoint: SIMD2<Float>,
     in nodeID: NodeID,
@@ -62,11 +43,10 @@ extension TextSelectionCoordinator {
       !record.disabled,
       !record.textLinkRanges.isEmpty
     else { return nil }
-    let origin = Self.readOnlyTextOrigin(for: nodeID, hits: hits, session: session)
-    let localPoint = windowPoint - origin
-    guard let byteOffset = session.hitTestTextCharacter(nodeID: nodeID, localPoint: localPoint)
+    guard let hit = hits.first(where: { $0.nodeID == nodeID }),
+      let fragment = session.inlineTextHit(at: windowPoint, in: hit)
     else { return nil }
-    return record.textLinkRanges.first { $0.range.contains(byteOffset) }
+    return record.textLinkRanges.first { $0.isDestination && $0.range.contains(fragment.range) }
   }
 
   internal func handleReadOnlyAndLinkPointerDown(
@@ -202,10 +182,7 @@ extension TextSelectionCoordinator {
     let button = pointer.button ?? .primary
     let hadDragSelection: Bool
     if var state = readOnlySelection, button == .primary {
-      let hasText =
-        selectedReadOnlyText(orderedSelectableNodeIDs: orderedSelectableNodeIDs, session: session)
-        != nil
-      hadDragSelection = state.didDrag && hasText
+      hadDragSelection = state.didDrag && state.anchor != state.focus
       state.isDragging = false
       readOnlySelection = state
     } else {
@@ -217,7 +194,7 @@ extension TextSelectionCoordinator {
       return
     }
     pendingInlineLink = nil
-    guard !hadDragSelection else { return }
+    guard !hadDragSelection, pointer.clickCount <= 1 else { return }
 
     let delta = pointer.position - pending.downPosition
     guard delta.x * delta.x + delta.y * delta.y <= 36.0 else { return }
@@ -316,7 +293,9 @@ extension TextSelectionCoordinator {
       let lo = min(max(min(state.anchor.byteOffset, state.focus.byteOffset), 0), len)
       let hi = min(max(max(state.anchor.byteOffset, state.focus.byteOffset), lo), len)
       guard lo < hi else { return [] }
-      return [(state.anchor.nodeID, lo..<hi)]
+      return session.readOnlySelectionRanges(for: state.anchor.nodeID, range: lo..<hi).map {
+        (state.anchor.nodeID, $0)
+      }
     }
 
     let (startIdx, startOff, endIdx, endOff): (Int, Int, Int, Int) =
@@ -332,7 +311,9 @@ extension TextSelectionCoordinator {
       guard len > 0 else { continue }
       let lo = idx == startIdx ? min(max(startOff, 0), len) : 0
       let hi = idx == endIdx ? min(max(endOff, 0), len) : len
-      if lo < hi { out.append((nid, lo..<hi)) }
+      for part in session.readOnlySelectionRanges(for: nid, range: lo..<hi) {
+        out.append((nid, part))
+      }
     }
     return out
   }
@@ -351,7 +332,10 @@ extension TextSelectionCoordinator {
     let color = accentColor.scaledOpacity(by: 0.32)
     var map: [NodeID: (range: Range<Int>, color: Color)] = [:]
     map.reserveCapacity(ranges.count)
-    for entry in ranges { map[entry.nodeID] = (entry.range, color) }
+    for entry in ranges {
+      let lo = map[entry.nodeID]?.range.lowerBound ?? entry.range.lowerBound
+      map[entry.nodeID] = (lo..<entry.range.upperBound, color)
+    }
     if session.setReadOnlySelectionHighlights(map), markDirty {
       markChanged()
     }

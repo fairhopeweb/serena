@@ -61,5 +61,17 @@
 @_exported public import enum SerenaRuntime.CanvasPrimitive
 @_exported public import struct SerenaRuntime.ScrollIndicatorStyle
 @_exported public import enum SerenaRuntime.ScrollPhase
+@_exported public import struct SerenaText.FontFeatureSet
+@_exported public import enum SerenaText.FontRegistry
+@_exported public import enum SerenaText.FontStyle
+@_exported public import struct SerenaText.FontVariationAxisTag
+@_exported public import struct SerenaText.FontVariationCoord
 @_exported public import struct SerenaText.FontWeight
+@_exported public import struct SerenaText.HorizontalInsets
+@_exported public import struct SerenaText.InlineAttachmentMetrics
+@_exported public import struct SerenaText.TextMeasurement
+@_exported public import class SerenaText.TextMeasurer
+@_exported public import struct SerenaText.TextSpan
+@_exported public import struct SerenaText.TextSpanDecoration
 @_exported public import struct SerenaText.TextStyle
+@_exported public import enum SerenaText.TruncationMode

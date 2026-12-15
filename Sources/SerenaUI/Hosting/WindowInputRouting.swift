@@ -7,7 +7,13 @@ extension CommitTableIndex {
   internal func registerInput(_ action: ActionRecord, id: NodeID) {
     actionsByNodeID[id] = action
     guard !action.disabled else { return }
-    if action.onHover != nil { hasHoverHandlers = true }
+    if action.onHover != nil
+      || action.textLinkRanges.contains(where: {
+        $0.hover != nil || $0.hasHoverPaint
+      })
+    {
+      hasHoverHandlers = true
+    }
     guard let handlers = action.interactionExtras?.inputHandlers else { return }
     if handlers.hasWindowHandlers { orderedWindowInputNodeIDs.append(id) }
     if handlers.hasHover { hasHoverHandlers = true }

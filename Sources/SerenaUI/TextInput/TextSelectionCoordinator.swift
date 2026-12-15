@@ -12,7 +12,18 @@ internal import SerenaText
 internal final class TextSelectionCoordinator {
   internal var navigationCache: TextNavigation.Cache?
   internal var editableDragState: TextSelectionDragState = .idle
-  internal var readOnlySelection: ReadOnlyTextSelectionState?
+  internal weak var scrollHost: ScrollHostBucket?
+  internal var selectionPins: [ListSelectionPins] = []
+  internal var readOnlySelection: ReadOnlyTextSelectionState? {
+    didSet {
+      if oldValue?.anchor.nodeID != readOnlySelection?.anchor.nodeID
+        || oldValue?.focus.nodeID != readOnlySelection?.focus.nodeID
+        || oldValue?.isDragging != readOnlySelection?.isDragging
+      {
+        syncSelectionPins()
+      }
+    }
+  }
   internal var pendingInlineLink: PendingInlineLinkClick?
 
   internal func cancelAllDrags() {

@@ -65,6 +65,9 @@ internal final class LiveWakeRegistry: Sendable {
     guard hasHandlerFlag.load(ordering: .acquiring) else { return }
     var active: [ObjectIdentifier: any LiveWakeSource] = [:]
     for payload in payloads {
+      for background in payload.sharedTextInstances.backgrounds {
+        if let s = background.hover?.target { active[ObjectIdentifier(s)] = s }
+      }
       let v = payload.visual
       guard v.hasColdState else { continue }
       if let s = v.liveBackground { active[ObjectIdentifier(s)] = s }

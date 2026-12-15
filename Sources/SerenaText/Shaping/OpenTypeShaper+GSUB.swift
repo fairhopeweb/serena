@@ -14,12 +14,33 @@ extension OpenTypeShaper {
     OpenTypeTag.locl,
   ]
 
-  private static let arabicPostFeatures: Set<UInt32> = [
-    OpenTypeTag.rlig,
-    OpenTypeTag.calt,
-    OpenTypeTag.liga,
-    OpenTypeTag.clig,
+  private static let arabicPositionalFeatures: Set<UInt32> = [
+    OpenTypeTag.isol, OpenTypeTag.initForm, OpenTypeTag.medi, OpenTypeTag.fina,
   ]
+
+  struct SubstitutionContext {
+    var depth: Int = 0
+    let alternate: UInt32
+
+    var nested: Self { Self(depth: depth + 1, alternate: alternate) }
+  }
+
+  /// A feature's one-based alternate index applies to nested lookups as well.
+  private static func alternateIndices(
+    _ gsub: OpenTypeGSUB, scriptTag: UInt32, features: FontFeatureSet
+  ) -> [Int: UInt32] {
+    var result: [Int: UInt32] = [:]
+    for i in 0..<features.count {
+      let pair = features.entry(i)
+      guard pair.value > 1 else { continue }
+      for index in gsub.activeLookups(
+        scriptTag: scriptTag, featureTags: [pair.tag], includeRequired: false
+      ) {
+        result[index] = pair.value
+      }
+    }
+    return result
+  }
 
   internal static func applyGSUB(
     _ gsub: OpenTypeGSUB,
@@ -27,43 +48,52 @@ extension OpenTypeShaper {
     scalars: [Unicode.Scalar],
     script: UnicodeScript,
     scriptTag: UInt32,
+    features: FontFeatureSet,
     buffer: inout [BufferGlyph]
   ) {
     let maxGlyphs = min(max(buffer.count * 4, 64), 65_536)
     var budget = OpenTypeLimits.maxLookupOperations
     let isArabic = script.usesArabicJoining || ArabicShaping.containsArabicJoiningScript(scalars)
 
+    let enabled = features.enabledTags(defaults: defaultGSUBFeatures)
+    let alternates = alternateIndices(gsub, scriptTag: scriptTag, features: features)
     if isArabic {
       let forms = ArabicShaping.computeJoiningForms(for: scalars)
       for idx in 0..<min(forms.count, buffer.count) {
         buffer[idx].joiningForm = forms[idx]
       }
-      for lIdx in gsub.activeLookups(scriptTag: scriptTag, featureTags: arabicPreFeatures) {
+      let pre = enabled.intersection(arabicPreFeatures)
+      let post = enabled.subtracting(arabicPreFeatures).subtracting(arabicPositionalFeatures)
+      for lIdx in gsub.activeLookups(scriptTag: scriptTag, featureTags: pre) {
         runGSUBLookup(
           gsub, index: lIdx, formMask: 0xFF, gdef: gdef, maxGlyphs: maxGlyphs,
+          alternate: alternates[lIdx] ?? 1,
           budget: &budget, buffer: &buffer
         )
       }
-      for entry in gsub.positionalLookupMasks(scriptTag: scriptTag) {
+      for entry in gsub.positionalLookupMasks(scriptTag: scriptTag, overrides: features) {
         runGSUBLookup(
           gsub, index: entry.lookupIndex, formMask: entry.formMask, gdef: gdef,
-          maxGlyphs: maxGlyphs, budget: &budget, buffer: &buffer
+          maxGlyphs: maxGlyphs, alternate: alternates[entry.lookupIndex] ?? 1,
+          budget: &budget, buffer: &buffer
         )
       }
       for lIdx in gsub.activeLookups(
-        scriptTag: scriptTag, featureTags: arabicPostFeatures, includeRequired: false
+        scriptTag: scriptTag, featureTags: post, includeRequired: false
       ) {
         runGSUBLookup(
           gsub, index: lIdx, formMask: 0xFF, gdef: gdef, maxGlyphs: maxGlyphs,
+          alternate: alternates[lIdx] ?? 1,
           budget: &budget, buffer: &buffer
         )
       }
       return
     }
 
-    for lIdx in gsub.activeLookups(scriptTag: scriptTag, featureTags: defaultGSUBFeatures) {
+    for lIdx in gsub.activeLookups(scriptTag: scriptTag, featureTags: enabled) {
       runGSUBLookup(
         gsub, index: lIdx, formMask: 0xFF, gdef: gdef, maxGlyphs: maxGlyphs,
+        alternate: alternates[lIdx] ?? 1,
         budget: &budget, buffer: &buffer
       )
     }
@@ -75,6 +105,7 @@ extension OpenTypeShaper {
     formMask: UInt8,
     gdef: OpenTypeGDEF?,
     maxGlyphs: Int,
+    alternate: UInt32,
     budget: inout Int,
     buffer: inout [BufferGlyph]
   ) {
@@ -107,7 +138,7 @@ extension OpenTypeShaper {
         lookup: lookup,
         at: pos,
         gdef: gdef,
-        depth: 0,
+        context: SubstitutionContext(alternate: alternate),
         maxGlyphs: maxGlyphs,
         budget: &budget,
         buffer: &buffer
@@ -128,7 +159,7 @@ extension OpenTypeShaper {
     lookup: GSUBLookup,
     at pos: Int,
     gdef: OpenTypeGDEF?,
-    depth: Int,
+    context: SubstitutionContext,
     maxGlyphs: Int,
     budget: inout Int,
     buffer: inout [BufferGlyph]
@@ -142,7 +173,7 @@ extension OpenTypeShaper {
         filterSet: lookup.markFilteringSet,
         at: pos,
         gdef: gdef,
-        depth: depth,
+        context: context,
         maxGlyphs: maxGlyphs,
         budget: &budget,
         buffer: &buffer
@@ -160,7 +191,7 @@ extension OpenTypeShaper {
     filterSet: UInt16?,
     at pos: Int,
     gdef: OpenTypeGDEF?,
-    depth: Int,
+    context: SubstitutionContext,
     maxGlyphs: Int,
     budget: inout Int,
     buffer: inout [BufferGlyph]
@@ -182,10 +213,10 @@ extension OpenTypeShaper {
       return applyMultiple(seqs[idx], at: pos, maxGlyphs: maxGlyphs, buffer: &buffer)
 
     case .alternate(let cov, let sets):
-      guard let idx = cov.index(of: gid), idx < sets.count, let first = sets[idx].first else {
-        return nil
-      }
-      buffer[pos].glyphID = UInt32(first)
+      guard let idx = cov.index(of: gid), idx < sets.count,
+        let number = Int(exactly: context.alternate), number > 0, number <= sets[idx].count
+      else { return nil }
+      buffer[pos].glyphID = UInt32(sets[idx][number - 1])
       return pos + 1
 
     case .ligature(let cov, let ligSets):
@@ -203,7 +234,7 @@ extension OpenTypeShaper {
         filterSet: filterSet,
         at: pos,
         gdef: gdef,
-        depth: depth,
+        context: context,
         maxGlyphs: maxGlyphs,
         budget: &budget,
         buffer: &buffer

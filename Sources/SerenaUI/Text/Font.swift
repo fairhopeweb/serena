@@ -9,12 +9,14 @@ public enum FontDesign: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, C
   case monospaced = 3
 
   /// Maps this design onto its canonical `SerenaText` family token.
-  public func resolvedFontFamily(defaultFamily: String) -> String {
+  public func resolvedFontFamily(
+    defaultFamily: String, monospacedFamily: String = Theme.light.typography.mono.fontFamily
+  ) -> String {
     switch self {
     case .default: return defaultFamily
     case .serif: return "serif"
     case .rounded: return "ui-rounded"
-    case .monospaced: return "JetBrains Mono"
+    case .monospaced: return monospacedFamily
     }
   }
 }
@@ -73,6 +75,9 @@ public struct Font: Sendable, Equatable, Hashable {
   internal var widthOverride: FontWidth?
   internal var isItalicOverride: Bool?
   internal var isMonospacedOverride: Bool
+  internal var isFixedSize = false
+  private var variations: [FontVariationCoord] = []
+  private var featureOverrides: FontFeatureSet?
 
   internal init(
     base: Base,
@@ -113,7 +118,7 @@ public struct Font: Sendable, Equatable, Hashable {
     Font(base: .semantic(style, design: design, weight: weight))
   }
 
-  /// Creates a fixed-size system font with explicit `weight` and `design`.
+  /// Creates a system font with explicit `weight` and `design`.
   public static func system(
     size: Float,
     weight: FontWeight = .regular,
@@ -129,7 +134,9 @@ public struct Font: Sendable, Equatable, Hashable {
 
   /// Creates a custom family font at a fixed `fixedSize` in points.
   public static func custom(_ name: String, fixedSize: Float) -> Font {
-    Font(base: .custom(name: name, sizeBits: sanitizeSize(fixedSize).bitPattern, relativeTo: nil))
+    var font = custom(name, size: fixedSize)
+    font.isFixedSize = true
+    return font
   }
 
   /// Creates a custom family font at `size` points annotated with a semantic text style.
@@ -173,6 +180,29 @@ public struct Font: Sendable, Equatable, Hashable {
     return copy
   }
 
+  /// Sets a design-space coordinate. The most recent value for a given axis wins.
+  public func variation(_ tag: FontVariationAxisTag, _ value: Float) -> Font {
+    guard value.isFinite else { return self }
+    var copy = self
+    copy.variations.removeAll { $0.tag == tag }
+    copy.variations.append(FontVariationCoord(tag: tag, value: value))
+    return copy
+  }
+
+  /// Overrides the inherited OpenType feature set.
+  public func features(_ features: FontFeatureSet) -> Font {
+    var copy = self
+    copy.featureOverrides = features
+    return copy
+  }
+
+  /// Requests tabular figures while keeping the current typeface and other explicit features.
+  public func monospacedDigit() -> Font {
+    var features = featureOverrides ?? .init()
+    features["tnum"] = 1
+    return self.features(features)
+  }
+
   // MARK: - Resolution to SerenaText.TextStyle
 
   internal var hasExplicitCustomFamily: Bool {
@@ -197,6 +227,7 @@ public struct Font: Sendable, Equatable, Hashable {
   ) -> SerenaText.TextStyle {
     var result: SerenaText.TextStyle
     let baseFamily = theme.typography.body.fontFamily
+    let mono = theme.typography.mono.fontFamily
 
     switch base {
     case .semantic(let textStyle, let design, let weight):
@@ -205,7 +236,9 @@ public struct Font: Sendable, Equatable, Hashable {
         isMonospacedOverride
         ? .monospaced
         : (design ?? designOverride ?? .default)
-      result.fontFamily = effectiveDesign.resolvedFontFamily(defaultFamily: baseFamily)
+      result.fontFamily = effectiveDesign.resolvedFontFamily(
+        defaultFamily: baseFamily, monospacedFamily: mono
+      )
       if let weight { result.weight = weight }
 
     case .system(let sizeBits, let weight, let design):
@@ -216,11 +249,13 @@ public struct Font: Sendable, Equatable, Hashable {
         isMonospacedOverride
         ? .monospaced
         : (design != .default ? design : (designOverride ?? .default))
-      result.fontFamily = effectiveDesign.resolvedFontFamily(defaultFamily: baseFamily)
+      result.fontFamily = effectiveDesign.resolvedFontFamily(
+        defaultFamily: baseFamily, monospacedFamily: mono
+      )
 
     case .custom(let name, let sizeBits, _):
       result = theme.typography.body
-      result.fontFamily = isMonospacedOverride ? "JetBrains Mono" : name
+      result.fontFamily = isMonospacedOverride ? mono : name
       result.fontSize = Float(bitPattern: sizeBits)
       result.weight = .regular
     }
@@ -233,6 +268,11 @@ public struct Font: Sendable, Equatable, Hashable {
     }
     if let isItalicOverride {
       result.style = isItalicOverride ? .italic : .normal
+    }
+    if let featureOverrides { result.fontFeatures = featureOverrides }
+    for coord in variations {
+      result.variationCoords.removeAll { $0.tag == coord.tag }
+      result.variationCoords.append(coord)
     }
     return result
   }
@@ -294,5 +334,17 @@ extension EnvironmentValues {
   public var fontResolutionPolicy: FontResolutionPolicy? {
     get { self[FontResolutionPolicyKey.self] }
     set { self[FontResolutionPolicyKey.self] = newValue }
+  }
+}
+
+private struct TextScaleKey: EnvironmentKey {
+  static let defaultValue: Float = 1
+}
+
+extension EnvironmentValues {
+  /// Multiplier applied to paragraph and span font sizes except fixed-size fonts.
+  public var textScale: Float {
+    get { self[TextScaleKey.self] }
+    set { self[TextScaleKey.self] = newValue.isFinite ? min(max(newValue, 0.5), 3) : 1 }
   }
 }

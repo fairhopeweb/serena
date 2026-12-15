@@ -19,7 +19,8 @@ internal final class SceneEncoder {
   private var deferredScreenTravelScratch: [DeferredScreenTravelEntry] = []
 
   internal var effectPayloads: [GPUEffectPayload] { effectEmitter.payloadsScratch }
-  internal var hasAnimatedEffects: Bool { effectEmitter.hasAnimatedEffects }
+  internal var animatingInlineText = false
+  internal var hasAnimatedEffects: Bool { animatingInlineText || effectEmitter.hasAnimatedEffects }
 
   internal func setPointerPosition(_ position: SIMD2<Float>?) {
     effectEmitter.setPointerPosition(position)
@@ -38,6 +39,7 @@ internal final class SceneEncoder {
   ) {
     instanceBuffer.removeAll()
     effectEmitter.beginFrame()
+    animatingInlineText = false
     let totalNodes = sceneTree.committedNodeIDs.count + sceneTree.exitingNodeIDs.count
     hits.reserveCapacity(totalNodes)
     if recordTrace { traceNodes.reserveCapacity(totalNodes) }

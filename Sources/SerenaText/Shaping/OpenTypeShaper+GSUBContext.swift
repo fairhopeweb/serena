@@ -7,7 +7,7 @@ extension OpenTypeShaper {
     filterSet: UInt16?,
     at pos: Int,
     gdef: OpenTypeGDEF?,
-    depth: Int,
+    context: SubstitutionContext,
     maxGlyphs: Int,
     budget: inout Int,
     buffer: inout [BufferGlyph]
@@ -18,7 +18,7 @@ extension OpenTypeShaper {
       guard let idx = cov.index(of: gid), idx < ruleSets.count else { return nil }
       return applyContextRules(
         gsub, rules: ruleSets[idx], classDef: nil, at: pos, flag: flag, filterSet: filterSet,
-        gdef: gdef, depth: depth, maxGlyphs: maxGlyphs, budget: &budget, buffer: &buffer
+        gdef: gdef, context: context, maxGlyphs: maxGlyphs, budget: &budget, buffer: &buffer
       )
 
     case .contextFormat2(let cov, let clsDef, let classSets):
@@ -27,20 +27,20 @@ extension OpenTypeShaper {
       guard cls < classSets.count, let rules = classSets[cls] else { return nil }
       return applyContextRules(
         gsub, rules: rules, classDef: clsDef, at: pos, flag: flag, filterSet: filterSet,
-        gdef: gdef, depth: depth, maxGlyphs: maxGlyphs, budget: &budget, buffer: &buffer
+        gdef: gdef, context: context, maxGlyphs: maxGlyphs, budget: &budget, buffer: &buffer
       )
 
     case .contextFormat3(let coverages, let lookups):
       return applyContextFormat3(
         gsub, coverages: coverages, lookups: lookups, at: pos, flag: flag, filterSet: filterSet,
-        gdef: gdef, depth: depth, maxGlyphs: maxGlyphs, budget: &budget, buffer: &buffer
+        gdef: gdef, context: context, maxGlyphs: maxGlyphs, budget: &budget, buffer: &buffer
       )
 
     case .chainingFormat1(let cov, let ruleSets):
       guard let idx = cov.index(of: gid), idx < ruleSets.count else { return nil }
       return applyChainedRules(
         gsub, rules: ruleSets[idx], backCls: nil, inCls: nil, lookCls: nil, at: pos,
-        flag: flag, filterSet: filterSet, gdef: gdef, depth: depth, maxGlyphs: maxGlyphs,
+        flag: flag, filterSet: filterSet, gdef: gdef, context: context, maxGlyphs: maxGlyphs,
         budget: &budget, buffer: &buffer
       )
 
@@ -50,14 +50,14 @@ extension OpenTypeShaper {
       guard cls < classSets.count, let rules = classSets[cls] else { return nil }
       return applyChainedRules(
         gsub, rules: rules, backCls: bCls, inCls: iCls, lookCls: lCls, at: pos,
-        flag: flag, filterSet: filterSet, gdef: gdef, depth: depth, maxGlyphs: maxGlyphs,
+        flag: flag, filterSet: filterSet, gdef: gdef, context: context, maxGlyphs: maxGlyphs,
         budget: &budget, buffer: &buffer
       )
 
     case .chainingFormat3(let back, let input, let look, let lookups):
       return applyChainingFormat3(
         gsub, backtrack: back, input: input, lookahead: look, lookups: lookups, at: pos,
-        flag: flag, filterSet: filterSet, gdef: gdef, depth: depth, maxGlyphs: maxGlyphs,
+        flag: flag, filterSet: filterSet, gdef: gdef, context: context, maxGlyphs: maxGlyphs,
         budget: &budget, buffer: &buffer
       )
 
@@ -74,7 +74,7 @@ extension OpenTypeShaper {
     flag: UInt16,
     filterSet: UInt16?,
     gdef: OpenTypeGDEF?,
-    depth: Int,
+    context: SubstitutionContext,
     maxGlyphs: Int,
     budget: inout Int,
     buffer: inout [BufferGlyph]
@@ -94,7 +94,7 @@ extension OpenTypeShaper {
         continue
       }
       return executeNestedLookups(
-        gsub, lookups: rule.lookups, matched: matched, gdef: gdef, depth: depth,
+        gsub, lookups: rule.lookups, matched: matched, gdef: gdef, context: context,
         maxGlyphs: maxGlyphs, budget: &budget, buffer: &buffer
       )
     }
@@ -109,7 +109,7 @@ extension OpenTypeShaper {
     flag: UInt16,
     filterSet: UInt16?,
     gdef: OpenTypeGDEF?,
-    depth: Int,
+    context: SubstitutionContext,
     maxGlyphs: Int,
     budget: inout Int,
     buffer: inout [BufferGlyph]
@@ -129,7 +129,7 @@ extension OpenTypeShaper {
       cursor = next
     }
     return executeNestedLookups(
-      gsub, lookups: lookups, matched: matched, gdef: gdef, depth: depth,
+      gsub, lookups: lookups, matched: matched, gdef: gdef, context: context,
       maxGlyphs: maxGlyphs, budget: &budget, buffer: &buffer
     )
   }
@@ -144,7 +144,7 @@ extension OpenTypeShaper {
     flag: UInt16,
     filterSet: UInt16?,
     gdef: OpenTypeGDEF?,
-    depth: Int,
+    context: SubstitutionContext,
     maxGlyphs: Int,
     budget: inout Int,
     buffer: inout [BufferGlyph]
@@ -167,7 +167,7 @@ extension OpenTypeShaper {
         continue
       }
       return executeNestedLookups(
-        gsub, lookups: rule.lookups, matched: matched, gdef: gdef, depth: depth,
+        gsub, lookups: rule.lookups, matched: matched, gdef: gdef, context: context,
         maxGlyphs: maxGlyphs, budget: &budget, buffer: &buffer
       )
     }
@@ -184,7 +184,7 @@ extension OpenTypeShaper {
     flag: UInt16,
     filterSet: UInt16?,
     gdef: OpenTypeGDEF?,
-    depth: Int,
+    context: SubstitutionContext,
     maxGlyphs: Int,
     budget: inout Int,
     buffer: inout [BufferGlyph]
@@ -226,7 +226,7 @@ extension OpenTypeShaper {
       lCursor = next
     }
     return executeNestedLookups(
-      gsub, lookups: lookups, matched: matched, gdef: gdef, depth: depth,
+      gsub, lookups: lookups, matched: matched, gdef: gdef, context: context,
       maxGlyphs: maxGlyphs, budget: &budget, buffer: &buffer
     )
   }
@@ -238,14 +238,14 @@ extension OpenTypeShaper {
     lookups: [OpenTypeSeqLookupRecord],
     matched initialMatched: [Int],
     gdef: OpenTypeGDEF?,
-    depth: Int,
+    context: SubstitutionContext,
     maxGlyphs: Int,
     budget: inout Int,
     buffer: inout [BufferGlyph]
   ) -> Int {
     var matched = initialMatched
     var maxEnd = (initialMatched.last ?? 0) + 1
-    if depth < OpenTypeLimits.maxRecursionDepth {
+    if context.depth < OpenTypeLimits.maxRecursionDepth {
       for rec in lookups where budget > 0 {
         budget -= 1
         let seqIdx = Int(rec.sequenceIndex)
@@ -265,7 +265,7 @@ extension OpenTypeShaper {
         }
         let beforeCount = buffer.count
         let nextPos = applyGSUBLookupAt(
-          gsub, lookup: nestedLookup, at: targetPos, gdef: gdef, depth: depth + 1,
+          gsub, lookup: nestedLookup, at: targetPos, gdef: gdef, context: context.nested,
           maxGlyphs: maxGlyphs, budget: &budget, buffer: &buffer
         )
         let delta = buffer.count - beforeCount

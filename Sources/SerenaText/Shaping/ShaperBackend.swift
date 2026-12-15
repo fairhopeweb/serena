@@ -6,6 +6,7 @@ package struct ShapingRunRequest: Sendable, Equatable {
   package var fontSize: Float
   package var letterSpacing: Float
   package var spanIndex: Int
+  package var fontFeatures: FontFeatureSet
 
   package init(
     text: String,
@@ -13,7 +14,8 @@ package struct ShapingRunRequest: Sendable, Equatable {
     direction: TextDirection = .ltr,
     fontSize: Float,
     letterSpacing: Float = 0,
-    spanIndex: Int = -1
+    spanIndex: Int = -1,
+    fontFeatures: FontFeatureSet = .init()
   ) {
     self.text = text
     self.baseClusterOffset = baseClusterOffset
@@ -21,6 +23,7 @@ package struct ShapingRunRequest: Sendable, Equatable {
     self.fontSize = fontSize
     self.letterSpacing = letterSpacing
     self.spanIndex = spanIndex
+    self.fontFeatures = fontFeatures
   }
 }
 
@@ -58,6 +61,7 @@ package struct PureSwiftShaperBackend: TextShaperBackend, Sendable {
     let scale = face.metrics.scale(forFontSize: request.fontSize)
     var glyphs: [ShapedGlyph] = []
     glyphs.reserveCapacity(request.text.unicodeScalars.count)
+    let kernEnabled = request.fontFeatures.value(for: OpenTypeTag.kern) != 0
     var prevGID: UInt32?
     var localByte = 0
 
@@ -65,13 +69,13 @@ package struct PureSwiftShaperBackend: TextShaperBackend, Sendable {
       let width = UTF8.width(scalar)
       let whitespace = Self.isWhitespaceScalar(scalar)
       let gid = face.glyphID(for: scalar)
-      if let prev = prevGID, !glyphs.isEmpty {
+      if kernEnabled, let prev = prevGID, !glyphs.isEmpty {
         let kern = face.kerning(left: prev, right: gid) * scale
         if kern.isFinite {
           glyphs[glyphs.count - 1].xAdvance += kern
         }
       }
-      let baseAdv = face.advanceWidth(for: gid)
+      let baseAdv = face.shapingAdvance(for: gid)
       let rawAdv = baseAdv * scale
       let adv = rawAdv.isFinite ? rawAdv : 0.0
       glyphs.append(
@@ -167,7 +171,8 @@ package struct HarfBuzzShaperBackend: TextShaperBackend, Sendable {
           faceIndex: faceIndex,
           direction: request.direction,
           cacheKey: face.faceID,
-          variations: variations
+          variations: variations,
+          features: request.fontFeatures
         )
       }) ?? nil
     else {
@@ -296,6 +301,9 @@ extension TextShaper {
     scalars: ArraySlice<ScalarEntry>,
     direction: TextDirection,
     runStyle: ResolvedSpanStyle,
+    features: FontFeatureSet,
+    attachment: InlineAttachmentMetrics?,
+    metrics: inout [UInt64: FontMetrics],
     face: SFNTFontFace,
     fallbackFaces: [SFNTFontFace],
     onMissingScalar: ((Unicode.Scalar, FontWeight) -> SFNTFontFace?)? = nil,
@@ -305,8 +313,11 @@ extension TextShaper {
     let rangeStart = scalars.first?.byteStart ?? 0
     let rangeEnd = scalars.last?.byteEnd ?? rangeStart
 
-    if let first = scalars.first, isLineBreakScalar(first.scalar) {
-      return makeLineBreakRun(
+    metrics[face.faceID] = face.metrics
+    if let first = scalars.first, isLineBreakScalar(first.scalar) || isInlineControl(first.scalar) {
+      return makeControlRun(
+        scalar: first.scalar,
+        attachment: attachment,
         range: rangeStart..<rangeEnd,
         direction: direction,
         runStyle: runStyle,
@@ -325,6 +336,7 @@ extension TextShaper {
         scalars[idx].scalar, primary: face, fallbacks: &dynamicFallbacks,
         weight: runStyle.weight, onMissingScalar: onMissingScalar
       )
+      metrics[resolvedFace.faceID] = resolvedFace.metrics
       var subText = String()
       let baseOffset = scalars[idx].byteStart
       subText.unicodeScalars.append(scalars[idx].scalar)
@@ -343,7 +355,7 @@ extension TextShaper {
       }
       let request = ShapingRunRequest(
         text: subText, baseClusterOffset: baseOffset, direction: direction,
-        fontSize: runStyle.fontSize, spanIndex: runStyle.spanIndex
+        fontSize: runStyle.fontSize, spanIndex: runStyle.spanIndex, fontFeatures: features
       )
       for g in backend.shapeRun(request, face: resolvedFace) {
         glyphs.append(g)
@@ -366,7 +378,9 @@ extension TextShaper {
     )
   }
 
-  private static func makeLineBreakRun(
+  private static func makeControlRun(
+    scalar: Unicode.Scalar,
+    attachment: InlineAttachmentMetrics?,
     range: Range<Int>,
     direction: TextDirection,
     runStyle: ResolvedSpanStyle,
@@ -374,13 +388,16 @@ extension TextShaper {
     faceID: UInt64
   ) -> ShapedRun {
     let byteLen = range.count
+    let lineBreak = isLineBreakScalar(scalar)
+    let width = scalar.value == 0xFFFC ? (attachment?.width ?? 0) : 0
+    let advance = width.isFinite ? max(0, width) : 0
     let breakGlyph = ShapedGlyph(
-      glyphID: 0,
+      glyphID: lineBreak ? 0 : .max,
       cluster: range.lowerBound,
       byteLength: byteLen,
-      xAdvance: 0,
-      isWhitespace: true,
-      isLineBreak: true,
+      xAdvance: advance,
+      isWhitespace: lineBreak,
+      isLineBreak: lineBreak,
       spanIndex: runStyle.spanIndex,
       faceID: faceID
     )
@@ -393,9 +410,9 @@ extension TextShaper {
       color: runStyle.color,
       underline: runStyle.underline,
       strikethrough: runStyle.strikethrough,
-      letterSpacing: safeLetterSpacing,
+      letterSpacing: lineBreak ? safeLetterSpacing : 0,
       glyphs: [breakGlyph],
-      totalAdvance: 0
+      totalAdvance: advance
     )
   }
 

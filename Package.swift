@@ -485,6 +485,7 @@ let package = Package(
         "SerenaLayout", "SerenaMotion", "SerenaTesting", "SerenaAppTooling", "SerenaDesktop",
         "SerenaInspector", "SerenaUI", "SerenaHost", "SerenaHostSPI", "SerenaA11y",
         "SerenaRuntime", "SerenaGPU", "SerenaRender", "SerenaCore", "SerenaEdit", "SerenaText",
+        "SerenaRef",
       ]
     ),
     tests(

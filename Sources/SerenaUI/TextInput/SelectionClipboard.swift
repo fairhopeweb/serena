@@ -45,9 +45,10 @@ extension SerenaAppHost {
   }
 
   internal func serializeSelection(_ selection: SelectedTextRange) -> ClipboardPayload {
-    if let first = selection.segments.first,
+    if let first = selection.segments.first?.nodeID
+      ?? textSelection.readOnlySelection?.anchor.nodeID,
       let transform = firstAncestor(
-        from: first.nodeID,
+        from: first,
         matching: {
           lifecycle.serializers[$0]
         }), let payload = transform(selection)

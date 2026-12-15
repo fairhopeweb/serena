@@ -79,16 +79,25 @@ extension SerenaAppHost {
   internal func deliverScrollUpdates(
     afterCommit: Bool = false, presented: Bool = false
   ) async {
+    let observesHover = tables.hasHoverHandlers && pointerArena.lastPointerPosition != nil
+    let relaidOut = presented && pointerArena.lastPresentedCommit != session.commitCount
+    if relaidOut {
+      pointerArena.lastPresentedCommit = session.commitCount
+      if observesHover { await refreshStationaryHover() }
+    }
+    let checkSelection = presented && !lifecycle.selectionObservers.isEmpty
+    let newCommit = lifecycle.selectionCommit != session.commitCount
+    if checkSelection && newCommit { await reportTextSelection() }
     let bucket = subtreeCache.scrollHost
     let pipeline = session.pipeline
     if !afterCommit || (bucket.scrollRegistrations.isEmpty && !geometry.hasScrollAncestors) {
       guard await pipeline.hasPendingScrollUpdates else { return }
     }
-    let observesHover = tables.hasHoverHandlers && pointerArena.lastPointerPosition != nil
     let events = await pipeline.drainScrollPhaseChanges(
       keepGeometryPending: observesHover && !presented
     )
-    if observesHover && presented { await refreshHoverAfterScroll() }
+    if observesHover && presented && !relaidOut { await refreshStationaryHover() }
+    if checkSelection && !newCommit { await reportTextSelection() }
     for event in events {
       bucket.scrollRegistrations[event.nodeID]?.phaseChange?(event.from, event.to)
     }

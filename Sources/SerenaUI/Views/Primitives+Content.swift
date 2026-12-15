@@ -6,12 +6,6 @@ internal import SerenaMotion
 internal import SerenaRuntime
 public import SerenaText
 
-#if canImport(FoundationEssentials)
-  private import FoundationEssentials
-#else
-  private import Foundation
-#endif
-
 @AppActor
 private final class PreviousTextContentBox {
   var text: String
@@ -252,12 +246,23 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
       in: &session, nodePath: nodePath, color: resolvedStyle.color, to: &merged
     )
     var resolvedSpans = spans
+    if !spans.isEmpty {
+      let scale = effectiveTextScale(in: session.environment)
+      if scale != 1 {
+        for idx in resolvedSpans.indices { resolvedSpans[idx].fontSize? *= scale }
+      }
+    }
     if !pendingStyleSpans.isEmpty {
-      resolvedSpans.reserveCapacity(spans.count + pendingStyleSpans.count)
+      // A segment's semantic foreground is inherited by its runs. Keep specific runs
+      // last so their geometry, paint, attachments and hit ranges retain ownership.
+      var inherited: [TextSpan] = []
+      inherited.reserveCapacity(pendingStyleSpans.count + resolvedSpans.count)
       for pending in pendingStyleSpans {
         let color = pending.style.resolve(in: session.environment).primaryColor
-        resolvedSpans.append(TextSpan(range: pending.range, color: color))
+        inherited.append(TextSpan(range: pending.range, color: color))
       }
+      inherited.append(contentsOf: resolvedSpans)
+      resolvedSpans = inherited
     }
     var node = session.makeLeafNode(
       path: nodePath,
@@ -266,41 +271,7 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
       textSpans: resolvedSpans,
       provenance: provenance
     )
-    let isSelectable = session.environment.textSelectionEnabled && !content.isEmpty
-    let hasLinks = !linkRanges.isEmpty
-    if isSelectable || hasLinks {
-      let layer = session.environmentLayer
-      let envOpenURL = session.environment.openURL
-      var record =
-        node.action
-        ?? ActionRecord(
-          nodeID: nodePath.nodeID,
-          key: node.descriptor.key,
-          disabled: node.semantic.states.contains(.disabled),
-          scrollEnabled: false
-        )
-      if isSelectable {
-        record.isTextSelectable = true
-      }
-      if hasLinks {
-        record.textLinkRanges = linkRanges.map { link in
-          let handler: @AppActor (String) -> Void
-          if let custom = link.onOpen {
-            handler = { urlStr in layer.withCurrent { custom(urlStr) } }
-          } else {
-            handler = { urlStr in
-              layer.withCurrent {
-                if let safe = SerenaURLSanitizer.sanitize(urlStr), let parsed = URL(string: safe) {
-                  envOpenURL(parsed)
-                }
-              }
-            }
-          }
-          return TextLinkRange(range: link.range, url: link.url, onOpen: handler)
-        }
-      }
-      node.action = record
-    }
+    configureInlineContent(node: &node, path: nodePath, in: &session)
     return [node]
   }
 

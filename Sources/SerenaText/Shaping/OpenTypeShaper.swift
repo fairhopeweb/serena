@@ -29,6 +29,7 @@ package enum OpenTypeShaper {
         direction: request.direction,
         fontSize: request.fontSize,
         spanIndex: request.spanIndex,
+        features: request.fontFeatures,
         face: face,
         tables: tables
       )
@@ -48,6 +49,7 @@ package enum OpenTypeShaper {
         direction: request.direction,
         fontSize: request.fontSize,
         spanIndex: request.spanIndex,
+        features: request.fontFeatures,
         face: face,
         tables: tables
       )
@@ -63,6 +65,7 @@ package enum OpenTypeShaper {
     direction: TextDirection,
     fontSize: Float,
     spanIndex: Int,
+    features: FontFeatureSet,
     face: SFNTFontFace,
     tables: OpenTypeLayoutTables
   ) -> [ShapedGlyph] {
@@ -78,12 +81,13 @@ package enum OpenTypeShaper {
         scalars: scalars,
         script: script,
         scriptTag: scriptTag,
+        features: features,
         buffer: &buffer
       )
     }
 
     for idx in 0..<buffer.count {
-      buffer[idx].xAdvance = face.advanceWidth(for: buffer[idx].glyphID)
+      buffer[idx].xAdvance = face.shapingAdvance(for: buffer[idx].glyphID)
     }
 
     let appliedGPOSKern: Bool
@@ -92,6 +96,7 @@ package enum OpenTypeShaper {
         gpos,
         gdef: tables.gdef,
         scriptTag: scriptTag,
+        features: features,
         direction: direction,
         buffer: &buffer
       )
@@ -99,7 +104,7 @@ package enum OpenTypeShaper {
       appliedGPOSKern = false
     }
 
-    if !appliedGPOSKern && buffer.count >= 2 {
+    if !appliedGPOSKern && features.value(for: OpenTypeTag.kern) != 0 && buffer.count >= 2 {
       for idx in 0..<(buffer.count - 1) {
         let kern = face.kerning(left: buffer[idx].glyphID, right: buffer[idx + 1].glyphID)
         if kern.isFinite && kern != 0 {

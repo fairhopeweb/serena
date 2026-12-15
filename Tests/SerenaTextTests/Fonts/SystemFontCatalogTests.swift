@@ -395,3 +395,37 @@ extension SystemFontCatalogTests {
     }
   #endif
 }
+
+extension SystemFontCatalogTests {
+  @Test("Resolving a later family preserves earlier variable instances through wrap cache hits")
+  func variableSpanSurvivesCatalogResolution() throws {
+    let dir = try Self.makeTempDir("variable-span")
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    try Self.writeBytes(
+      Self.makeTTFBytes(family: "CatalogFace"), to: "\(dir)/CatalogFace.ttf")
+    let catalog = SystemFontCatalog(searchDirectories: [dir])
+    let variable = try SFNTParser.parse(Self.makeVariableTTFBytes(family: "VariableFace"))
+    let expected = variable.instantiated(coords: [.init(tag: .weight, value: 500)])
+    #expect(expected.faceID != variable.faceID)
+    let spans = [
+      TextSpan(range: 0..<1, weight: .medium, fontFamily: "VariableFace"),
+      TextSpan(range: 1..<2, fontFamily: "CatalogFace"),
+    ]
+    // The synchronous pass warms the same catalog for the nonblocking path.
+    for policy in [FontResolutionPolicy.synchronous, .asyncNonBlocking] {
+      var system = TextSystem(fontResolutionPolicy: policy, systemFontCatalog: catalog)
+      system.registerFont(variable)
+      for _ in 0..<2 {
+        let layout = system.layout(text: "AA", spans: spans)
+        let line = try #require(layout.lines.first)
+        #expect(line.glyphs[0].faceID == expected.faceID)
+        #expect(system.fontFace(forID: expected.faceID)?.weight == .medium)
+        #expect(system.fontFace(forID: line.glyphs[1].faceID)?.familyName == "CatalogFace")
+        let glyphs = system.emitInstances(for: layout, mode: .windfoilOutline)
+        #expect(glyphs.count == 2)
+        #expect(system.compiledOutlines.keys.contains { $0.faceID == expected.faceID })
+      }
+      #expect(system.stats.layoutHits == 1)
+    }
+  }
+}

@@ -207,7 +207,7 @@
     "family SceneEncoder" : 3
   },
   "Sources/SerenaRuntime/Rendering/SceneEncoder+Visuals.swift" : {
-    "extension SceneEncoder" : 512
+    "extension SceneEncoder" : 375
   },
   "Sources/SerenaRuntime/Scene" : {
     "family RetainedNode" : 8,
@@ -277,9 +277,6 @@
   "Sources/SerenaUI/Interaction" : {
     "family Gestures" : 7,
     "family PointerArena" : 4
-  },
-  "Sources/SerenaUI/Interaction/PointerArena+Dispatch.swift" : {
-    "extension PointerArena" : 531
   },
   "Sources/SerenaUI/Layout" : {
     "family CustomLayout" : 3,

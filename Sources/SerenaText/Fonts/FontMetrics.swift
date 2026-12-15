@@ -182,6 +182,7 @@ public struct TextStyle: Sendable, Equatable, Hashable {
   public var useKnuthPlass: Bool
   public var fontWidth: Float
   public var variationCoords: [FontVariationCoord]
+  public var fontFeatures: FontFeatureSet
 
   public init(
     fontFamily: String = "SerenaSans",
@@ -201,7 +202,8 @@ public struct TextStyle: Sendable, Equatable, Hashable {
     strikethrough: Bool = false,
     useKnuthPlass: Bool = false,
     fontWidth: Float = 100.0,
-    variationCoords: [FontVariationCoord] = []
+    variationCoords: [FontVariationCoord] = [],
+    fontFeatures: FontFeatureSet = .init()
   ) {
     self.fontFamily = fontFamily
     self.fontSize = fontSize
@@ -221,6 +223,7 @@ public struct TextStyle: Sendable, Equatable, Hashable {
     self.useKnuthPlass = useKnuthPlass
     self.fontWidth = fontWidth
     self.variationCoords = variationCoords
+    self.fontFeatures = fontFeatures
   }
 
   /// Sanitizes a minimum scale factor into `[0.05, 1.0]` (defaulting non-finite or `<= 0`
@@ -243,6 +246,14 @@ public struct TextSpan: Sendable, Equatable, Hashable {
   public var underline: Bool?
   public var strikethrough: Bool?
   public var letterSpacing: Float?
+  public var fontFamily: String?
+  public var fontFeatures: FontFeatureSet?
+  public var layoutInsets: HorizontalInsets
+  public var keepTogether: Bool
+  public var maxInlineWidth: Float?
+  public var truncationMode: TruncationMode
+  public var attachment: InlineAttachmentMetrics?
+  public var background: TextSpanDecoration?
 
   public init(
     range: Range<Int>,
@@ -252,7 +263,15 @@ public struct TextSpan: Sendable, Equatable, Hashable {
     style: FontStyle? = nil,
     underline: Bool? = nil,
     strikethrough: Bool? = nil,
-    letterSpacing: Float? = nil
+    letterSpacing: Float? = nil,
+    fontFamily: String? = nil,
+    fontFeatures: FontFeatureSet? = nil,
+    layoutInsets: HorizontalInsets = .init(),
+    keepTogether: Bool = false,
+    maxInlineWidth: Float? = nil,
+    truncationMode: TruncationMode = .tail,
+    attachment: InlineAttachmentMetrics? = nil,
+    background: TextSpanDecoration? = nil
   ) {
     self.range = range
     self.color = color
@@ -262,6 +281,14 @@ public struct TextSpan: Sendable, Equatable, Hashable {
     self.underline = underline
     self.strikethrough = strikethrough
     self.letterSpacing = letterSpacing
+    self.fontFamily = fontFamily
+    self.fontFeatures = fontFeatures
+    self.layoutInsets = layoutInsets
+    self.keepTogether = keepTogether
+    self.maxInlineWidth = maxInlineWidth
+    self.truncationMode = truncationMode
+    self.attachment = attachment
+    self.background = background
   }
 }
 

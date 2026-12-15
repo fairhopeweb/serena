@@ -258,6 +258,7 @@ extension List {
     selection: Binding<Int?>,
     onActivate: (@AppActor (Int) -> Void)? = nil,
     sectionHeader: (@AppActor (ListSectionDescriptor) -> any View)? = nil,
+    rowCopyText: (@AppActor (Int) -> String?)? = nil,
     @ViewBuilder rowContent: @escaping @AppActor (Int) -> RowContent
   ) {
     let safeCount = max(0, count)
@@ -278,7 +279,7 @@ extension List {
         sectionHeaderBuilder: sectionHeader,
         data: nil,
         selectionBridge: bridge,
-        autoMeasureRowHeights: autoMeasureRowHeights
+        autoMeasureRowHeights: autoMeasureRowHeights, rowCopyText: rowCopyText
       )
     )
   }
@@ -295,6 +296,7 @@ extension List {
     selection: Binding<Set<Int>>,
     onActivate: (@AppActor (Int) -> Void)? = nil,
     sectionHeader: (@AppActor (ListSectionDescriptor) -> any View)? = nil,
+    rowCopyText: (@AppActor (Int) -> String?)? = nil,
     @ViewBuilder rowContent: @escaping @AppActor (Int) -> RowContent
   ) {
     let safeCount = max(0, count)
@@ -313,7 +315,7 @@ extension List {
         sectionHeaderBuilder: sectionHeader,
         data: nil,
         selectionBridge: bridge,
-        autoMeasureRowHeights: autoMeasureRowHeights
+        autoMeasureRowHeights: autoMeasureRowHeights, rowCopyText: rowCopyText
       )
     )
   }
@@ -328,12 +330,13 @@ extension List {
     spacing: Float = 0,
     autoMeasureRowHeights: Bool = false,
     onActivate: (@AppActor (ID) -> Void)? = nil,
+    rowCopyText: (@AppActor (ID) -> String?)? = nil,
     @ViewBuilder rowContent: @escaping @AppActor (Data.Element) -> RowContent
   ) {
     let m = selection.map(SelectionMode.multi)
     self.init(
       data, id, controller, m, (estimatedRowHeight, spacing, autoMeasureRowHeights),
-      onActivate, rowContent
+      onActivate, rowCopyText, rowContent
     )
   }
 
@@ -347,12 +350,13 @@ extension List {
     spacing: Float = 0,
     autoMeasureRowHeights: Bool = false,
     onActivate: (@AppActor (ID) -> Void)? = nil,
+    rowCopyText: (@AppActor (ID) -> String?)? = nil,
     @ViewBuilder rowContent: @escaping @AppActor (Data.Element) -> RowContent
   ) {
     let m = SelectionMode.single(selection)
     self.init(
       data, id, controller, m, (estimatedRowHeight, spacing, autoMeasureRowHeights),
-      onActivate, rowContent
+      onActivate, rowCopyText, rowContent
     )
   }
 
@@ -365,12 +369,13 @@ extension List {
     spacing: Float = 0,
     autoMeasureRowHeights: Bool = false,
     onActivate: (@AppActor (Data.Element.ID) -> Void)? = nil,
+    rowCopyText: (@AppActor (Data.Element.ID) -> String?)? = nil,
     @ViewBuilder rowContent: @escaping @AppActor (Data.Element) -> RowContent
   ) where Data.Element: Identifiable {
     let m = selection.map(SelectionMode.multi)
     self.init(
       data, \.id, controller, m, (estimatedRowHeight, spacing, autoMeasureRowHeights),
-      onActivate, rowContent
+      onActivate, rowCopyText, rowContent
     )
   }
 
@@ -383,12 +388,13 @@ extension List {
     spacing: Float = 0,
     autoMeasureRowHeights: Bool = false,
     onActivate: (@AppActor (Data.Element.ID) -> Void)? = nil,
+    rowCopyText: (@AppActor (Data.Element.ID) -> String?)? = nil,
     @ViewBuilder rowContent: @escaping @AppActor (Data.Element) -> RowContent
   ) where Data.Element: Identifiable {
     let m = SelectionMode.single(selection)
     self.init(
       data, \.id, controller, m, (estimatedRowHeight, spacing, autoMeasureRowHeights),
-      onActivate, rowContent
+      onActivate, rowCopyText, rowContent
     )
   }
 
@@ -400,12 +406,19 @@ extension List {
     _ mode: SelectionMode<ID>?,
     _ metrics: (rowH: Double, spacing: Float, autoMeasure: Bool),
     _ onActivate: (@AppActor (ID) -> Void)?,
+    _ rowCopyText: (@AppActor (ID) -> String?)?,
     _ rowContent: @escaping @AppActor (Data.Element) -> RowContent
   ) {
     let idAt: @AppActor (Int) -> ID = {
       data[data.index(data.startIndex, offsetBy: $0)][keyPath: id]
     }
     let bridge = mode.map { ListSelectionEngine.makeBridge(data.count, $0, idAt, onActivate) }
+    let copyAt: (@AppActor (Int) -> String?)?
+    if let rowCopyText {
+      copyAt = { index in rowCopyText(idAt(index)) }
+    } else {
+      copyAt = nil
+    }
     self.init(
       indexed: IndexedSpec(
         count: data.count,
@@ -420,7 +433,8 @@ extension List {
         sectionHeaderBuilder: nil,
         data: ListRowSource(data, id: id),
         selectionBridge: bridge,
-        autoMeasureRowHeights: metrics.autoMeasure
+        autoMeasureRowHeights: metrics.autoMeasure,
+        rowCopyText: copyAt
       )
     )
   }

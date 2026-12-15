@@ -9,15 +9,22 @@ package struct ShapeCacheKey: Sendable, Equatable, Hashable {
   // Swift String equality is canonically equivalent; cached cluster offsets require exact bytes.
   private struct Source: Sendable, Hashable {
     let text: String
+    // Share the source span buffer with the cached paint. Project in place on lookup so a
+    // layout hit requires no mapped span array.
+    let spans: [TextSpan]
 
     static func == (lhs: Self, rhs: Self) -> Bool {
       lhs.text.utf8.elementsEqual(rhs.text.utf8)
+        && lhs.spans.elementsEqual(rhs.spans) { $0.layoutProjection == $1.layoutProjection }
     }
 
-    func hash(into hasher: inout Hasher) { hasher.combine(text) }
+    func hash(into hasher: inout Hasher) {
+      hasher.combine(text)
+      hasher.combine(spans.count)
+      for span in spans { hasher.combine(span.layoutProjection) }
+    }
   }
   private var source: Source
-  package var spans: [TextSpan]
   package var fontFamily: String
   package var fontSizeBits: UInt32
   package var weight: FontWeight
@@ -26,9 +33,7 @@ package struct ShapeCacheKey: Sendable, Equatable, Hashable {
   package var variationCoords: [FontVariationCoord]
   package var letterSpacingBits: UInt32
   package var direction: BaseDirection
-  package var color: Color
-  package var underline: Bool
-  package var strikethrough: Bool
+  package var fontFeatures: FontFeatureSet
 
   package init(
     text: String,
@@ -41,8 +46,7 @@ package struct ShapeCacheKey: Sendable, Equatable, Hashable {
     self.faceID = faceID
     self.registryGeneration = registryGeneration
     self.shaperBackendName = shaperBackendName
-    self.source = Source(text: text)
-    self.spans = spans
+    self.source = Source(text: text, spans: spans)
     self.fontFamily = style.fontFamily
     self.fontSizeBits = style.fontSize.bitPattern
     self.weight = style.weight
@@ -51,9 +55,7 @@ package struct ShapeCacheKey: Sendable, Equatable, Hashable {
     self.variationCoords = style.variationCoords
     self.letterSpacingBits = style.letterSpacing.bitPattern
     self.direction = style.direction
-    self.color = style.color
-    self.underline = style.underline
-    self.strikethrough = style.strikethrough
+    self.fontFeatures = style.fontFeatures
   }
 }
 
@@ -196,6 +198,8 @@ package struct TextSystem: ~Copyable, Sendable {
     let variationCoords: [FontVariationCoord]
   }
 
+  package internal(set) var registeredGeneration: UInt64 = 0
+  var applicationFonts: [String: [SFNTFontFace]] = [:]
   internal var fonts: [SFNTFontFace]
   internal let userFontStartIndex: Int
   internal var hasVariableFonts = false
@@ -273,6 +277,7 @@ package struct TextSystem: ~Copyable, Sendable {
       self.facesByID[face.faceID] = face
       self.registeredFaceIDs.insert(face.faceID)
     }
+    syncRegisteredFonts()
   }
 
   /// Registers an additional `SFNTFontFace` and invalidates cached shapes and layouts so
@@ -320,7 +325,12 @@ package struct TextSystem: ~Copyable, Sendable {
 
   /// Resolves the best matching registered font face for `style` (newer registrations win ties).
   package func resolveFont(for style: TextStyle) -> SFNTFontFace {
-    Self.resolveFont(
+    if !applicationFonts.isEmpty,
+      let preferred = applicationFonts[Self.normalizedFamily(style.fontFamily)]
+    {
+      return Self.resolveFont(for: style, fonts: preferred, userFontStartIndex: 0)
+    }
+    return Self.resolveFont(
       for: style,
       fonts: fonts,
       userFontStartIndex: userFontStartIndex,
@@ -339,8 +349,8 @@ package struct TextSystem: ~Copyable, Sendable {
 
   internal mutating func invalidateTextCaches() {
     resolvedFontsCache.removeAll(keepingCapacity: true)
-    transientFacesCache.removeAll(keepingCapacity: true)
-    facesByID = facesByID.filter { registeredFaceIDs.contains($0.key) }
+    // Catalog discovery can invalidate resolution midway through a paragraph. Earlier runs
+    // still reference immutable face IDs. Their bounded LRU owns eviction and cache invalidation.
     invalidateShapeAndLayoutCaches()
   }
 
@@ -384,7 +394,7 @@ package struct TextSystem: ~Copyable, Sendable {
 
     if let existing = layoutCache.get(wrapKey) {
       stats.layoutHits += 1
-      return existing
+      return existing.repainted(style: style, spans: spans)
     }
 
     stats.layoutMisses += 1
@@ -392,7 +402,7 @@ package struct TextSystem: ~Copyable, Sendable {
       key: shapeKey, text: text, spans: spans, style: style, face: face
     )
     let wrapped = TextLayoutEngine.wrap(
-      shaped: shapeResult.shaped, style: style, maxWidth: maxWidth, face: face
+      shaped: shapeResult.shaped, style: style, maxWidth: maxWidth, face: face, faces: facesByID
     )
     let resolved = resolveMinimumScaleFactorIfNeeded(
       initial: wrapped,
@@ -441,13 +451,12 @@ extension TextSystem {
   ) -> (shaped: ShapedParagraph, key: ShapeCacheKey) {
     if let existing = shapeCache.get(key) {
       stats.shapeHits += 1
-      return (existing, key)
+      return (existing.repainted(style: style, spans: spans), key)
     }
 
     stats.shapeMisses += 1
     let snapshotFonts = fonts
     let snapshotFallbacks = fallbackFonts
-    let snapshotAliases = resolvedFamilyAliases
     let userStart = userFontStartIndex
     let fallbackCtx = MissingScalarContext(
       policy: fontResolutionPolicy,
@@ -455,7 +464,6 @@ extension TextSystem {
       locale: preferredLocale,
       knownFailed: fontLoadState.failedKeys
     )
-    var instantiatedFaces: [SFNTFontFace] = []
     var outcome = MissingScalarOutcome()
 
     let missingHandler: ((Unicode.Scalar, FontWeight) -> SFNTFontFace?)? =
@@ -470,18 +478,18 @@ extension TextSystem {
       spans: spans,
       style: style,
       face: face,
-      faceResolver: { weight, fontStyle in
+      faceResolver: { family, weight, fontStyle, size in
+        if family == style.fontFamily && weight == style.weight && fontStyle == style.style
+          && size == style.fontSize
+        {
+          return face
+        }
         var spanStyle = style
+        spanStyle.fontFamily = family
         spanStyle.weight = weight
         spanStyle.style = fontStyle
-        let resolved = Self.resolveFont(
-          for: spanStyle,
-          fonts: snapshotFonts,
-          userFontStartIndex: userStart,
-          resolvedAliases: snapshotAliases
-        )
-        instantiatedFaces.append(resolved)
-        return resolved
+        spanStyle.fontSize = size
+        return resolveFontCached(for: spanStyle)
       },
       fallbackResolver: { weight, _, runFace in
         Self.fallbackChain(
@@ -495,10 +503,8 @@ extension TextSystem {
       onMissingScalar: missingHandler,
       backend: shaperBackend
     )
-    for resolved in instantiatedFaces {
-      cacheTransientFaceIfNeeded(resolved)
-    }
-    let effectiveKey = applyMissingScalarOutcome(outcome, baseKey: key)
+    var effectiveKey = applyMissingScalarOutcome(outcome, baseKey: key)
+    effectiveKey.registryGeneration = registryGeneration
     insertShape(shaped, forKey: effectiveKey)
     return (shaped, effectiveKey)
   }

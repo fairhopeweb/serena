@@ -71,6 +71,11 @@ extension SceneEncoder {
         )
       }
     }
+    if rectPx.z > 0 && rectPx.w > 0 && !payload.sharedTextInstances.backgrounds.isEmpty {
+      emitInlineBackgrounds(
+        payload: payload, rect: rect, clipState: clipState, opacity: opacity, state: state
+      )
+    }
     emitTextAndSelection(
       payload: payload, presented: presented, rect: rect, rectPx: rectPx,
       clipState: clipState, opacity: opacity, scale: scale, reducedMotion: state.reducedMotion
@@ -372,6 +377,9 @@ extension SceneEncoder {
     )
   }
 
+}
+
+extension SceneEncoder {
   private func emitTextAndSelection(
     payload: PresentedNodePayload, presented: PresentedNode, rect: LayoutRect,
     rectPx: SIMD4<Float>, clipState: NodeClipState, opacity: Float, scale: Float,
@@ -509,6 +517,8 @@ extension SceneEncoder {
       } else if opacity < 1.0 {
         inst.fill *= opacity
       }
+      // Windfoil encodes the outline record index in the glyph's border channel.
+      if opacity < 1.0, inst.params.y == PrimitiveKind.rect.shaderValue { inst.border *= opacity }
       inst.clip = clipPx
       inst.fade = clipFade
       instanceBuffer.append(inst)

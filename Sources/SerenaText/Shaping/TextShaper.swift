@@ -105,6 +105,8 @@ package struct ShapedParagraph: Sendable, Equatable {
   package var runs: [ShapedRun]
   package var breakOpportunities: [BreakOpportunity]
   package var estimatedByteSize: Int
+  var paint = TextPaint()
+  var faceMetrics: [UInt64: FontMetrics] = [:]
 
   package init(
     text: String,
@@ -136,6 +138,9 @@ struct ResolvedSpanStyle: Equatable {
   var strikethrough: Bool
   var letterSpacing: Float
   var spanIndex: Int
+  var familyIndex = -1
+  var featuresIndex = -1
+  var startsSpan = false
 }
 
 /// Pure-Swift text shaper with UAX #9 BiDi detection, kerning, and UAX #14 line breaks.
@@ -161,7 +166,7 @@ package enum TextShaper {
   ///
   /// Runs break at mandatory line breaks (coalescing CRLF into a single break glyph), style
   /// boundaries, and directional boundaries; per-line UAX #9 L2 visual reversal happens post-wrap.
-  /// Optional `faceResolver` resolves span-level `weight`/`style` overrides, `fallbackFaces`
+  /// The face resolver handles span-level family, weight, style and size. `fallbackFaces`
   /// provides per-cluster `.notdef` fallback, and `backend` selects pure-Swift or HarfBuzz shaping.
   package static func shape(
     text: String,
@@ -169,49 +174,41 @@ package enum TextShaper {
     style: TextStyle,
     face: SFNTFontFace,
     fallbackFaces: [SFNTFontFace] = [],
-    faceResolver: ((FontWeight, FontStyle) -> SFNTFontFace)? = nil,
+    faceResolver: (String, FontWeight, FontStyle, Float) -> SFNTFontFace? = { _, _, _, _ in nil },
     fallbackResolver: ((FontWeight, FontStyle, SFNTFontFace) -> [SFNTFontFace])? = nil,
     onMissingScalar: ((Unicode.Scalar, FontWeight) -> SFNTFontFace?)? = nil,
     backend: any TextShaperBackend = PureSwiftShaperBackend()
   ) -> ShapedParagraph {
     let scalarEntries = collectScalars(in: text)
-    let breaks = findBreakOpportunities(scalarEntries)
     let units = resolveBidi(scalarEntries, requested: style.direction)
     let baseDir = units.first?.paragraphDirection ?? (style.direction == .rtl ? .rtl : .ltr)
     let resolvedStyles = resolveScalarStyles(scalarEntries, spans: spans, baseStyle: style)
 
+    var metrics: [UInt64: FontMetrics] = [:]
     var runs: [ShapedRun] = []
     var runStart = 0
     while runStart < scalarEntries.count {
       let unit = units[runStart]
       let runStyle = resolvedStyles[runStart]
-      let runEnd: Int
-      if isLineBreakScalar(scalarEntries[runStart].scalar) {
-        let isCRLF =
-          scalarEntries[runStart].scalar.value == 0x000D
-          && runStart + 1 < scalarEntries.count
-          && scalarEntries[runStart + 1].scalar.value == 0x000A
-        runEnd = runStart + (isCRLF ? 2 : 1)
-      } else {
-        var cursor = runStart + 1
-        while cursor < scalarEntries.count
-          && !isLineBreakScalar(scalarEntries[cursor].scalar)
-          && units[cursor].level == unit.level
-          && units[cursor].hidden == unit.hidden
-          && (scalarEntries[cursor].graphemeStart != scalarEntries[cursor].byteStart
-            || resolvedStyles[cursor] == runStyle)
-        {
-          cursor += 1
-        }
-        runEnd = cursor
-      }
-      let runFace = faceResolver?(runStyle.weight, runStyle.fontStyle) ?? face
+      let runEnd = endOfRun(
+        at: runStart, entries: scalarEntries, units: units, styles: resolvedStyles)
+      let family =
+        runStyle.familyIndex < 0 ? style.fontFamily : spans[runStyle.familyIndex].fontFamily
+      let overrides =
+        runStyle.featuresIndex < 0 ? nil : spans[runStyle.featuresIndex].fontFeatures
+      let runFace =
+        faceResolver(
+          family ?? style.fontFamily, runStyle.weight, runStyle.fontStyle, runStyle.fontSize
+        ) ?? face
       let runFallbacks =
         fallbackResolver?(runStyle.weight, runStyle.fontStyle, runFace) ?? fallbackFaces
       var run = shapeSingleRun(
         scalars: scalarEntries[runStart..<runEnd],
         direction: unit.direction,
         runStyle: runStyle,
+        features: style.fontFeatures.overriding(overrides),
+        attachment: runStyle.spanIndex < 0 ? nil : spans[runStyle.spanIndex].attachment,
+        metrics: &metrics,
         face: runFace,
         fallbackFaces: runFallbacks,
         onMissingScalar: onMissingScalar,
@@ -222,12 +219,19 @@ package enum TextShaper {
       runStart = runEnd
     }
 
-    return ShapedParagraph(
+    var result = ShapedParagraph(
       text: text,
       baseDirection: baseDir,
       runs: runs,
-      breakOpportunities: breaks
+      breakOpportunities: findBreakOpportunities(
+        scalarEntries, styles: resolvedStyles, spans: spans
+      )
     )
+    result.paint = TextPaint(style: style, spans: spans)
+    result.faceMetrics = metrics
+    result.estimatedByteSize += spans.count * MemoryLayout<TextSpan>.stride
+    result.estimatedByteSize += metrics.count * MemoryLayout<FontMetrics>.stride
+    return result
   }
 
   /// UAX #14-style line-break scanner returning UTF-8 byte offsets after breakable points.
@@ -235,7 +239,9 @@ package enum TextShaper {
     findBreakOpportunities(collectScalars(in: text))
   }
 
-  private static func findBreakOpportunities(_ scalars: [ScalarEntry]) -> [BreakOpportunity] {
+  private static func findBreakOpportunities(
+    _ scalars: [ScalarEntry], styles: [ResolvedSpanStyle] = [], spans: [TextSpan] = []
+  ) -> [BreakOpportunity] {
     guard !scalars.isEmpty else { return [] }
     var out: [BreakOpportunity] = []
     var idx = 0
@@ -262,6 +268,28 @@ package enum TextShaper {
       }
 
       guard let nextEntry = next else {
+        idx += 1
+        continue
+      }
+
+      if !spans.isEmpty {
+        let current = styles[idx].spanIndex
+        let following = styles[idx + 1].spanIndex
+        if (current >= 0 && spans[current].isAtomic)
+          || (following >= 0 && spans[following].isAtomic)
+        {
+          if current != following {
+            out.append(BreakOpportunity(byteOffset: cur.byteEnd, mandatory: false))
+          }
+          idx += 1
+          continue
+        }
+      }
+
+      if cur.scalar.value == 0x200B || cur.scalar.value == 0xFFFC
+        || nextEntry.scalar.value == 0xFFFC
+      {
+        out.append(BreakOpportunity(byteOffset: cur.byteEnd, mandatory: false))
         idx += 1
         continue
       }
@@ -340,10 +368,16 @@ extension TextShaper {
       return [ResolvedSpanStyle](repeating: base, count: scalars.count)
     }
     var styles = [ResolvedSpanStyle](repeating: base, count: scalars.count)
-    for idx in 0..<scalars.count {
-      let bytePos = scalars[idx].byteStart
-      var resolved = base
-      for (spanIdx, span) in spans.enumerated() where span.range.contains(bytePos) {
+    for (spanIdx, span) in spans.enumerated() where !span.range.isEmpty {
+      var lower = 0
+      var upper = scalars.count
+      while lower < upper {
+        let mid = lower + (upper - lower) / 2
+        if scalars[mid].byteStart < span.range.lowerBound { lower = mid + 1 } else { upper = mid }
+      }
+      if lower < styles.count { styles[lower].startsSpan = true }
+      while lower < scalars.count && scalars[lower].byteStart < span.range.upperBound {
+        var resolved = styles[lower]
         if let c = span.color { resolved.color = c }
         if let fs = span.fontSize, fs.isFinite && fs > 0.0 { resolved.fontSize = fs }
         if let w = span.weight { resolved.weight = w }
@@ -351,11 +385,39 @@ extension TextShaper {
         if let ul = span.underline { resolved.underline = ul }
         if let st = span.strikethrough { resolved.strikethrough = st }
         if let ls = span.letterSpacing, ls.isFinite { resolved.letterSpacing = ls }
+        if span.fontFamily != nil { resolved.familyIndex = spanIdx }
+        if span.fontFeatures != nil { resolved.featuresIndex = spanIdx }
         resolved.spanIndex = spanIdx
+        styles[lower] = resolved
+        lower += 1
       }
-      styles[idx] = resolved
+      if lower < styles.count { styles[lower].startsSpan = true }
     }
     return styles
+  }
+
+  private static func endOfRun(
+    at start: Int, entries: [ScalarEntry], units: [BidiUnit], styles: [ResolvedSpanStyle]
+  ) -> Int {
+    let first = entries[start].scalar
+    if first.value == 0x0D && start + 1 < entries.count && entries[start + 1].scalar.value == 0x0A {
+      return start + 2
+    }
+    if isLineBreakScalar(first) || isInlineControl(first) { return start + 1 }
+    var cursor = start + 1
+    while cursor < entries.count && !isLineBreakScalar(entries[cursor].scalar)
+      && !isInlineControl(entries[cursor].scalar)
+      && units[cursor].level == units[start].level && units[cursor].hidden == units[start].hidden
+      && ((!styles[cursor].startsSpan && styles[cursor].spanIndex == styles[start].spanIndex)
+        || entries[cursor].graphemeStart != entries[cursor].byteStart)
+    {
+      cursor += 1
+    }
+    return cursor
+  }
+
+  static func isInlineControl(_ sc: Unicode.Scalar) -> Bool {
+    sc.value == 0xFFFC || sc.value == 0x200B
   }
 
   static func isLineBreakScalar(_ sc: Unicode.Scalar) -> Bool {

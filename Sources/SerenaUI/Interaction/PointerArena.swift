@@ -218,10 +218,12 @@ internal final class PointerArena {
   internal var activeScrollGestureNodeID: NodeID?
   internal var activeSwipeScrollNodeID: NodeID?
   internal var lastPointerPosition: SIMD2<Float>?
+  internal var lastPresentedCommit: UInt64 = 0
   internal var hoveredNodeIDs: Set<NodeID> = []
   internal var lastHoverHitNodeIDs: [NodeID] = []
   internal var lastHoverHits: [PickHit] = []
   internal var continuousHover = ContinuousHoverState()
+  internal var inlineHover = InlineHoverState()
   internal var scrollLatch = ScrollLatchMachine.State()
 
   internal var activePressedNodeID: NodeID? {
@@ -445,6 +447,7 @@ internal final class PointerArena {
     actions: [NodeID: ActionRecord]
   ) {
     continuousHover.prune(actions: actions)
+    inlineHover.prune(actions: actions)
     if let owner = scrollLatch.owner,
       !liveNodeIDs.contains(owner.id)
         || actions[owner.id]?.inputHandlers.scroll.indices.contains(owner.index) != true

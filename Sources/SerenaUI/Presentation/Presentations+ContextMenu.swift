@@ -12,8 +12,37 @@ internal import SerenaRuntime
 internal final class ContextMenuState {
   internal var isOpen: Bool = false
   internal var anchorPoint: SIMD2<Float>?
+  internal var inlineRange: Range<Int>?
+  internal var inlineID: String?
   internal var highlightedIndex: Int?
   @ObservationIgnored internal var latestItemActions: [@AppActor () -> Void] = []
+
+  internal static func retain(
+    at statePath: StructuralPath,
+    in session: inout LoweringSession
+  ) -> ContextMenuState {
+    if !session.isCommit {
+      return session.cache.viewStateStore.existingEntry(
+        as: ContextMenuState.self,
+        at: statePath,
+        slot: 0
+      ) ?? ContextMenuState()
+    }
+    session.visitedStatePaths.insert(statePath)
+    if !session.collectedStatePathsStack.isEmpty {
+      session.collectedStatePathsStack[session.collectedStatePathsStack.count - 1].append(statePath)
+    }
+    if let existing = session.cache.viewStateStore.existingEntry(
+      as: ContextMenuState.self,
+      at: statePath,
+      slot: 0
+    ) {
+      return existing
+    }
+    let created = ContextMenuState()
+    session.cache.viewStateStore.storeEntry(created, at: statePath, slot: 0)
+    return created
+  }
 }
 
 /// Secondary-click and keyboard (`Shift+F10` / `.showContextMenu`) auto-anchored context menu.
@@ -44,7 +73,7 @@ package struct ContextMenuModifierView<
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
     var baseNodes = session.lowerView(base, path: path, overlayPatch: overlayPatch)
-    let state = retainState(at: path.child(tag: 0x56, value: 0), in: &session)
+    let state = ContextMenuState.retain(at: path.child(tag: 0x56, value: 0), in: &session)
     let layer = session.environmentLayer
 
     for idx in baseNodes.indices {
@@ -55,6 +84,17 @@ package struct ContextMenuModifierView<
       return baseNodes
     }
 
+    present(
+      for: baseNodes, state: state, path: path, overlayPatch: overlayPatch, in: &session
+    )
+    return baseNodes
+  }
+
+  @AppActor
+  internal func present(
+    for baseNodes: [LoweredNode], state: ContextMenuState, path: StructuralPath,
+    overlayPatch: StylePatch?, in session: inout LoweringSession
+  ) {
     let anchorKey = PresentationPortalHelpers.anchorKey(for: baseNodes, overlayPatch: overlayPatch)
     let viewport = PresentationPortalHelpers.viewportRect(in: session)
     let effectiveAnchor: LayoutRect =
@@ -86,35 +126,6 @@ package struct ContextMenuModifierView<
       )
     )
     session.collectedPresentationOverlays.insert(entry, at: insertIndex)
-    return baseNodes
-  }
-
-  @AppActor
-  private func retainState(
-    at statePath: StructuralPath,
-    in session: inout LoweringSession
-  ) -> ContextMenuState {
-    if !session.isCommit {
-      return session.cache.viewStateStore.existingEntry(
-        as: ContextMenuState.self,
-        at: statePath,
-        slot: 0
-      ) ?? ContextMenuState()
-    }
-    session.visitedStatePaths.insert(statePath)
-    if !session.collectedStatePathsStack.isEmpty {
-      session.collectedStatePathsStack[session.collectedStatePathsStack.count - 1].append(statePath)
-    }
-    if let existing = session.cache.viewStateStore.existingEntry(
-      as: ContextMenuState.self,
-      at: statePath,
-      slot: 0
-    ) {
-      return existing
-    }
-    let created = ContextMenuState()
-    session.cache.viewStateStore.storeEntry(created, at: statePath, slot: 0)
-    return created
   }
 
   @AppActor

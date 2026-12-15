@@ -276,6 +276,7 @@ extension AppSession {
     isScrollRemount: Bool = false,
     expandSkippedSubtree: ((NodeID, UInt64) -> NodeDescriptor?)? = nil
   ) -> SceneCommit {
+    syncRegisteredFonts()
     let isFirstCommit = commitCount == 0
     let previousCommitID = commitCount
     commitCount &+= 1
@@ -350,6 +351,18 @@ extension AppSession {
     }
     let layoutMs = FrameProfilerClock.elapsedMs(since: layoutStart)
     return (reconcile, layoutMs, matchedGeometry.epoch != prevMatchedEpoch)
+  }
+
+  @discardableResult
+  package func syncRegisteredFonts() -> Bool {
+    // Read-only measurement may already have synchronized the shaper. Retained layout
+    // and scene caches must still process the same registry revision exactly once.
+    _ = textEmitter.textSystem.syncRegisteredFonts()
+    let generation = textEmitter.textSystem.registeredGeneration
+    guard appliedFontGeneration != generation else { return false }
+    appliedFontGeneration = generation
+    invalidateFontDependentState()
+    return true
   }
 
   internal func invalidateFontDependentState() {

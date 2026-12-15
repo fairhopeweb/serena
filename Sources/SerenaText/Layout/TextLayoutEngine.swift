@@ -12,6 +12,9 @@ enum TextLayoutEngine {
     var strikethrough: Bool
     var runIndex: Int
     var isJustifiableGap: Bool = false
+    var isAtomic = false
+    var inlineTruncated = false
+    var isSpace: Bool { !isAtomic && glyph.isWhitespace }
   }
 
   struct RawLine {
@@ -39,9 +42,10 @@ enum TextLayoutEngine {
     shaped: ShapedParagraph,
     style: TextStyle,
     maxWidth: Float?,
-    face: SFNTFontFace
+    face: SFNTFontFace,
+    faces: [UInt64: SFNTFontFace] = [:]
   ) -> TextLayout {
-    let flat = Self.flattenRuns(shaped.runs)
+    let items = Self.flattenRuns(shaped.runs)
     let utf8ByteCount = shaped.text.utf8.count
     if let limit = style.maxLines, limit <= 0 {
       return TextLayout(
@@ -49,12 +53,16 @@ enum TextLayoutEngine {
         width: 0,
         height: 0,
         baseDirection: shaped.baseDirection,
-        wasTruncated: !flat.isEmpty,
+        wasTruncated: !items.isEmpty,
         utf8ByteCount: utf8ByteCount
       )
     }
     let constrainedWidth: Float? =
       if let w = maxWidth, w.isFinite { max(w, 0.0) } else { nil }
+    let flat = InlineTextLayout.prepareInlineItems(
+      items, spans: shaped.paint.spans, width: constrainedWidth, style: style, face: face,
+      faces: faces
+    )
     let paragraphs = Self.splitHardParagraphs(flat, requested: style.direction)
 
     let breakOffsets = Set(shaped.breakOpportunities.map(\.byteOffset))
@@ -69,7 +77,7 @@ enum TextLayoutEngine {
       )
     }
 
-    var wasTruncated = false
+    var wasTruncated = flat.contains(where: \.inlineTruncated)
     if let limit = style.maxLines, rawLines.count > limit {
       wasTruncated = true
       rawLines = Self.truncateRawLines(
@@ -85,6 +93,7 @@ enum TextLayoutEngine {
 
     return Self.finalizeLines(
       rawLines: rawLines,
+      shaped: shaped,
       baseDirection: shaped.baseDirection,
       style: style,
       maxWidth: constrainedWidth,
@@ -211,12 +220,14 @@ enum TextLayoutEngine {
     while idx < items.count {
       let wordStart = idx
       var wordWidth: Float = 0.0
-      while idx < items.count && !items[idx].glyph.isWhitespace {
+      while idx < items.count && !items[idx].isSpace {
         wordWidth += items[idx].glyph.xAdvance
         idx += 1
         if idx < items.count && items[idx - 1].glyph.cluster != items[idx].glyph.cluster
-          && breaks.contains(items[idx].glyph.cluster)
-          && !items[idx].glyph.isWhitespace
+          && !items[idx].isSpace
+          && (breaks.contains(items[idx].glyph.cluster)
+            || ((items[idx - 1].isAtomic || items[idx].isAtomic)
+              && items[idx - 1].glyph.spanIndex != items[idx].glyph.spanIndex))
         {
           break
         }
@@ -224,7 +235,7 @@ enum TextLayoutEngine {
       let wordEnd = idx
       let spaceStart = idx
       var spaceWidth: Float = 0.0
-      while idx < items.count && items[idx].glyph.isWhitespace {
+      while idx < items.count && items[idx].isSpace {
         spaceWidth += items[idx].glyph.xAdvance
         idx += 1
       }

@@ -199,7 +199,7 @@ extension TextSystem {
     guard fontResolutionPolicy != .bundledOnly else { return }
     let trimmed = Self.trimmedFamily(style.fontFamily)
     let target = trimmed.lowercased()
-    guard !Self.isBundledDefaultFamily(target) else { return }
+    guard applicationFonts[target] == nil, !Self.isBundledDefaultFamily(target) else { return }
     guard !hasRegisteredFamilyMatch(target: target, weight: style.weight, style: style.style) else {
       return
     }

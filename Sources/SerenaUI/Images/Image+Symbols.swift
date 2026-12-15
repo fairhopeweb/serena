@@ -421,3 +421,36 @@ extension Image {
     return !pOverflow && !bOverflow && fb.bytes.count >= pixels * 4
   }
 }
+
+extension Image {
+  @AppActor
+  internal func inlineImage(
+    size: SIMD2<Float>, environment: EnvironmentValues, scale: Float
+  ) -> NodeImage? {
+    let icon: SymbolIcon
+    switch source {
+    case .framebuffer(let key, let framebuffer):
+      guard Self.isValidFramebuffer(framebuffer) else { return nil }
+      return NodeImage(
+        key: key, framebuffer: framebuffer, contentMode: contentMode,
+        tint: resolveFramebufferTint(environment: environment, overlay: nil), nearest: nearest
+      )
+    case .systemSymbol(let name, _):
+      guard
+        let resolved = environment.symbolCatalog.resolve(
+          named: name, variant: environment.symbolVariant
+        )
+      else { return nil }
+      icon = resolved
+    case .directSymbol(let symbol, _):
+      let variant = environment.symbolVariant
+      icon = variant == .none ? symbol : SymbolCatalog.applyVariant(variant, to: symbol)
+    }
+    let (key, bitmap, color) = rasterizeSymbol(
+      icon: icon, displaySize: size, environment: environment, scale: scale, overlayPatch: nil
+    )
+    return NodeImage(
+      key: key, framebuffer: bitmap, contentMode: contentMode, tint: color, nearest: nearest
+    )
+  }
+}

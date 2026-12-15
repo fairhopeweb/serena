@@ -54,8 +54,10 @@ extension TextSystem {
     outlineIndexMode: OutlineIndexMode = .referenceStoreIndex,
     clip: SIMD4<Float> = GPUInstance.noClip,
     deviceScale: Float = 1.0,
-    colorGlyphSink: ((ColorGlyphQuadPlacement) -> GPUInstance?)?
+    colorGlyphSink: ((ColorGlyphQuadPlacement) -> GPUInstance?)?,
+    inlineFragmentSink: (([TextInlineFragment]) -> Void)? = nil
   ) -> [GPUInstance] {
+    inlineFragmentSink?(layout.inlineFragments)
     var unusedPlacements: [ColorGlyphQuadPlacement] = []
     return emitInstancesInternal(
       for: layout,
@@ -159,7 +161,8 @@ extension TextSystem {
     outlineIndexMode: OutlineIndexMode = .referenceStoreIndex,
     clip: SIMD4<Float> = GPUInstance.noClip,
     deviceScale: Float = 1.0,
-    colorGlyphSink: ((ColorGlyphQuadPlacement) -> GPUInstance?)?
+    colorGlyphSink: ((ColorGlyphQuadPlacement) -> GPUInstance?)?,
+    inlineFragmentSink: (([TextInlineFragment]) -> Void)? = nil
   ) -> [GPUInstance] {
     let laidOut = layout(text: text, spans: spans, style: style, maxWidth: maxWidth)
     return emitInstances(
@@ -170,7 +173,8 @@ extension TextSystem {
       outlineIndexMode: outlineIndexMode,
       clip: clip,
       deviceScale: deviceScale,
-      colorGlyphSink: colorGlyphSink
+      colorGlyphSink: colorGlyphSink,
+      inlineFragmentSink: inlineFragmentSink
     )
   }
 }
@@ -203,7 +207,7 @@ extension TextSystem {
     instances.reserveCapacity(estimatedGlyphs)
 
     for line in layout.lines {
-      for glyph in line.glyphs {
+      for glyph in line.glyphs where glyph.glyphID != .max {
         guard glyph.fontSize.isFinite && glyph.fontSize > 0.0,
           glyph.x.isFinite && glyph.baselineY.isFinite
         else {
@@ -266,7 +270,7 @@ extension TextSystem {
     // Standalone emission pins the store for one layout. If preflight fills it, the emission
     // pass rebuilds only the live outlines without invoking a color glyph sink twice.
     for line in layout.lines {
-      for glyph in line.glyphs {
+      for glyph in line.glyphs where glyph.glyphID != .max {
         guard glyph.fontSize.isFinite && glyph.fontSize > 0.0,
           glyph.x.isFinite && glyph.baselineY.isFinite
         else { continue }

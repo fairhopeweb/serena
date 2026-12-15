@@ -107,204 +107,137 @@ extension MarkdownParser {
     guard idx < bytes.count && bytes[idx] == 0x3E else { return nil }
     idx += 1
     if idx < bytes.count && bytes[idx] == 0x20 { idx += 1 }
-    return String(decoding: bytes[idx..<bytes.count], as: UTF8.self).trimmingASCIIWhitespace()
+    return String(decoding: bytes[idx...], as: UTF8.self)
   }
 
-  internal static func parseBulletItem(_ trimmed: String) -> String? {
-    let bytes = Array(trimmed.utf8)
-    guard bytes.count >= 2 else { return nil }
-    let marker = bytes[0]
-    guard
-      (marker == 0x2D || marker == 0x2A || marker == 0x2B)
-        && (bytes[1] == 0x20 || bytes[1] == 0x09)
-    else {
-      return nil
+  static func splitCells(_ source: String) -> [String]? {
+    guard source.utf8.contains(124) else { return nil }
+    let bytes = Array(source.trimmingASCIIWhitespace().utf8)
+    var cells: [String] = []
+    var cell: [UInt8] = []
+    var i = 0
+    while i < bytes.count {
+      let byte = bytes[i]
+      if byte == 92, i + 1 < bytes.count, bytes[i + 1] == 124 || bytes[i + 1] == 92 {
+        // GFM unescapes a pipe even inside an inline code span.
+        i += 1
+        if bytes[i] == 92 { cell.append(92) }
+        cell.append(bytes[i])
+      } else if byte == 124 {
+        if i > 0 { cells.append(String(decoding: cell, as: UTF8.self).trimmingASCIIWhitespace()) }
+        cell.removeAll(keepingCapacity: true)
+      } else {
+        cell.append(byte)
+      }
+      i += 1
     }
-    return String(decoding: bytes[2..<bytes.count], as: UTF8.self).trimmingASCIIWhitespace()
+    guard !cells.isEmpty || bytes.first == 124 else { return nil }
+    if !cell.isEmpty {
+      cells.append(String(decoding: cell, as: UTF8.self).trimmingASCIIWhitespace())
+    }
+    return cells.isEmpty ? nil : cells
   }
 
-  internal static func parseOrderedItem(_ trimmed: String) -> (Int, String)? {
-    let bytes = Array(trimmed.utf8)
-    var digitEnd = 0
-    while digitEnd < bytes.count && digitEnd < 9
-      && bytes[digitEnd] >= 0x30 && bytes[digitEnd] <= 0x39
-    {
-      digitEnd += 1
-    }
-    guard digitEnd > 0 && digitEnd + 1 < bytes.count else { return nil }
-    let sep = bytes[digitEnd]
-    guard
-      (sep == 0x2E || sep == 0x29)
-        && (bytes[digitEnd + 1] == 0x20 || bytes[digitEnd + 1] == 0x09)
-    else {
-      return nil
-    }
-    let digits = String(decoding: bytes[0..<digitEnd], as: UTF8.self)
-    guard let index = Int(digits) else { return nil }
-    let rest = String(decoding: bytes[(digitEnd + 2)..<bytes.count], as: UTF8.self)
-      .trimmingASCIIWhitespace()
-    return (index, rest)
+  static func columnAlignment(_ text: String) -> MarkdownTableAlignment? {
+    let leading = text.hasPrefix(":")
+    let trailing = text.hasSuffix(":")
+    let middle = text.utf8.dropFirst(leading ? 1 : 0).dropLast(trailing ? 1 : 0)
+    guard !middle.isEmpty, middle.allSatisfy({ $0 == 45 }) else { return nil }
+    return trailing ? (leading ? .center : .trailing) : .leading
   }
 
-  // MARK: - Inline Scanning Helpers (Guaranteed O(n))
+  /// Unmarked lines may continue an open paragraph, including after a hard break.
+  /// A fence, heading or blank line ends that permission.
+  struct ContainerLines {
+    var lines: [String] = []
+    private var fence: (char: UInt8, count: Int)?
+    private var acceptsContinuation = false
 
-  internal static func scanInlineToken(
-    bytes: [UInt8],
-    from idx: Int,
-    state: inout InlineScanState
-  ) -> (MarkdownInline, Int)? {
-    switch bytes[idx] {
-    case 0x60:
-      return Self.parseCodeSpan(bytes: bytes, from: idx, state: &state)
-    case 0x2A, 0x5F:
-      return Self.parseEmphasis(bytes: bytes, from: idx, state: &state)
-    case 0x5B:
-      return Self.parseLink(bytes: bytes, from: idx, state: &state)
-    default:
-      return nil
+    mutating func append(_ line: String) {
+      lines.append(line)
+      let trimmed = line.trimmingASCIIWhitespace()
+      if let fence {
+        if isClosingFence(line, char: fence.char, minCount: fence.count) { self.fence = nil }
+      } else if let opening = parseOpeningFence(line) {
+        fence = (opening.char, opening.count)
+        acceptsContinuation = false
+      } else {
+        acceptsContinuation =
+          !trimmed.isEmpty && parseHeading(trimmed) == nil && !isHorizontalRule(trimmed)
+      }
     }
-  }
 
-  internal static func isEscapableASCII(_ b: UInt8) -> Bool {
-    switch b {
-    case 0x21...0x2F, 0x3A...0x40, 0x5B...0x60, 0x7B...0x7E:
+    mutating func continueParagraph(_ line: String) -> Bool {
+      guard acceptsContinuation else { return false }
+      let trimmed = line.trimmingASCIIWhitespace()
+      guard !trimmed.isEmpty, !isHorizontalRule(trimmed), parseHeading(trimmed) == nil,
+        parseBlockquoteLine(line) == nil, parseOpeningFence(line) == nil, ListMarker(line) == nil
+      else { return false }
+      lines.append(line)
       return true
-    default:
-      return false
     }
   }
 
-  private static func parseCodeSpan(
-    bytes: [UInt8],
-    from idx: Int,
-    state: inout InlineScanState
-  ) -> (MarkdownInline, Int)? {
-    guard idx < state.noBacktickFrom else { return nil }
-    var cursor = idx + 1
-    while cursor < bytes.count && bytes[cursor] != 0x60 { cursor += 1 }
-    guard cursor < bytes.count else {
-      state.noBacktickFrom = idx
-      return nil
-    }
-    guard cursor > idx + 1 else { return nil }
-    let code = String(decoding: bytes[(idx + 1)..<cursor], as: UTF8.self)
-    return (.code(code), cursor + 1)
-  }
+  struct ListMarker {
+    let index: Int?
+    let checked: Bool?
+    let indent: Int
+    let body: String
 
-  private static func parseEmphasis(
-    bytes: [UInt8],
-    from idx: Int,
-    state: inout InlineScanState
-  ) -> (MarkdownInline, Int)? {
-    let delim = bytes[idx]
-    let isStar = delim == 0x2A
-    if idx + 1 < bytes.count && bytes[idx + 1] == delim {
-      let watermark = isStar ? state.noDoubleStarFrom : state.noDoubleUnderFrom
-      if idx < watermark {
-        var cursor = idx + 2
-        while cursor + 1 < bytes.count {
-          if bytes[cursor] == delim && bytes[cursor + 1] == delim {
-            if cursor > idx + 2 {
-              let content = String(decoding: bytes[(idx + 2)..<cursor], as: UTF8.self)
-              return (.bold(content), cursor + 2)
-            }
-            return nil
-          }
-          cursor += 1
-        }
-        if isStar {
-          state.noDoubleStarFrom = idx
-        } else {
-          state.noDoubleUnderFrom = idx
-        }
+    init?(_ line: String) {
+      let bytes = Array(line.utf8)
+      let start = bytes.prefix(while: { $0 == 32 }).count
+      guard start < 4, start < bytes.count else { return nil }
+      var i = start
+      if bytes[i] == 45 || bytes[i] == 43 || bytes[i] == 42 {
+        index = nil
+      } else {
+        while i < bytes.count && (48...57).contains(bytes[i]) { i += 1 }
+        guard (1...9).contains(i - start), i < bytes.count, bytes[i] == 46 || bytes[i] == 41
+        else { return nil }
+        index = Int(String(decoding: bytes[start..<i], as: UTF8.self))
       }
-      return nil
-    }
-
-    if !isStar && idx > 0 && Self.isAlphaNum(bytes[idx - 1]) {
-      return nil
-    }
-    let watermark = isStar ? state.noSingleStarFrom : state.noSingleUnderFrom
-    guard idx < watermark else { return nil }
-    var cursor = idx + 1
-    while cursor < bytes.count {
-      if bytes[cursor] == delim {
-        if !isStar && cursor + 1 < bytes.count && Self.isAlphaNum(bytes[cursor + 1]) {
-          cursor += 1
-          continue
-        }
-        if cursor > idx + 1 {
-          let content = String(decoding: bytes[(idx + 1)..<cursor], as: UTF8.self)
-          return (.italic(content), cursor + 1)
-        }
-        return nil
+      i += 1
+      guard i == bytes.count || bytes[i] == 32 || bytes[i] == 9 else { return nil }
+      let markerEnd = i
+      while i < bytes.count && (bytes[i] == 32 || bytes[i] == 9) { i += 1 }
+      let column = bytes[markerEnd..<i].reduce(markerEnd, Self.advance)
+      indent = max(markerEnd + 1, column)
+      if i + 2 < bytes.count, bytes[i] == 91, bytes[i + 2] == 93,
+        bytes[i + 1] == 32 || bytes[i + 1] == 88 || bytes[i + 1] == 120,
+        i + 3 == bytes.count || bytes[i + 3] == 32 || bytes[i + 3] == 9
+      {
+        checked = bytes[i + 1] != 32
+        i = min(i + 4, bytes.count)
+      } else {
+        checked = nil
       }
-      cursor += 1
+      body = String(decoding: bytes[i...], as: UTF8.self)
     }
-    if isStar {
-      state.noSingleStarFrom = idx
-    } else {
-      state.noSingleUnderFrom = idx
-    }
-    return nil
-  }
 
-  private static func parseLink(
-    bytes: [UInt8],
-    from idx: Int,
-    state: inout InlineScanState
-  ) -> (MarkdownInline, Int)? {
-    guard idx < state.noLinkCloseFrom else { return nil }
-    var closeBracket = idx + 1
-    while closeBracket < bytes.count {
-      if bytes[closeBracket] == 0x5D { break }
-      if bytes[closeBracket] == 0x5B { return nil }
-      closeBracket += 1
+    private static func advance(_ column: Int, _ byte: UInt8) -> Int {
+      byte == 9 ? column + (4 - column % 4) : column + 1
     }
-    guard closeBracket < bytes.count else {
-      state.noLinkCloseFrom = idx
-      return nil
-    }
-    guard closeBracket + 1 < bytes.count && bytes[closeBracket + 1] == 0x28 else {
-      return nil
-    }
-    // A failed outer link may contain a complete inner link. Skip only unmatched
-    // openings, not the whole suffix, when the inline scanner visits it again.
-    let opening = closeBracket + 1
-    while let next = state.unclosedURLParens.last, next < opening {
-      state.unclosedURLParens.removeLast()
-    }
-    guard state.unclosedURLParens.last != opening else { return nil }
-    var closeParen = opening + 1
-    var nested: [Int] = []
-    while closeParen < bytes.count {
-      let c = bytes[closeParen]
-      if c == 0x28 {
-        nested.append(closeParen)
-      } else if c == 0x29 {
-        if nested.isEmpty { break }
-        nested.removeLast()
-      } else if c == 0x0A || c == 0x0D {
-        break
+
+    func consume(_ lines: [String], cursor: inout Int) -> [String] {
+      var result = ContainerLines()
+      result.append(body)
+      while cursor < lines.count {
+        let line = lines[cursor]
+        let prefix = line.utf8.prefix(while: { $0 == 32 || $0 == 9 })
+        let spaces = prefix.reduce(0, Self.advance)
+        if spaces >= indent {
+          // Removing only part of a tab leaves its remaining columns to nested containers.
+          let rest = String(decoding: line.utf8.dropFirst(prefix.count), as: UTF8.self)
+          result.append(String(repeating: " ", count: spaces - indent) + rest)
+        } else if prefix.count == line.utf8.count {
+          result.append("")
+        } else if !result.continueParagraph(line) {
+          break
+        }
+        cursor += 1
       }
-      closeParen += 1
+      return result.lines
     }
-    guard closeParen < bytes.count && bytes[closeParen] == 0x29 else {
-      nested.reverse()
-      state.unclosedURLParens = nested
-      return nil
-    }
-
-    let label = String(decoding: bytes[(idx + 1)..<closeBracket], as: UTF8.self)
-    let rawURL = String(decoding: bytes[(closeBracket + 2)..<closeParen], as: UTF8.self)
-    if let safeURL = Self.sanitizeURL(rawURL) {
-      let resolvedLabel = label.isEmpty ? safeURL : label
-      return (.link(label: resolvedLabel, url: safeURL), closeParen + 1)
-    }
-    return (.text(label), closeParen + 1)
-  }
-
-  private static func isAlphaNum(_ b: UInt8) -> Bool {
-    (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A)
   }
 }

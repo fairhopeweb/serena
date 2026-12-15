@@ -15,6 +15,7 @@ public final class ListController {
   @ObservationIgnored internal var bufferRows: Int
   @ObservationIgnored internal var probeBuffer = 0
   @ObservationIgnored internal var mounted: Range<Int>
+  @ObservationIgnored internal weak var selectionPins: ListSelectionPins?
   @ObservationIgnored internal var commits: UInt64 = 1
   @ObservationIgnored internal var insets: EdgeInsets = .zero
   @ObservationIgnored internal var measuredWidth: Double?

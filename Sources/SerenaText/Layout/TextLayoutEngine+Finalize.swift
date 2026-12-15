@@ -2,6 +2,7 @@
 extension TextLayoutEngine {
   static func finalizeLines(
     rawLines: [RawLine],
+    shaped: ShapedParagraph,
     baseDirection: TextDirection,
     style: TextStyle,
     maxWidth: Float?,
@@ -14,6 +15,9 @@ extension TextLayoutEngine {
     var maxLineWidth: Float = 0.0
     var cursorY: Float = 0.0
 
+    var fragments: [TextInlineFragment] = []
+    let metrics = InlineTextLayout(
+      spans: shaped.paint.spans, metrics: shaped.faceMetrics, fallback: face.metrics)
     for raw in rawLines {
       let line = Self.buildTextLine(
         raw: raw,
@@ -22,14 +26,14 @@ extension TextLayoutEngine {
           ?? baseDirection,
         style: style,
         maxWidth: maxWidth,
-        face: face
+        metrics: metrics, lineIndex: lines.count, fragments: &fragments
       )
       maxLineWidth = max(maxLineWidth, line.width)
       cursorY += line.lineHeight
       lines.append(line)
     }
 
-    return TextLayout(
+    var layout = TextLayout(
       lines: lines,
       width: maxLineWidth,
       height: cursorY,
@@ -37,6 +41,11 @@ extension TextLayoutEngine {
       wasTruncated: wasTruncated,
       utf8ByteCount: utf8ByteCount
     )
+    layout.paint = shaped.paint
+    layout.inlineFragments = fragments
+    layout.estimatedByteSize += fragments.count * MemoryLayout<TextInlineFragment>.stride
+    layout.estimatedByteSize += shaped.paint.spans.count * MemoryLayout<TextSpan>.stride
+    return layout
   }
 
   private static func buildTextLine(
@@ -45,16 +54,11 @@ extension TextLayoutEngine {
     baseDirection: TextDirection,
     style: TextStyle,
     maxWidth: Float?,
-    face: SFNTFontFace
+    metrics: InlineTextLayout, lineIndex: Int, fragments: inout [TextInlineFragment]
   ) -> TextLine {
     let (orderedItems, order) = Self.reorderLineVisually(raw.items)
-    let maxFontSize = orderedItems.map(\.fontSize).max() ?? style.fontSize
-    let ascent = face.metrics.ascent(forFontSize: maxFontSize)
-    let descent = face.metrics.descent(forFontSize: maxFontSize)
-    let lineHeight = face.metrics.lineHeight(
-      forFontSize: maxFontSize,
-      multiple: style.lineHeightMultiple
-    )
+    let (ascent, descent, lineHeight) = metrics.lineMetrics(orderedItems, style: style)
+    let truncated = raw.wasTruncated || orderedItems.contains(where: \.inlineTruncated)
     let leading = max(lineHeight - (ascent + descent), 0.0) * 0.5
     let baselineY = (cursorY + leading + ascent).rounded()
 
@@ -77,14 +81,14 @@ extension TextLayoutEngine {
     // Reuse L2's permutation without retaining an extra navigation array. Formats can be
     // hidden and truncation inserts synthetic glyphs, so those lines use the cluster cursor.
     let indexed =
-      !raw.wasTruncated && result.glyphs.count == orderedItems.count
+      !truncated && result.glyphs.count == orderedItems.count
       && result.glyphs.count < UInt32.max
     if indexed {
       for (visual, logical) in order.enumerated() {
         result.glyphs[logical].visualSlot = UInt32(visual)
       }
     }
-    return TextLine(
+    let line = TextLine(
       glyphs: result.glyphs,
       byteRange: result.byteRange,
       width: lineWidth,
@@ -92,12 +96,14 @@ extension TextLayoutEngine {
       descent: descent,
       lineHeight: lineHeight,
       baselineY: baselineY,
-      wasTruncated: raw.wasTruncated,
+      wasTruncated: truncated,
       originX: xOffset,
       baseDirection: baseDirection,
       indexedClusters: indexed,
       topY: cursorY
     )
+    metrics.collect(items: orderedItems, line: line, index: lineIndex, into: &fragments)
+    return line
   }
 
   private static func positionGlyphs(

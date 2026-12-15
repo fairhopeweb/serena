@@ -309,6 +309,11 @@ package final class SFNTFontFace: Sendable {
     return adv.isFinite ? max(adv, 0.0) : 0.0
   }
 
+  /// Match HarfBuzz's integer design grid before GPOS and the final point-size scaling.
+  func shapingAdvance(for glyphID: UInt32) -> Float {
+    advanceWidth(for: glyphID).rounded()
+  }
+
   package func leftSideBearing(for glyphID: UInt32) -> Float {
     let idx = Int(glyphID)
     guard idx >= 0 && idx < leftSideBearings.count else { return 0 }

@@ -12,6 +12,9 @@ internal final class LifecycleCoordinator {
   internal let drag = OSDragCoordinator()
   internal private(set) var fileDropHandlers: [NodeID: [FileDropTarget]] = [:]
   internal private(set) var dragSources: [NodeID: OSDragPayload] = [:]
+  internal private(set) var selectionObservers: [NodeID: TextSelectionObserver] = [:]
+  internal var lastSelection: ReportedTextSelection?
+  internal var selectionCommit: UInt64 = 0
   internal private(set) var serializers:
     [NodeID: @AppActor (SelectedTextRange) -> ClipboardPayload?] = [:]
   nonisolated internal let taskStore = LifecycleTaskStore()
@@ -51,12 +54,14 @@ internal final class LifecycleCoordinator {
     nextDisappearHandlers.reserveCapacity(orderedLifecycles.count)
     dragSources.removeAll(keepingCapacity: true)
     serializers.removeAll(keepingCapacity: true)
+    selectionObservers.removeAll(keepingCapacity: true)
     fileDropHandlers.removeAll(keepingCapacity: true)
     for entry in orderedLifecycles where !currentlyHidden.contains(entry.nodeID) {
       if !entry.spec.onDisappearHandlers.isEmpty {
         nextDisappearHandlers[entry.nodeID] = entry.spec.onDisappearHandlers
       }
       if let payload = entry.spec.osDrag { dragSources[entry.nodeID] = payload }
+      if let action = entry.spec.selectionChanged { selectionObservers[entry.nodeID] = action }
       if let transform = entry.spec.copySelection { serializers[entry.nodeID] = transform }
       if !entry.spec.fileDropHandlers.isEmpty {
         fileDropHandlers[entry.nodeID] = entry.spec.fileDropHandlers

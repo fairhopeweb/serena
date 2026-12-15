@@ -18,26 +18,19 @@ extension PointerArena {
     subtreeCache: SubtreeCacheStore,
     markNeedsPresent: () -> Void
   ) async {
-    if pointer.phase == .exited || pointer.phase == .cancelled {
-      lastPointerPosition = nil
-    } else if pointer.position.x.isFinite && pointer.position.y.isFinite {
-      lastPointerPosition = pointer.position
-    }
-    let needsPresentation =
-      pointer.phase == .down || !gestureHost.coordinateSpaceNodeIDs.isEmpty
-      || (pointer.phase == .moved && textSelection.editableDragState != .idle)
-    let (result, presented) = await session.pipeline.pickPointer(
-      at: pointer.position, lastPosition: lastPointerPosition,
-      includePresentation: needsPresentation
+    let (result, presented, activeHits) = await pickAndUpdateHover(
+      pointer, tables: tables, textSelection: textSelection, session: session,
+      subtreeCache: subtreeCache, markNeedsPresent: markNeedsPresent
     )
-    let activeHits = tables.effectiveHits(
-      from: result.hits, session: session, subtreeCache: subtreeCache
-    )
-    updateHoverState(
-      for: pointer.phase, hits: activeHits, actions: tables.actionsByNodeID, presented: presented)
 
     switch pointer.phase {
     case .down:
+      if pointer.button == .secondary,
+        showInlineMenu(at: pointer.position, hits: activeHits, tables: tables, session: session)
+      {
+        markNeedsPresent()
+        return
+      }
       handleGesturesPointer(
         pointer, hits: activeHits, at: timestamp, actions: tables.actionsByNodeID, session: session
       )
@@ -124,7 +117,7 @@ extension PointerArena {
       timestamp: resolvedTime
     )
     gestureHost.cancelAll(actions: tables.actionsByNodeID)
-    clearHoverState(actions: tables.actionsByNodeID)
+    if clearHoverState(actions: tables.actionsByNodeID) { markNeedsPresent() }
     tables.stepFocus(
       .blur, session: session, subtreeCache: subtreeCache, textSelection: textSelection
     )
@@ -277,6 +270,9 @@ extension PointerArena {
     if changed { markNeedsPresent() }
   }
 
+}
+
+extension PointerArena {
   private func handlePointerMoved(
     _ pointer: PointerEvent, presented: [HitEntry],
     rawHits: [PickHit],

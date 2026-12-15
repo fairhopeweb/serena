@@ -294,7 +294,9 @@ extension AppSession {
       visual.clipShapePrimitives = clip.stripped
     }
     if let hl = textEmitter.readOnlySelectionHighlights[node.id], node.text != nil {
-      let rects = textSelectionRects(nodeID: node.id, range: hl.range)
+      let rects = readOnlySelectionRanges(for: node.id, range: hl.range).flatMap {
+        textSelectionRects(nodeID: node.id, range: $0)
+      }
       if !rects.isEmpty {
         visual.selectionHighlightRects = rects
         visual.selectionHighlightColor = hl.color

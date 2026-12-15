@@ -136,6 +136,30 @@ internal final class AppImageManager {
     return allocation
   }
 
+}
+
+extension AppImageManager {
+  internal func stageInlineImage(
+    _ image: NodeImage, rect: SIMD4<Float>
+  ) -> (instance: GPUInstance, allocation: ImageAtlasAllocation?)? {
+    guard Self.isValidImageFramebuffer(image.framebuffer) else { return nil }
+    let allocation = allocateInAtlas(image)
+    let resolved = ResolvedNodeImage(
+      pageIndex: allocation?.pageIndex ?? 0,
+      atlasOriginX: allocation?.x ?? 0, atlasOriginY: allocation?.y ?? 0,
+      imageWidth: image.framebuffer.width, imageHeight: image.framebuffer.height,
+      contentMode: image.contentMode, tint: image.tint, nearest: image.nearest
+    )
+    guard let geometry = SceneClipResolver.resolveImageGeometry(image: resolved, rectPx: rect)
+    else { return nil }
+    return (
+      GPUInstance.image(
+        rect: geometry.rect, uv: geometry.uv, pageIndex: resolved.pageIndex,
+        tint: image.tint, nearest: image.nearest
+      ), allocation
+    )
+  }
+
   internal func stageColorGlyphInAtlas(
     _ placement: ColorGlyphQuadPlacement
   ) -> (image: NodeImage, allocation: ImageAtlasAllocation?, instance: GPUInstance)? {
@@ -304,7 +328,9 @@ internal final class AppImageManager {
     case .textColorGlyph(let instIndex):
       if instIndex < nodes[record.payloadIndex].textInstances.count {
         nodes[record.payloadIndex].textInstances[instIndex].params.x = Float(standalonePageIndex)
-        nodes[record.payloadIndex].textInstances[instIndex].uv = fullTexelUV
+        let rect = nodes[record.payloadIndex].textInstances[instIndex].rect
+        nodes[record.payloadIndex].textInstances[instIndex].uv =
+          SceneClipResolver.resolveImageGeometry(image: resolved, rectPx: rect)?.uv ?? fullTexelUV
       }
     case .canvasTextColorGlyph(let primIndex, let instIndex):
       if var list = nodes[record.payloadIndex].canvasTextInstances[primIndex],

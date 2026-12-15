@@ -15,7 +15,7 @@ package struct PositionedGlyph: BitwiseCopyable, Sendable, Equatable {
   package var weight: FontWeight
   package var fontStyle: FontStyle
   // Pack flags so retaining both the typographic pen and the ink origin costs no extra stride.
-  @usableFromInline let flags: UInt8
+  @usableFromInline var flags: UInt8
   package var direction: TextDirection { flags & 1 == 0 ? .ltr : .rtl }
   package var underline: Bool { flags & 2 != 0 }
   package var strikethrough: Bool { flags & 4 != 0 }
@@ -65,7 +65,7 @@ package struct PositionedGlyph: BitwiseCopyable, Sendable, Equatable {
 
 /// Single laid-out line of positioned glyphs and vertical metrics.
 package struct TextLine: Sendable, Equatable {
-  package let glyphs: [PositionedGlyph]
+  package internal(set) var glyphs: [PositionedGlyph]
   package var byteRange: Range<Int>
   package var originX: Float
   package var baseDirection: TextDirection
@@ -109,7 +109,9 @@ package struct TextLine: Sendable, Equatable {
 
 /// Complete wrapped and aligned text layout (tier-2 cached by `TextSystem`).
 package struct TextLayout: Sendable, Equatable {
-  package let lines: [TextLine]
+  package internal(set) var lines: [TextLine]
+  package internal(set) var inlineFragments: [TextInlineFragment] = []
+  var paint = TextPaint()
   package var width: Float
   package var height: Float
   package var baseDirection: TextDirection

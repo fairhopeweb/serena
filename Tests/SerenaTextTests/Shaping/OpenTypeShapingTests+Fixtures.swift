@@ -17,7 +17,7 @@ enum Phase39OpenTypeFixtures {
       .init(scalar: nil, advanceWidth: 620, lsb: 0, spec: .empty),  // 6: fi ligature
       .init(scalar: nil, advanceWidth: 620, lsb: 0, spec: .empty),  // 7: fl ligature
       .init(scalar: 0x78, advanceWidth: 500, lsb: 0, spec: .empty),  // 8: 'x' -> multiple [4, 4]
-      .init(scalar: 0x79, advanceWidth: 500, lsb: 0, spec: .empty),  // 9: 'y' -> alternate [10]
+      .init(scalar: 0x79, advanceWidth: 500, lsb: 0, spec: .empty),  // 9: 'y' -> alternate [10, 4]
       .init(scalar: nil, advanceWidth: 550, lsb: 0, spec: .empty),  // 10: 'y.alt'
     ]
     let ligSub = makeLigatureSubtable(
@@ -26,7 +26,7 @@ enum Phase39OpenTypeFixtures {
     )
     let extLig = makeExtensionSubtable(extLookupType: 4, inner: ligSub)
     let multSub = makeMultipleSubtable(glyph: 8, sequence: [4, 4])
-    let altSub = makeAlternateSubtable(glyph: 9, alternates: [10])
+    let altSub = makeAlternateSubtable(glyph: 9, alternates: [10, 4])
     let gsub = makeLayoutTable(
       scriptTag: "latn",
       features: [("liga", [0]), ("ccmp", [1]), ("calt", [2])],

@@ -12,6 +12,64 @@ Render cross-platform OpenType typography, variable font axes, multilingual scri
 - **Color emoji and layered color glyphs**: Native decoding of Apple `sbix` PNG strikes, Google `CBDT`/`CBLC` bitmap strikes, and OpenType `COLR` v0/v1 + `CPAL` vector paint graphs. Decoded color glyphs stage into `ImageAtlas` (`PrimitiveKind.image`) inline alongside monochrome Windfoil glyph runs.
 - **Bundled deterministic defaults**: Unspecified font families resolve deterministically to bundled SIL OFL **Inter v4.1** and **JetBrains Mono v2.304** (embedded zero-copy via C23 `#embed` in `BundledFonts`), keeping cross-platform layouts and golden snapshots reproducible.
 
+## Register fonts and measure labels
+
+Register the fonts your app distributes with `try FontRegistry.register(url: fontURL)`.
+For bytes already in memory, use `try FontRegistry.register(data: bytes, name: "Workspace")`.
+Registration parses the font on the calling thread. Existing windows observe the registry
+generation and can use the face on their next layout pass.
+
+```swift
+let title = Font.custom("Workspace", size: 14)
+    .variation(.weight, 450)
+    .features(["liga": 0, "calt": 0])
+    .monospacedDigit()
+
+let label = Text("Day 14").font(title)
+```
+
+The size follows the environment's `textScale` in the range 0.5 through 3. Use
+`Font.custom(_:fixedSize:)` for a fixed diagram scale. Use four-character OpenType
+feature tags. A zero value disables a feature and `nil` restores the font default.
+
+A reusable `TextMeasurer` owns its own shape and wrap caches. Measure text from a task
+without opening a window. Span ranges use UTF-8 byte offsets into the original string.
+
+```swift
+let measurer = TextMeasurer()
+let tag = "project-1234567890.branch"
+let span = TextSpan(
+    range: 0..<tag.utf8.count, fontSize: 14, fontFamily: "Workspace",
+    layoutInsets: .init(leading: 4, trailing: 4), keepTogether: true,
+    maxInlineWidth: 94, truncationMode: .middle
+)
+let metrics = measurer.measure(tag, spans: [span])
+```
+
+Use `metrics.wasTruncated` to offer the full label in a tooltip.
+
+## Interactive text runs
+
+An attachment reserves space at U+FFFC. The layout insets add horizontal advances on both
+sides of the run. Its background can extend vertically without changing the line metrics.
+
+```swift
+let chip = StyledTextRun(
+    "\u{FFFC}Workspace", link: "hub://workspace", keepTogether: true,
+    maxInlineWidth: 260, truncationMode: .tail,
+    attachment: .init(id: 4, width: 16, ascent: 14),
+    background: .init(fill: .white, hoverFill: .black, cornerRadius: 5),
+    selectionGranularity: .atomic, copyReplacement: "Workspace",
+    attachmentImage: Image(systemName: "link"), linkID: "workspace"
+)
+let paragraph = Text(styledRuns: [chip], allowedSchemes: ["hub"])
+```
+
+Opt in to each custom URL scheme explicitly. Validate destinations in the app's link
+handler, including file access within permitted directories. The sanitizer always rejects
+`javascript:`, `vbscript:` and `data:`. Use the run's `onHover` callback to place a tooltip
+relative to the visible fragment and `contextMenu` to provide actions for that link.
+
 ## Bidirectional text and complex scripts
 
 Serena uses Unicode 17.0 data and the Unicode Bidirectional Algorithm (BiDi, UAX #9 revision 51)

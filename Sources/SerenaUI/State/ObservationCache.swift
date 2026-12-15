@@ -459,7 +459,7 @@ package struct ActionRecord {
 
   internal var primaryActivationHandler: (@AppActor () -> Void)? {
     if let onPress { return onPress }
-    if textLinkRanges.count == 1, let link = textLinkRanges.first {
+    if textLinkRanges.count == 1, let link = textLinkRanges.first, link.isDestination {
       return { link.onOpen?(link.url) }
     }
     if let multiTap { return multiTap.action }

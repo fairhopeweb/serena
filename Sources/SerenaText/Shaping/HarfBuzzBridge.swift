@@ -11,7 +11,8 @@ package protocol HarfBuzzLoader: Sendable {
     faceIndex: UInt32,
     direction: TextDirection,
     cacheKey: UInt64?,
-    variations: [(tag: UInt32, value: Float)]
+    variations: [(tag: UInt32, value: Float)],
+    features: FontFeatureSet
   ) -> [HarfBuzzShapedGlyph]?
 }
 
@@ -66,6 +67,20 @@ package struct HBVariationC: BitwiseCopyable, Sendable, Equatable, Hashable {
   package init(tag: UInt32, value: Float) {
     self.tag = tag
     self.value = value
+  }
+}
+
+/// Whole-run C-ABI `hb_feature_t` record. Offsets are UTF-8 cluster indices.
+@frozen
+package struct HBFeatureC: BitwiseCopyable, Sendable {
+  let tag: UInt32
+  let value: UInt32
+  let start: UInt32 = 0
+  let end: UInt32 = .max
+
+  init(_ entry: (tag: UInt32, value: UInt32)) {
+    tag = entry.tag
+    value = entry.value
   }
 }
 
@@ -201,7 +216,8 @@ package final class HarfBuzzDynamicLoader: Sendable {
     faceIndex: UInt32 = 0,
     direction: TextDirection = .ltr,
     cacheKey: UInt64? = nil,
-    variations: [(tag: UInt32, value: Float)] = []
+    variations: [(tag: UInt32, value: Float)] = [],
+    features: FontFeatureSet = .init()
   ) -> [HarfBuzzShapedGlyph]? {
     shape(
       text: text,
@@ -209,7 +225,8 @@ package final class HarfBuzzDynamicLoader: Sendable {
       faceIndex: faceIndex,
       direction: direction,
       cacheKey: cacheKey,
-      variations: variations
+      variations: variations,
+      features: features
     )
   }
 
@@ -224,7 +241,8 @@ package final class HarfBuzzDynamicLoader: Sendable {
     faceIndex: UInt32 = 0,
     direction: TextDirection = .ltr,
     cacheKey: UInt64? = nil,
-    variations: [(tag: UInt32, value: Float)] = []
+    variations: [(tag: UInt32, value: Float)] = [],
+    features: FontFeatureSet = .init()
   ) -> [HarfBuzzShapedGlyph]? {
     guard let syms = symbols, !fontSpan.isEmpty else { return nil }
     if !variations.isEmpty && !syms.hasVariationsSymbol { return nil }
@@ -252,7 +270,7 @@ package final class HarfBuzzDynamicLoader: Sendable {
       }
       unsafe syms.bufferSetDirection(buf, hbDir)
       unsafe syms.bufferGuess(buf)
-      cached.withFont { unsafe $0.shape(buffer: buf) }
+      cached.withFont { unsafe $0.shape(buffer: buf, features: features) }
       return unsafe Self.extractGlyphs(syms: syms, buffer: buf)
     }
   }
@@ -297,8 +315,12 @@ extension HarfBuzzDynamicLoader {
     }
 
     @unsafe
-    func shape(buffer: OpaquePointer) {
-      unsafe symbols.shape(handle, buffer, nil, 0)
+    func shape(buffer: OpaquePointer, features: FontFeatureSet) {
+      let records = (0..<features.count).map { HBFeatureC(features.entry($0)) }
+      // hb_shape consumes these four-word hb_feature_t records synchronously.
+      records.withUnsafeBufferPointer { values in
+        unsafe symbols.shape(handle, buffer, values.baseAddress, UInt32(values.count))
+      }
     }
   }
 

@@ -83,7 +83,7 @@ package enum SerenaAttributedTextCodec {
   /// Extracts plain UTF-8 text, UTF-8 byte-range `TextSpan`s, and sanitized inline `TextLinkRange`s
   /// from `attributed`.
   internal static func extractPlainTextSpansAndLinks(
-    from attributed: AttributedString
+    from attributed: AttributedString, allowedSchemes: Set<String> = []
   ) -> (text: String, spans: [TextSpan], links: [TextLinkRange]) {
     var plain = ""
     var spans: [TextSpan] = []
@@ -106,7 +106,7 @@ package enum SerenaAttributedTextCodec {
       let rawLinkURL =
         run[LinkAttribute.self] ?? run[AttributeScopes.FoundationAttributes.LinkAttribute.self]
       let safeLink = rawLinkURL.flatMap {
-        SerenaURLSanitizer.sanitize($0.absoluteString)
+        SerenaURLSanitizer.sanitize($0.absoluteString, allowedSchemes: allowedSchemes)
       }
       if let safeLink {
         links.append(TextLinkRange(range: byteRange, url: safeLink))
@@ -114,7 +114,8 @@ package enum SerenaAttributedTextCodec {
       let effectiveUnderline = underline ?? (safeLink != nil ? true : nil)
 
       let hasOverrides =
-        color != nil || weight != nil || italic != nil || effectiveUnderline != nil
+        safeLink != nil || color != nil || weight != nil || italic != nil
+        || effectiveUnderline != nil
         || strikethrough != nil
       if hasOverrides {
         spans.append(
@@ -208,11 +209,14 @@ extension Text {
   public init(
     _ attributedContent: AttributedString,
     style: TextStyle? = nil,
+    allowedSchemes: Set<String> = [],
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
   ) {
-    let extracted = SerenaAttributedTextCodec.extractPlainTextSpansAndLinks(from: attributedContent)
+    let extracted = SerenaAttributedTextCodec.extractPlainTextSpansAndLinks(
+      from: attributedContent, allowedSchemes: allowedSchemes
+    )
     self.init(
       extracted.text, spans: extracted.spans, style: style,
       fileID: fileID, line: line, column: column

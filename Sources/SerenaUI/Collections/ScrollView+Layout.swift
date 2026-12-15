@@ -32,6 +32,7 @@ internal final class ScrollHostBucket {
   internal var stickyStates: [NodeID: StickySectionState] = [:]
   internal var activeScrollAxes: [NodeID: ScrollAxisLock] = [:]
   internal var retainedControllers: [NodeID: ListController] = [:]
+  internal var textSelectionLists: [NodeID: ListSelectionRows] = [:]
   internal var selectedKeys: [NodeID: (cursor: AnyHashable, anchor: AnyHashable)] = [:]
   internal var selectionCursors: [NodeID: (cursor: Int?, anchor: Int?)] = [:]
   internal var autoMeasureLists:

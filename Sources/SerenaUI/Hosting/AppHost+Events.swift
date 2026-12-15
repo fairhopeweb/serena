@@ -35,6 +35,7 @@ extension SerenaAppHost {
         notifyWakeNeeded()
         return
       }
+      let initialSelection = textSelection.readOnlySelection
       await routeOutboundDrag(pointer)
       await pointerArena.handlePointer(
         pointer, at: resolvedTime, tables: tables, textSelection: textSelection,
@@ -42,6 +43,7 @@ extension SerenaAppHost {
         subtreeCache: subtreeCache, markNeedsPresent: { needsPresent = true }
       )
       await syncIndicatorHover()
+      if textSelection.readOnlySelection != initialSelection { await reportTextSelection() }
       notifyWakeNeeded()
     case .key(let key):
       keyboardRouter.handleKey(
@@ -53,6 +55,7 @@ extension SerenaAppHost {
         },
         dispatchEscape: { dispatchEscapeToActivePresentation() }
       )
+      await reportTextSelection()
       notifyWakeNeeded()
     case .scroll(let scroll):
       try await pointerArena.handleScroll(

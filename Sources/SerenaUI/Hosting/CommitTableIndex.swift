@@ -459,7 +459,7 @@ extension CommitTableIndex {
     {
       let text = session.committedText(for: nodeID) ?? ""
       let origin = session.textContentOrigin(for: nodeID) ?? SIMD2(bounds.x, bounds.y)
-      for (idx, link) in record.textLinkRanges.enumerated() {
+      for (idx, link) in record.textLinkRanges.enumerated() where link.isDestination {
         let linkSemID = TextSelectionCoordinator.inlineLinkSemanticID(parent: nodeID, index: idx)
         let rects = session.textSelectionRects(nodeID: nodeID, range: link.range)
         let linkBounds = Self.unionGlyphRects(rects, origin: origin, fallback: bounds)

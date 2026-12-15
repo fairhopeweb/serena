@@ -10,6 +10,9 @@ import SerenaText
 @AppActor
 internal final class AppTextEmitter {
   internal var textSystem: TextSystem
+  internal var inlineHits: [NodeID: [InlineTextHit]] = [:]
+  internal var inlineSelections: [NodeID: [InlineSelectionRule]] = [:]
+  private var inlineImages: [NodeID: [Range<Int>: NodeImage]] = [:]
   internal var textByLayoutID: [LayoutNodeID: CachedTextSpec] = [:]
   private var internedTextStyles: [TextStyle: SharedTextStyle] = [:]
   internal var previousTextTransitionByNodeID: [NodeID: PreviousTextTransitionState] = [:]
@@ -77,19 +80,35 @@ internal final class AppTextEmitter {
         source: CachedTextSource(text: text), sharedStyle: internStyle(textStyle),
         spans: node.textSpans
       )
-      if textByLayoutID[layoutID] != spec {
+      let previous = textByLayoutID[layoutID]
+      if previous != spec {
         textByLayoutID[layoutID] = spec
         subtreeCache.removeEmittedText(for: node.id)
-        layoutStore.markDirty(layoutID)
+        if previous?.matchesLayout(of: spec) != true { layoutStore.markDirty(layoutID) }
+      }
+      if !node.inlineSelections.isEmpty || inlineSelections[node.id] != nil {
+        inlineSelections[node.id] = node.inlineSelections.isEmpty ? nil : node.inlineSelections
+      }
+      if inlineImages[node.id] ?? [:] != node.inlineImages {
+        inlineImages[node.id] = node.inlineImages.isEmpty ? nil : node.inlineImages
+        subtreeCache.removeEmittedText(for: node.id)
       }
     } else if textByLayoutID.removeValue(forKey: layoutID) != nil {
+      pruneInlineState(node.id)
       subtreeCache.removeEmittedText(for: node.id)
       layoutStore.markDirty(layoutID)
     }
   }
 
+  private func pruneInlineState(_ nodeID: NodeID) {
+    inlineHits[nodeID] = nil
+    inlineSelections[nodeID] = nil
+    inlineImages[nodeID] = nil
+  }
+
   internal func pruneNode(_ nodeID: NodeID, layoutID: LayoutNodeID?) {
     if let layoutID { textByLayoutID.removeValue(forKey: layoutID) }
+    pruneInlineState(nodeID)
     readOnlySelectionHighlights.removeValue(forKey: nodeID)
     if horizontalReveal?.leaf == nodeID { horizontalReveal = nil }
     previousTextTransitionByNodeID.removeValue(forKey: nodeID)
@@ -138,6 +157,9 @@ internal final class AppTextEmitter {
     return ([], atlasRevision)
   }
 
+}
+
+extension AppTextEmitter {
   internal func emitLocalTextInstances(
     for node: NodeDescriptor,
     rect: LayoutRect,
@@ -152,7 +174,12 @@ internal final class AppTextEmitter {
       subtreeCache.removeEmittedText(for: node.id)
       return .empty
     }
-    guard !text.isEmpty, rect.width > 0 && rect.height > 0 else { return .empty }
+    guard !text.isEmpty, rect.width > 0 && rect.height > 0 else {
+      inlineHits[node.id] = nil
+      subtreeCache.removeEmittedText(for: node.id)
+      return .empty
+    }
+    if node.textSpans.isEmpty { inlineHits[node.id] = nil }
     let wrapWidth = Self.computeTextWrapWidth(node: node, rect: rect)
     let imgStateStart = imageManager.currentAtlasState()
     let lookupKey = makeEmittedTextCacheKey(
@@ -245,16 +272,24 @@ internal final class AppTextEmitter {
   ) -> SharedGlyphInstances {
     let startEvictions = textSystem.atlas.evictionCount
     var staged: [(image: NodeImage, allocation: ImageAtlasAllocation?)] = []
-    let emitted = textSystem.emitInstances(
+    var fragments: [TextInlineFragment] = []
+    var emitted = textSystem.emitInstances(
       text: text, spans: node.textSpans, style: textStyle, origin: .zero, maxWidth: wrapWidth,
       mode: glyphRenderMode, clip: GPUInstance.noClip, deviceScale: scale,
       colorGlyphSink: { placement in
         guard let item = imageManager.stageColorGlyphInAtlas(placement) else { return nil }
         staged.append((item.image, item.allocation))
         return item.instance
-      }
+      },
+      inlineFragmentSink: { fragments = $0 }
     )
-    let shared = emitted.isEmpty ? SharedGlyphInstances.empty : SharedGlyphInstances(emitted)
+    let backgrounds = stageInlineFragments(
+      fragments, node: node, scale: scale, imageManager: imageManager,
+      staged: &staged, emitted: &emitted
+    )
+    let shared =
+      emitted.isEmpty && backgrounds.isEmpty
+      ? SharedGlyphInstances.empty : SharedGlyphInstances(emitted, backgrounds: backgrounds)
     let cachedColorGlyphs =
       staged.isEmpty
       ? []
@@ -309,13 +344,11 @@ internal final class AppTextEmitter {
     guard !cached.colorGlyphs.isEmpty else { return cached.sharedInstances }
     var out = cached.sharedInstances.instances
     for cg in cached.colorGlyphs {
-      let alloc = imageManager.allocateInAtlas(cg.image)
-      if let alloc, cg.instanceIndex < out.count {
-        out[cg.instanceIndex].params.x = Float(alloc.pageIndex)
-        out[cg.instanceIndex].uv = SIMD4<Float>(
-          Float(alloc.x), Float(alloc.y), Float(alloc.width), Float(alloc.height)
-        )
-      }
+      guard cg.instanceIndex < out.count,
+        let item = imageManager.stageInlineImage(cg.image, rect: out[cg.instanceIndex].rect)
+      else { continue }
+      let alloc = item.allocation
+      out[cg.instanceIndex] = item.instance
       builder.imageRecords.append(
         CommitImageRecord(
           payloadIndex: payloadIndex, target: .textColorGlyph(instanceIndex: cg.instanceIndex),
@@ -323,7 +356,7 @@ internal final class AppTextEmitter {
         )
       )
     }
-    return out.isEmpty ? .empty : SharedGlyphInstances(out)
+    return SharedGlyphInstances(out, backgrounds: cached.sharedInstances.backgrounds)
   }
 
   internal static func computeTextWrapWidth(node: NodeDescriptor, rect: LayoutRect) -> Float {

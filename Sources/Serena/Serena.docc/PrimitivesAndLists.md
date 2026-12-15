@@ -247,9 +247,32 @@ For direct access to tokens, use `CodeTokenizer` or keep an `IncrementalSyntaxDo
 with a `StepBudget`. Its `replaceLine(at:with:)` and `replaceLines(in:with:)` methods return
 the range of retokenized lines, using zero-based indices.
 
+## Render Markdown
+
+Import `SerenaMarkdown` for `MarkdownParser` and `MarkdownView`. Nested formatting survives
+inside links, quotes and list items. Task items show a read-only check state. Two trailing
+spaces or a backslash preserve a hard line break. A pipe table wraps ordinary prose to
+fit the proposed width. Wide code stays together inside a horizontal scroll view.
+
+Use `.markdownInlineResolver` to supply styled runs for individual nodes. Return `nil` to
+use the built-in rendering for the node. Links from the source and the resolver use the
+same scheme restrictions. Set `allowedSchemes` when parsing and displaying custom links.
+
+```swift
+MarkdownView("Read [the **guide**](hub://guide) or run `swift test`.",
+             allowedSchemes: ["hub"])
+    .markdownInlineResolver { node in
+        guard case .code(let text) = node else { return nil }
+        return [StyledTextRun(text, fontFamily: "JetBrains Mono", keepTogether: true)]
+    }
+```
+
+For fenced blocks, pass `codeBlockRenderer` or set `.markdownCodeBlockRenderer(_:)` on an
+ancestor. The renderer can provide a `SerenaCode.CodeView`, `SerenaMermaid.MermaidDiagramView`
+or another view. The Markdown module has no dependency on those products.
+
 ## Other opt-in domain views and macros
 
-- **`SerenaMarkdown`**: Streaming linear-time `MarkdownParser` and `MarkdownView` with a pluggable `codeBlockRenderer` parameter and `EnvironmentValues.markdownCodeBlockRenderer` modifier (`.markdownCodeBlockRenderer(_:)`) so callers can render fenced code blocks with `SerenaCode.CodeView`, `SerenaMermaid.MermaidDiagramView`, or custom views with zero hard dependency.
 - **`SerenaMermaid`**: Streaming 10-diagram `MermaidParser` and theme-aware `MermaidDiagramView`.
 - **`SerenaI18n`**: Message catalogs, plural rules, and number and relative-time formatting (`LocaleID`, `MessageCatalog`, `I18nContext`).
 - **`Macros/` (`SerenaMacros`)**: Isolated SwiftPM sub-package providing `@Entry` for custom `EnvironmentValues` and `FocusValues` without adding `swift-syntax` to the root package dependency graph.

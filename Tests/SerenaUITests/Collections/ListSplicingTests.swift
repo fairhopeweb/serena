@@ -1,6 +1,7 @@
 import Observation
 import SerenaA11y
 import SerenaCore
+import SerenaHostSPI
 import SerenaLayout
 import SerenaRuntime
 import Testing
@@ -371,5 +372,51 @@ extension ListSplicingTests {
     #expect(list.scrollOffset == 300)
     list.reportMeasuredHeight(at: 19, height: 140)
     #expect(list.scrollOffset == 350)
+  }
+}
+
+extension ListSplicingTests {
+  @Test("A retained text anchor tracks its stable key through insertion and removal")
+  @AppActor
+  func keyedTextSelection() async throws {
+    let model = FeedModel(count: 240)
+    let controller = ListController(count: 240, estimatedRowHeight: 24, viewportExtent: 110)
+    func messages() -> some View {
+      List(
+        model.rows, id: \.self, controller: controller, estimatedRowHeight: 24,
+        autoMeasureRowHeights: true, rowCopyText: { "row-\($0)" }
+      ) { key in
+        Text("row-\(key)").frame(height: 24).id("row-\(key)")
+      }.textSelection(.enabled)
+    }
+    let host = await SerenaAppHost.start(root: messages(), width: 220, height: 110)
+    try await host.commitAndRender(at: 0)
+    let anchor = try #require(host.nodeID(forKey: "row-1"))
+    let origin = try #require(host.layoutRect(for: anchor)).origin
+    try await host.dispatch(
+      .pointer(
+        .init(
+          position: origin + SIMD2(0.5, 8), button: .primary, phase: .down
+        )))
+    _ = controller.scrollTo(id: 125)
+    try await host.commitAndRender(at: 0.2)
+    model.prepend(7)
+    host.root = messages()
+    try await host.commitAndRender(at: 0.3)
+    #expect(controller.pinnedTextRows(outside: controller.materializedRange) == [8])
+    #expect(host.nodeID(forKey: "row-1") == anchor)
+    let target = try #require(host.layoutRect(forKey: "row-126"))
+    let end = SIMD2(target.x + target.width - 1, target.y + 8)
+    for phase in [PointerPhase.moved, .up] {
+      try await host.dispatch(.pointer(.init(position: end, button: .primary, phase: phase)))
+    }
+    let expected = (1...126).map { "row-\($0)" }.joined(separator: "\n")
+    #expect(host.selectedReadOnlyText == expected)
+    model.prepend(-9)
+    host.root = messages()
+    try await host.commitAndRender(at: 0.5)
+    #expect(host.nodeID(forKey: "row-1") == nil)
+    #expect(host.selectedReadOnlyText == nil)
+    #expect(controller.selectionPins == nil)
   }
 }

@@ -24,6 +24,7 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
     let data: ListRowSource?
     let selectionBridge: ListSelectionBridge?
     let autoMeasureRowHeights: Bool
+    var rowCopyText: (@AppActor (Int) -> String?)?
   }
 
   internal enum Storage {
@@ -68,6 +69,7 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
     scrollOffset: Double? = nil,
     onScroll: (@AppActor (Float) -> Void)? = nil,
     sectionHeader: (@AppActor (ListSectionDescriptor) -> any View)? = nil,
+    rowCopyText: (@AppActor (Int) -> String?)? = nil,
     @ViewBuilder rowContent: @escaping @AppActor (Int) -> RowContent
   ) {
     let safeOffset = scrollOffset.map { $0.isFinite ? max($0, 0.0) : 0.0 }
@@ -85,7 +87,7 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
         sectionHeaderBuilder: sectionHeader,
         data: nil,
         selectionBridge: nil,
-        autoMeasureRowHeights: autoMeasureRowHeights
+        autoMeasureRowHeights: autoMeasureRowHeights, rowCopyText: rowCopyText
       )
     )
   }
@@ -181,9 +183,16 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
     let listStyle = session.environment.listStyle
     var runningOffset = lo < hi ? controller.index.offset(of: lo) : 0.0
     let rowSpacing = controller.index.spacing
+    let pins = controller.pinnedTextRows(outside: lo..<hi)
+    let before = pins.prefix(while: { $0 < lo }).count
+    let count = hi - lo
     var nodes: [LoweredNode] = []
-    nodes.reserveCapacity(hi - lo)
-    for idx in lo..<hi {
+    nodes.reserveCapacity(count + pins.count)
+    for position in 0..<(count + pins.count) {
+      let pinned = position < before || position >= before + count
+      let idx =
+        pinned
+        ? pins[position < before ? position : position - count] : lo + position - before
       let rowPath = LazyStackHelpers.itemPath(
         nodePath, tag: 0x22, idx: idx, key: spec.data?.key(idx)
       )
@@ -191,8 +200,9 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
         $0.lowerView(spec.rowBuilder(idx), path: rowPath, overlayPatch: nil)
       }
       let rowHeight = controller.index.height(at: idx)
-      let top = Float(runningOffset - scrollOffset)
-      runningOffset += rowHeight + rowSpacing
+      let offset = pinned ? controller.index.offset(of: idx) : runningOffset
+      let top = Float(offset - scrollOffset)
+      if !pinned { runningOffset += rowHeight + rowSpacing }
       let insets = PositionInsets(top: top, right: 0, left: 0)
       let sz: (Dimension?, Dimension?) =
         spec.autoMeasureRowHeights
@@ -200,12 +210,18 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
         : (nil, .points(Float(rowHeight)))
       let meta = (idx, controller.count, SemanticRole.listItem)
       var rowNode = LazyStackHelpers.position(
-        lowered, insets, sz, meta, rowPath, session, flow: spec.autoMeasureRowHeights
+        lowered, insets, sz, meta, rowPath, session, flow: spec.autoMeasureRowHeights && !pinned
       )
       spec.selectionBridge?.decorateRowNode(
         &rowNode, idx, listID, bucket, listStyle, session.environment.theme
       )
       nodes.append(rowNode)
+    }
+    if session.isCommit {
+      bucket.textSelectionLists[listID] = ListSelectionRows(
+        nodes: nodes, data: spec.data, controller: controller, copy: spec.rowCopyText,
+        session: session
+      )
     }
     return LazyStackHelpers.finishRows(
       nodes, path: nodePath, controller: controller, range: lo..<hi, data: spec.data,

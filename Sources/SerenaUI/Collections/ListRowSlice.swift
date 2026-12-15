@@ -26,7 +26,12 @@ extension LazyStackHelpers {
     if session.isCommit {
       let bucket = session.scrollHost
       if !horizontal {
-        let measured = flow ? zip(nodes, range).map { ($0.descriptor.id, $1) } : []
+        let measured: [(NodeID, Int)] =
+          flow
+          ? nodes.compactMap { node in
+            guard let idx = node.semantic.setIndex, range.contains(idx) else { return nil }
+            return (node.descriptor.id, idx)
+          } : []
         bucket.autoMeasureLists[path.nodeID] = (controller, measured)
       }
       let provider: (@AppActor (Int) -> AnyHashable)?
@@ -47,10 +52,15 @@ extension LazyStackHelpers {
       insets: PositionInsets(top: Float(origin + controller.contentOrigin), right: 0, left: 0),
       rowGap: Float(controller.index.spacing), flexShrink: 0
     )
+    // Pinned endpoints are absolutely positioned siblings of the contiguous measured slice.
+    let start =
+      nodes.firstIndex { ($0.semantic.setIndex ?? 0) >= range.lowerBound } ?? nodes.endIndex
+    let end = min(start + range.count, nodes.endIndex)
     let slice = session.makeContainerNode(
       path: path.child(tag: 0x22, value: UInt64.max), patch: StylePatch(layout: style),
-      provenance: SourceProvenance(), children: nodes
+      provenance: SourceProvenance(), children: Array(nodes[start..<end])
     )
-    return [slice]
+    if nodes.count == range.count { return [slice] }
+    return Array(nodes[..<start]) + [slice] + Array(nodes[end...])
   }
 }

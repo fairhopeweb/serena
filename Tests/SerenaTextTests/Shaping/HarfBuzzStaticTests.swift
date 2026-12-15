@@ -40,7 +40,7 @@ struct HarfBuzzStaticTests {
 
     func shape(
       text: String, fontSpan: Span<UInt8>, faceIndex: UInt32, direction: TextDirection,
-      cacheKey: UInt64?, variations: [(tag: UInt32, value: Float)]
+      cacheKey: UInt64?, variations: [(tag: UInt32, value: Float)], features: FontFeatureSet
     ) -> [HarfBuzzShapedGlyph]? {
       nil
     }

@@ -155,6 +155,7 @@ package final class AppSession {
   internal var layoutStore: LayoutStore
   internal let subtreeCache = SubtreeReconcileCache()
   internal let textEmitter: AppTextEmitter
+  internal var appliedFontGeneration: UInt64 = 0
   internal let imageManager: AppImageManager
   internal let matchedGeometry = MatchedGeometrySolver()
 

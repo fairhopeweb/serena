@@ -16,6 +16,8 @@ internal struct NodeDescriptorCold: Sendable {
   internal var provenance: SourceProvenance = defaultProvenance
   internal var text: (String, TextStyle)? = nil
   internal var textSpans: [TextSpan] = []
+  internal var inlineImages: [Range<Int>: NodeImage] = [:]
+  internal var inlineSelections: [InlineSelectionRule] = []
   internal var editingSelections: [EditingSelection] = []
   internal var motionSpec: MotionAnimationSpec? = nil
   internal var transition: Transition? = nil
@@ -94,6 +96,16 @@ extension NodeDescriptor {
   package var textSpans: [TextSpan] {
     get { cold[or: .empty].textSpans }
     set { setCold(\.textSpans, to: newValue, default: []) }
+  }
+
+  package var inlineImages: [Range<Int>: NodeImage] {
+    get { cold[or: .empty].inlineImages }
+    set { setCold(\.inlineImages, to: newValue, default: [:]) }
+  }
+
+  package var inlineSelections: [InlineSelectionRule] {
+    get { cold[or: .empty].inlineSelections }
+    set { setCold(\.inlineSelections, to: newValue, default: []) }
   }
 
   package var motionSpec: MotionAnimationSpec? {

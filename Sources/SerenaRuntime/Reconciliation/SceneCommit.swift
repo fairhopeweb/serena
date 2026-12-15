@@ -18,7 +18,14 @@ package final class SharedGlyphInstances: Sendable {
 
   package let instances: [GPUInstance]
 
-  package init(_ instances: [GPUInstance]) {
+  internal let backgrounds: [InlineBackground]
+
+  package convenience init(_ instances: [GPUInstance]) {
+    self.init(instances, backgrounds: [])
+  }
+
+  internal init(_ instances: [GPUInstance], backgrounds: [InlineBackground]) {
+    self.backgrounds = backgrounds
     if instances.capacity > instances.count * 2 && instances.count > 0 {
       var compact: [GPUInstance] = []
       compact.reserveCapacity(instances.count)
@@ -30,7 +37,7 @@ package final class SharedGlyphInstances: Sendable {
   }
 
   package var count: Int { instances.count }
-  package var isEmpty: Bool { instances.isEmpty }
+  package var isEmpty: Bool { instances.isEmpty && backgrounds.isEmpty }
 }
 
 /// Scrollable viewport and content extents committed from `@AppActor` to `@RenderActor`.
@@ -166,7 +173,9 @@ package struct PresentedNodePayload: Sendable {
   package var textInstances: [GPUInstance] {
     get { sharedTextInstances.instances }
     set {
-      sharedTextInstances = newValue.isEmpty ? .empty : SharedGlyphInstances(newValue)
+      sharedTextInstances = SharedGlyphInstances(
+        newValue, backgrounds: sharedTextInstances.backgrounds
+      )
     }
   }
 

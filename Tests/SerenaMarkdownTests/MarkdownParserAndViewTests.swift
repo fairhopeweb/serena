@@ -9,7 +9,7 @@ import SerenaText
 import SerenaUI
 import Testing
 
-private enum MarkdownTestHelpers {
+enum MarkdownTestHelpers {
   static func find(_ root: NodeDescriptor, key: String) -> NodeDescriptor? {
     if root.key == key { return root }
     for child in root.children {
@@ -81,10 +81,10 @@ struct MarkdownParserAndViewTests {
     #expect(blocks[0] == .heading(level: 2, inlines: [.text("Architecture")]))
 
     if case .paragraph(let inlines) = blocks[1] {
-      #expect(inlines.contains(.bold("Swift 6.4")))
-      #expect(inlines.contains(.italic("strict")))
+      #expect(inlines.contains(.bold([.text("Swift 6.4")])))
+      #expect(inlines.contains(.italic([.text("strict")])))
       #expect(inlines.contains(.code("Span")))
-      #expect(inlines.contains(.link(label: "home", url: "https://example.com")))
+      #expect(inlines.contains(.link(label: [.text("home")], url: "https://example.com")))
       #expect(
         !inlines.contains {
           if case .link(_, let url) = $0 { return url.contains("javascript:") }
@@ -94,9 +94,10 @@ struct MarkdownParserAndViewTests {
       Issue.record("Expected paragraph at block 1")
     }
 
-    #expect(blocks[2] == .blockquote(inlines: [.text("Pure Swift rendering.")]))
-    #expect(blocks[3] == .bulletItem(inlines: [.text("Fast layout")]))
-    #expect(blocks[4] == .orderedItem(index: 2, inlines: [.text("Crisp text")]))
+    #expect(
+      blocks[2] == .blockquote(blocks: [.paragraph(inlines: [.text("Pure Swift rendering.")])]))
+    #expect(blocks[3] == .listItem(blocks: [.paragraph(inlines: [.text("Fast layout")])]))
+    #expect(blocks[4] == .listItem(index: 2, blocks: [.paragraph(inlines: [.text("Crisp text")])]))
     #expect(blocks[5] == .divider)
     #expect(
       blocks[6]
@@ -141,7 +142,7 @@ struct MarkdownParserAndViewTests {
 
     var opened: String?
     let rawBlocks: [MarkdownBlock] = [
-      .paragraph(inlines: [.link(label: "Unsafe", url: "//evil.com")])
+      .paragraph(inlines: [.link(label: [.text("Unsafe")], url: "//evil.com")])
     ]
     let host = await SerenaAppHost.start(
       root: MarkdownView(blocks: rawBlocks) { url in opened = url },
@@ -235,7 +236,7 @@ struct MarkdownParserAndViewTests {
     )
 
     let directBlocks: [MarkdownBlock] = [
-      .paragraph(inlines: [.link(label: "", url: "https://serena.dev")]),
+      .paragraph(inlines: [.link(label: [], url: "https://serena.dev")]),
       .paragraph(inlines: []),
     ]
     let directHost = await SerenaAppHost.start(

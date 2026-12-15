@@ -12,11 +12,12 @@ extension OpenTypeShaper {
     _ gpos: OpenTypeGPOS,
     gdef: OpenTypeGDEF?,
     scriptTag: UInt32,
+    features: FontFeatureSet,
     direction: TextDirection,
     buffer: inout [BufferGlyph]
   ) -> Bool {
     let activeLookups = gpos.activeLookups(
-      scriptTag: scriptTag, featureTags: defaultGPOSFeatures
+      scriptTag: scriptTag, featureTags: features.enabledTags(defaults: defaultGPOSFeatures)
     )
     let hasGPOSKern = gpos.hasFeature(OpenTypeTag.kern, scriptTag: scriptTag)
     var budget = OpenTypeLimits.maxLookupOperations

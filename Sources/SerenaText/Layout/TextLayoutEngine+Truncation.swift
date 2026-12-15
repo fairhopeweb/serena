@@ -123,16 +123,21 @@ extension TextLayoutEngine {
     clusters.reserveCapacity(items.count)
     var idx = 0
     while idx < items.count {
+      let groupStart = idx
       let c = items[idx].glyph.cluster
       let runIdx = items[idx].runIndex
       var group: [StyledItem] = [items[idx]]
       var width = items[idx].glyph.xAdvance
-      var allWS = items[idx].glyph.isWhitespace
+      var allWS = items[idx].isSpace
       idx += 1
-      while idx < items.count && items[idx].glyph.cluster == c && items[idx].runIndex == runIdx {
+      while idx < items.count
+        && ((items[idx].glyph.cluster == c && items[idx].runIndex == runIdx)
+          || (items[groupStart].isAtomic
+            && items[idx].glyph.spanIndex == items[groupStart].glyph.spanIndex))
+      {
         group.append(items[idx])
         width += items[idx].glyph.xAdvance
-        allWS = allWS && items[idx].glyph.isWhitespace
+        allWS = allWS && items[idx].isSpace
         idx += 1
       }
       clusters.append(GlyphCluster(items: group, width: width, isWhitespace: allWS))
@@ -157,7 +162,7 @@ extension TextLayoutEngine {
 
     let unicodeEllipsisGID = face.glyphID(for: "\u{2026}")
     if unicodeEllipsisGID != 0 {
-      let rawAdv = face.advanceWidth(for: unicodeEllipsisGID) * scale + safeLS
+      let rawAdv = face.shapingAdvance(for: unicodeEllipsisGID) * scale + safeLS
       let adv = (rawAdv.isFinite && rawAdv >= 0.0) ? rawAdv : 0.0
       var g = ShapedGlyph(
         glyphID: unicodeEllipsisGID,
@@ -175,7 +180,7 @@ extension TextLayoutEngine {
     }
 
     let dotGID = face.glyphID(for: ".")
-    let rawDotAdv = face.advanceWidth(for: dotGID) * scale + safeLS
+    let rawDotAdv = face.shapingAdvance(for: dotGID) * scale + safeLS
     let dotAdv = (rawDotAdv.isFinite && rawDotAdv >= 0.0) ? rawDotAdv : 0.0
     var dots: [StyledItem] = []
     dots.reserveCapacity(3)

@@ -82,12 +82,15 @@ package struct OpenTypeGSUB: Sendable {
     )
   }
 
-  package func positionalLookupMasks(scriptTag: UInt32) -> [(lookupIndex: Int, formMask: UInt8)] {
+  package func positionalLookupMasks(
+    scriptTag: UInt32, overrides: FontFeatureSet = .init()
+  ) -> [(lookupIndex: Int, formMask: UInt8)] {
     OpenTypeFeatureTables.positionalLookupMasks(
       scripts: scripts,
       features: features,
       lookupCount: lookups.count,
-      scriptTag: scriptTag
+      scriptTag: scriptTag,
+      overrides: overrides
     )
   }
 

@@ -27,6 +27,50 @@ struct ASCIIURLAndProcessMetricsTests {
     #expect("[@]AZaz[`]".lowercasedASCII() == "[@]azaz[`]")
   }
 
+  @Test("Opt-in schemes preserve the denylist and restrict file links to local paths")
+  func applicationLinks() {
+    let schemes: Set<String> = [
+      "Hub", "hub+agent", "file", "javascript", "vbscript", "data", "https", "1bad", "bad_name",
+    ]
+    for raw in [
+      "HUB://thread/1", "hub+agent:profile", "file:///docs/Read%20Me.md",
+      "file:///docs/file?view=1#page",
+    ] {
+      #expect(SerenaURLSanitizer.sanitize(raw) == nil)
+      #expect(SerenaURLSanitizer.sanitize(raw, allowedSchemes: schemes) == raw)
+    }
+    for raw in [
+      "JaVaScRiPt:alert(1)", "VBScript:msgbox(1)", "data:text/html,ok", "1bad:123",
+      "bad_name:123", "https:missing", "hub:", "hub://", "hub:///post", "hub://@evil",
+      "hub://bad\\path", "file://server/share", "file:relative", "file:////host/p",
+      "file:///dir/..?key", "file:///dir/..#x", "file:///?x", "file:///#x",
+      "file:///docs/../open", "file:///docs/%2E%2e/open", "file:///x%00", "file:///a%2fb",
+    ] {
+      #expect(SerenaURLSanitizer.sanitize(raw, allowedSchemes: schemes) == nil, "Input \(raw)")
+    }
+  }
+
+  @Test("Combining marks do not hide ASCII scheme, authority or traversal delimiters")
+  func markedDelimiters() {
+    let blocked = [
+      "javascript:\u{301}alert(1)", "data:\u{300}text/html,test", "vbscript:\u{FE0F}x",
+    ]
+    for value in blocked {
+      #expect(SerenaURLSanitizer.sanitize(value) == nil)
+      #expect(
+        SerenaURLSanitizer.sanitize(value, allowedSchemes: ["javascript", "vbscript", "data"])
+          == nil)
+    }
+    #expect(SerenaURLSanitizer.sanitize("hub:\u{200D}payload") == nil)
+    for link in [
+      "file:///docs/../\u{301}a", "file:///a%2F\u{301}b", "hub://x\\\u{301}y",
+      "//\u{301}example.org", "https://@\u{301}example.org",
+    ] {
+      #expect(SerenaURLSanitizer.sanitize(link, allowedSchemes: ["file", "hub"]) == nil)
+    }
+    #expect(SerenaURLSanitizer.sanitize("about/#e\u{301}:a") != nil)
+  }
+
   @Test("SerenaURLSanitizer allows safe schemes/paths and blocks unsafe vectors")
   func urlSanitizerAllowlistAndBlocks() {
     // Allowed URLs & paths (trimmed).

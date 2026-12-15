@@ -27,7 +27,8 @@
       faceIndex: UInt32 = 0,
       direction: TextDirection = .ltr,
       cacheKey: UInt64? = nil,
-      variations: [(tag: UInt32, value: Float)] = []
+      variations: [(tag: UInt32, value: Float)] = [],
+      features: FontFeatureSet = .init()
     ) -> [HarfBuzzShapedGlyph]? {
       guard isAvailable, !fontSpan.isEmpty, let length = Int32(exactly: text.utf8.count),
         UInt32(exactly: fontSpan.count) != nil, UInt32(exactly: variations.count) != nil,
@@ -40,7 +41,9 @@
       let font = cache.resolve(key) {
         HarfBuzzStaticFont(bytes: fontSpan, index: faceIndex, variations: variations)
       }
-      return font?.withFont { $0.shape(text, length: length, direction: direction) }
+      return font?.withFont {
+        $0.shape(text, length: length, direction: direction, features: features)
+      }
     }
   }
 
@@ -82,7 +85,9 @@
       unsafe hb_font_destroy(handle)
     }
 
-    func shape(_ text: String, length: Int32, direction: TextDirection) -> [HarfBuzzShapedGlyph]? {
+    func shape(
+      _ text: String, length: Int32, direction: TextDirection, features: FontFeatureSet
+    ) -> [HarfBuzzShapedGlyph]? {
       guard let buffer = unsafe hb_buffer_create() else { return nil }
       defer { unsafe hb_buffer_destroy(buffer) }
       text.withCString { bytes in
@@ -96,7 +101,14 @@
       unsafe hb_buffer_set_direction(
         buffer, direction == .rtl ? HB_DIRECTION_RTL : HB_DIRECTION_LTR)
       unsafe hb_buffer_guess_segment_properties(buffer)
-      guard unsafe hb_shape_full(handle, buffer, nil, 0, nil) != 0,
+      let overrides = (0..<features.count).map { index in
+        let item = features.entry(index)
+        return hb_feature_t(tag: item.tag, value: item.value, start: 0, end: .max)
+      }
+      let shaped = overrides.withUnsafeBufferPointer { values in
+        unsafe hb_shape_full(handle, buffer, values.baseAddress, UInt32(values.count), nil)
+      }
+      guard shaped != 0,
         unsafe hb_buffer_allocation_successful(buffer) != 0
       else { return nil }
       return unsafe Self.glyphs(buffer)

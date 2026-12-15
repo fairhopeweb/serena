@@ -85,7 +85,7 @@ extension TextSystem {
       key: shapeKey, text: text, spans: scaledSpans, style: scaledStyle, face: face
     ).shaped
     return TextLayoutEngine.wrap(
-      shaped: shaped, style: scaledStyle, maxWidth: maxWidth, face: face
+      shaped: shaped, style: scaledStyle, maxWidth: maxWidth, face: face, faces: facesByID
     )
   }
 }

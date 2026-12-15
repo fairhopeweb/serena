@@ -302,7 +302,7 @@ internal enum SceneClipResolver {
     )
   }
 
-  private static func resolveImageGeometry(
+  internal static func resolveImageGeometry(
     image: ResolvedNodeImage,
     rectPx: SIMD4<Float>
   ) -> (rect: SIMD4<Float>, uv: SIMD4<Float>)? {

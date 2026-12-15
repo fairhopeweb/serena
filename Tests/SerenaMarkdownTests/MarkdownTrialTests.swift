@@ -13,7 +13,7 @@ struct MarkdownTrialTests {
         #expect(MarkdownParser.parse(prefix) == [.paragraph(inlines: [.text(prefix)])])
       }
       let expected: MarkdownInline =
-        url.hasPrefix("https:") ? .link(label: label, url: url) : .text(label)
+        url.hasPrefix("https:") ? .link(label: [.text(label)], url: url) : .text(label)
       #expect(MarkdownParser.parse(source) == [.paragraph(inlines: [expected])])
     }
   }
@@ -32,24 +32,30 @@ struct MarkdownTrialTests {
     }
   }
 
-  @Test("Nested bullets flatten and pipe tables stay text in the Studio block model")
-  func flatBlocks() {
+  @Test("Nested bullets and pipe tables preserve their structure")
+  func nestedBlocks() {
     let source = "- parent\n  - child\n\n| A | B |\n| --- | --- |\n| x | y |"
     #expect(
       MarkdownParser.parse(source) == [
-        .bulletItem(inlines: [.text("parent")]), .bulletItem(inlines: [.text("child")]),
-        .paragraph(inlines: [.text("| A | B | | --- | --- | | x | y |")]),
+        .listItem(blocks: [
+          .paragraph(inlines: [.text("parent")]),
+          .listItem(blocks: [.paragraph(inlines: [.text("child")])]),
+        ]),
+        .table(
+          header: [[.text("A")], [.text("B")]], alignments: [.leading, .leading],
+          rows: [[[.text("x")], [.text("y")]]]
+        ),
       ])
   }
 
   @Test("Unclosed destinations preserve complete inner links and resume at a newline")
   func unfinishedLinks() {
     let prefix = String(repeating: "[a]((", count: 12_000)
-    let link = MarkdownInline.link(label: "docs", url: "https://serena.dev/a(b)")
+    let link = MarkdownInline.link(label: [.text("docs")], url: "https://serena.dev/a(b)")
     let source = prefix + "[docs](https://serena.dev/a(b))[b](\n[c](#ok)"
     #expect(
       MarkdownParser.parseInlines(source) == [
-        .text(prefix), link, .text("[b](\n"), .link(label: "c", url: "#ok"),
+        .text(prefix), link, .text("[b](\n"), .link(label: [.text("c")], url: "#ok"),
       ])
   }
 

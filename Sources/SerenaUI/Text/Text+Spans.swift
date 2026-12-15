@@ -1,99 +1,60 @@
-public import SerenaCore
-private import SerenaLayout
+internal import SerenaCore
+internal import SerenaLayout
 internal import SerenaRuntime
 public import SerenaText
 
-/// Glyph-accurate inline hyperlink range attached to a lowered `SerenaUI.Text` node.
+/// A run's non-shaping metadata, indexed by UTF-8 source range.
 package struct TextLinkRange: Sendable, Equatable {
   var range: Range<Int>
   var url: String
-  var onOpen: (@AppActor (String) -> Void)?
+  var linkID: String?
+  var isDestination = true
+  var isURL = true
+  var selection: TextSelectionGranularity = .character
+  var copyReplacement: String?
+  var image: Image?
+  var attachment: InlineAttachmentMetrics?
+  var hasHoverPaint = false
+  var open: InlineAction<@AppActor (String) -> Void>?
+  var hover: InlineAction<@AppActor (Bool, LayoutRect, Bool) -> Void>?
+  var menu: InlineAction<@AppActor () -> AnyView>?
+  var showMenu: InlineAction<@AppActor (SIMD2<Float>) -> Void>?
 
-  init(
-    range: Range<Int>,
-    url: String,
-    onOpen: (@AppActor (String) -> Void)? = nil
-  ) {
+  var onOpen: (@AppActor (String) -> Void)? {
+    get { open?.value }
+    set { open = newValue.map(InlineAction.init) }
+  }
+
+  init(range: Range<Int>, url: String, onOpen: (@AppActor (String) -> Void)? = nil) {
     self.range = range
     self.url = url
     self.onOpen = onOpen
   }
 
-  package static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.range == rhs.range && lhs.url == rhs.url && ((lhs.onOpen == nil) == (rhs.onOpen == nil))
-  }
-}
-
-/// Declarative styled segment used to construct rich multi-span `SerenaUI.Text` nodes.
-public struct StyledTextRun: Sendable, Equatable, Hashable {
-  public var text: String
-  public var color: Color?
-  public var fontSize: Float?
-  public var weight: FontWeight?
-  public var italic: Bool
-  public var underline: Bool
-  public var strikethrough: Bool
-  public var letterSpacing: Float?
-  public var link: String?
-
-  public init(
-    _ text: String,
-    color: Color? = nil,
-    fontSize: Float? = nil,
-    weight: FontWeight? = nil,
-    italic: Bool = false,
-    underline: Bool = false,
-    strikethrough: Bool = false,
-    letterSpacing: Float? = nil,
-    link: String? = nil
+  init?(
+    run: StyledTextRun, range: Range<Int>, allowedSchemes: Set<String>,
+    fallback: (@AppActor (String) -> Void)?
   ) {
-    self.text = text
-    self.color = color
-    self.fontSize = fontSize.flatMap { ($0.isFinite && $0 > 0) ? $0 : nil }
-    self.weight = weight
-    self.italic = italic
-    self.underline = underline
-    self.strikethrough = strikethrough
-    self.letterSpacing = letterSpacing.flatMap { $0.isFinite ? $0 : nil }
-    self.link = link
+    let safe = run.link.flatMap { SerenaURLSanitizer.sanitize($0, allowedSchemes: allowedSchemes) }
+    let identifier = run.link == nil ? run.linkID : nil
+    self.range = range
+    self.linkID = run.linkID
+    self.url = safe ?? identifier ?? ""
+    self.isURL = safe != nil
+    self.isDestination = safe != nil || (identifier != nil && (run.open != nil || fallback != nil))
+    self.selection = run.selectionGranularity
+    self.copyReplacement = run.copyReplacement
+    self.image = run.attachmentImage
+    self.attachment = run.attachment
+    self.hasHoverPaint = run.background?.hoverFill != nil || run.background?.hoverBorderColor != nil
+    self.open = isDestination ? (run.open ?? fallback.map(InlineAction.init)) : nil
+    self.hover = run.hover
+    self.menu = run.menu
+    guard isInteractive || selection != .character || copyReplacement != nil || image != nil
+    else { return nil }
   }
 
-  public init(
-    text: String,
-    color: Color? = nil,
-    fontSize: Float? = nil,
-    weight: FontWeight? = nil,
-    italic: Bool = false,
-    underline: Bool = false,
-    strikethrough: Bool = false,
-    letterSpacing: Float? = nil,
-    link: String? = nil
-  ) {
-    self.init(
-      text,
-      color: color,
-      fontSize: fontSize,
-      weight: weight,
-      italic: italic,
-      underline: underline,
-      strikethrough: strikethrough,
-      letterSpacing: letterSpacing,
-      link: link
-    )
-  }
-
-  internal var sanitizedFontSize: Float? {
-    fontSize.flatMap { ($0.isFinite && $0 > 0) ? $0 : nil }
-  }
-
-  internal var sanitizedLetterSpacing: Float? {
-    letterSpacing.flatMap { $0.isFinite ? $0 : nil }
-  }
-
-  internal var hasStyleOverrides: Bool {
-    color != nil || sanitizedFontSize != nil || weight != nil || italic || underline
-      || strikethrough || sanitizedLetterSpacing != nil
-  }
+  var isInteractive: Bool { isDestination || hover != nil || menu != nil || hasHoverPaint }
 }
 
 extension Text {
@@ -108,6 +69,14 @@ extension Text {
   ) {
     self.init(content, style: style, fileID: fileID, line: line, column: column)
     self.spans = Self.clampedSpans(spans, byteCount: content.utf8.count, offset: 0)
+    for span in self.spans {
+      guard let paint = span.background, paint.hoverFill != nil || paint.hoverBorderColor != nil
+      else { continue }
+      var interaction = TextLinkRange(range: span.range, url: "")
+      interaction.isDestination = false
+      interaction.hasHoverPaint = true
+      self.linkRanges.append(interaction)
+    }
   }
 
   /// Creates a rich `Text` node by concatenating styled runs into one string with exact UTF-8
@@ -115,6 +84,7 @@ extension Text {
   public init(
     styledRuns: [StyledTextRun],
     style: TextStyle? = nil,
+    allowedSchemes: Set<String> = [],
     onOpenLink: (@AppActor (String) -> Void)? = nil,
     fileID: StaticString = #fileID,
     line: UInt = #line,
@@ -125,6 +95,7 @@ extension Text {
     var builtLinks: [TextLinkRange] = []
     builtSpans.reserveCapacity(styledRuns.count)
     var byteOffset = 0
+    var activeGroup: Int?
 
     for run in styledRuns {
       let byteLength = run.text.utf8.count
@@ -132,23 +103,18 @@ extension Text {
       combined.append(run.text)
       let range = byteOffset..<(byteOffset + byteLength)
       byteOffset += byteLength
-      if let rawLink = run.link, let safeURL = SerenaURLSanitizer.sanitize(rawLink) {
-        builtLinks.append(TextLinkRange(range: range, url: safeURL, onOpen: onOpenLink))
+      let span = run.span(range: range)
+      if let group = run.linkGroup, activeGroup == group, let previous = builtLinks.last {
+        builtLinks[builtLinks.count - 1].range = previous.range.lowerBound..<byteOffset
+        builtSpans.append(span)
+        continue
       }
-      if run.hasStyleOverrides {
-        builtSpans.append(
-          TextSpan(
-            range: range,
-            color: run.color,
-            fontSize: run.sanitizedFontSize,
-            weight: run.weight,
-            style: run.italic ? .italic : nil,
-            underline: run.underline ? true : nil,
-            strikethrough: run.strikethrough ? true : nil,
-            letterSpacing: run.sanitizedLetterSpacing
-          )
-        )
-      }
+      let metadata = TextLinkRange(
+        run: run, range: range, allowedSchemes: allowedSchemes, fallback: onOpenLink
+      )
+      activeGroup = metadata?.isDestination == true ? run.linkGroup : nil
+      if let metadata { builtLinks.append(metadata) }
+      if metadata != nil || span != TextSpan(range: range) { builtSpans.append(span) }
     }
 
     self.init(combined, style: style, fileID: fileID, line: line, column: column)
@@ -156,10 +122,18 @@ extension Text {
     self.linkRanges = builtLinks
   }
 
+  /// Expose the validated destination only for a single link covering the whole paragraph.
+  package var standaloneLink: (url: String, hasHandler: Bool)? {
+    guard linkRanges.count == 1, let link = linkRanges.first, link.isDestination, link.isURL,
+      link.range == 0..<content.utf8.count
+    else { return nil }
+    return (link.url, link.onOpen != nil)
+  }
+
   /// Attaches an explicit handler invoked when any inline link inside this `Text` is clicked.
   public func onOpenLink(_ action: @escaping @AppActor (String) -> Void) -> Text {
     var copy = self
-    for idx in copy.linkRanges.indices {
+    for idx in copy.linkRanges.indices where copy.linkRanges[idx].isDestination {
       copy.linkRanges[idx].onOpen = action
     }
     return copy
@@ -280,22 +254,20 @@ extension Text {
     guard !lhs.isEmpty || !rhs.isEmpty else { return [] }
     var merged: [TextLinkRange] = []
     merged.reserveCapacity(lhs.count + rhs.count)
-    for link in lhs {
+    for var link in lhs {
       let lo = min(max(link.range.lowerBound, 0), lhsBytes)
       let hi = min(max(link.range.upperBound, lo), lhsBytes)
       if lo < hi {
-        merged.append(TextLinkRange(range: lo..<hi, url: link.url, onOpen: link.onOpen))
+        link.range = lo..<hi
+        merged.append(link)
       }
     }
-    for link in rhs {
+    for var link in rhs {
       let lo = min(max(link.range.lowerBound, 0), rhsBytes)
       let hi = min(max(link.range.upperBound, lo), rhsBytes)
       if lo < hi {
-        merged.append(
-          TextLinkRange(
-            range: (lo + lhsBytes)..<(hi + lhsBytes), url: link.url, onOpen: link.onOpen
-          )
-        )
+        link.range = (lo + lhsBytes)..<(hi + lhsBytes)
+        merged.append(link)
       }
     }
     return merged
@@ -351,7 +323,8 @@ extension Text {
           style: explicit.style,
           underline: explicit.underline,
           strikethrough: explicit.strikethrough,
-          letterSpacing: Self.sanitizeLetterSpacing(explicit.letterSpacing)
+          letterSpacing: Self.sanitizeLetterSpacing(explicit.letterSpacing),
+          fontFamily: explicit.fontFamily, fontFeatures: explicit.fontFeatures
         )
       )
     }
@@ -471,7 +444,17 @@ extension Text {
     if let patchSize = patch.fontSize, fontSizeOverride == nil {
       style.fontSize = patchSize
     }
+    style.fontSize *= effectiveTextScale(in: environment)
     return style
+  }
+
+  @AppActor
+  internal func effectiveTextScale(in environment: EnvironmentValues) -> Float {
+    if explicitStyle == nil {
+      let font = explicitFont ?? (environment.font == nil ? environment.semanticFont : nil)
+      if font?.isFixedSize == true { return 1 }
+    }
+    return environment.textScale
   }
 
   @AppActor
@@ -481,7 +464,10 @@ extension Text {
     if let explicitStyle {
       var style = explicitStyle
       if let fontDesignOverride {
-        style.fontFamily = fontDesignOverride.resolvedFontFamily(defaultFamily: style.fontFamily)
+        style.fontFamily = fontDesignOverride.resolvedFontFamily(
+          defaultFamily: style.fontFamily,
+          monospacedFamily: environment.theme.typography.mono.fontFamily
+        )
       }
       if let fontWidthOverride {
         style.fontWidth = fontWidthOverride.widthPercentage
@@ -498,7 +484,10 @@ extension Text {
     if let envStyle = environment.font {
       var style = envStyle
       if let fontDesignOverride {
-        style.fontFamily = fontDesignOverride.resolvedFontFamily(defaultFamily: style.fontFamily)
+        style.fontFamily = fontDesignOverride.resolvedFontFamily(
+          defaultFamily: style.fontFamily,
+          monospacedFamily: environment.theme.typography.mono.fontFamily
+        )
       }
       if let effectiveWidth {
         style.fontWidth = effectiveWidth.widthPercentage
@@ -514,7 +503,10 @@ extension Text {
     }
     var style = environment.theme.typography.body
     if let effectiveDesign {
-      style.fontFamily = effectiveDesign.resolvedFontFamily(defaultFamily: style.fontFamily)
+      style.fontFamily = effectiveDesign.resolvedFontFamily(
+        defaultFamily: style.fontFamily,
+        monospacedFamily: environment.theme.typography.mono.fontFamily
+      )
     }
     if let effectiveWidth {
       style.fontWidth = effectiveWidth.widthPercentage

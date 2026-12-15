@@ -67,6 +67,7 @@ internal struct NodeLifecycleSpec {
   var fileDropHandlers: [FileDropTarget] = []
   var osDrag: OSDragPayload?
   var copySelection: (@AppActor (SelectedTextRange) -> ClipboardPayload?)?
+  var selectionChanged: TextSelectionObserver?
   var tasks: [LifecycleTaskSpec] = []
   var onChanges: [LifecycleOnChangeSpec] = []
 }
@@ -220,6 +221,7 @@ package struct LifecycleModifierView<Content: View>: PrimitiveView, ViewLowerabl
     case onFileDrop(FileDropTarget)
     case osDrag(OSDragPayload)
     case copySelection(@AppActor (SelectedTextRange) -> ClipboardPayload?)
+    case selectionChanged(TextSelectionObserver)
     case task(LifecycleTaskSpec)
     case onChange(LifecycleOnChangeSpec)
   }
@@ -292,6 +294,8 @@ package struct LifecycleModifierView<Content: View>: PrimitiveView, ViewLowerabl
       spec.fileDropHandlers.append(target)
     case .osDrag(let payload):
       spec.osDrag = payload
+    case .selectionChanged(let action):
+      spec.selectionChanged = { text, rect in environmentLayer.withCurrent { action(text, rect) } }
     case .copySelection(let transform):
       spec.copySelection = { selection in environmentLayer.withCurrent { transform(selection) } }
     case .task(var taskSpec):

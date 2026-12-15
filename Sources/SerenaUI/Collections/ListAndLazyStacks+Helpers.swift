@@ -466,6 +466,7 @@ extension LazyStackHelpers {
     lc.onDisappearHandlers.append { [weak bucket, weak registry] in
       if let bucket {
         bucket.retainedControllers.removeValue(forKey: id)
+        bucket.textSelectionLists.removeValue(forKey: id)
         bucket.selectionCursors.removeValue(forKey: id)
         bucket.autoMeasureLists.removeValue(forKey: id)
         bucket.virtualListIdentities.removeValue(forKey: id)

@@ -73,11 +73,17 @@ struct MarkdownLinksTests {
     #expect(opened == ["https://alpha.example", "https://beta.example"])
   }
 
-  @Test("Blocker 6: Tab-focusing single-link MarkdownView activates link on Enter and Space")
+  @Test(
+    "Tab-focusing a single Markdown link activates its whole label on Enter and Space",
+    arguments: [
+      "Visit [Serena Docs](https://docs.serena.dev) now.",
+      "[Read **docs**](https://docs.serena.dev)",
+      "Visit [Read **docs**](https://docs.serena.dev) now.",
+    ]
+  )
   @AppActor
-  func tabFocusedSingleLinkMarkdownActivatesOnEnterAndSpace() async throws {
+  func tabFocusedSingleLinkMarkdownActivatesOnEnterAndSpace(md: String) async throws {
     var opened: [String] = []
-    let md = "Visit [Serena Docs](https://docs.serena.dev) now."
     let host = await SerenaAppHost.start(
       root: MarkdownView(md, onOpenLink: { opened.append($0) }).id("md-key"),
       width: 320,
@@ -85,11 +91,34 @@ struct MarkdownLinksTests {
     )
     _ = try await host.commitAndRender(at: 0.0)
 
+    let links = host.semanticTree.nodes(withRole: .link)
+    #expect(links.count == 1)
+    #expect(links.first?.label == (md.contains("**") ? "Read docs" : "Serena Docs"))
     try await host.dispatch(.key(KeyEvent(code: .tab, isDown: true, timestamp: 0.05)), at: 0.05)
     #expect(host.focusedNodeID != nil)
     try await host.dispatch(.key(KeyEvent(code: .enter, isDown: true, timestamp: 0.1)), at: 0.1)
     try await host.dispatch(.key(KeyEvent(code: .space, isDown: true, timestamp: 0.2)), at: 0.2)
     #expect(opened == ["https://docs.serena.dev", "https://docs.serena.dev"])
+  }
+
+  @Test("Each styled fragment activates one logical link, preserving adjacent equal destinations")
+  @AppActor
+  func groupedHits() async throws {
+    var opened: [String] = []
+    let host = await SerenaAppHost.start(
+      root: MarkdownView("Visit [Read **docs**](#docs)[again](#docs).") { opened.append($0) },
+      width: 400, height: 100)
+    _ = try await host.commitAndRender(at: 0)
+    let links = host.semanticTree.nodes(withRole: .link)
+    #expect(links.count == 2)
+    let link = try #require(links.first { $0.label == "Read docs" })
+    #expect(links.contains { $0.label == "again" })
+    for (index, fraction) in [Float(0.25), 0.75].enumerated() {
+      let center = SIMD2(
+        link.bounds.x + fraction * link.bounds.width, link.bounds.y + link.bounds.height / 2)
+      try await click(host, at: center, timestamp: Double(index + 1))
+    }
+    #expect(opened == ["#docs", "#docs"])
   }
 
   private func findDescriptor(_ node: NodeDescriptor, key: String) -> NodeDescriptor? {

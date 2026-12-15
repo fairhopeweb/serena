@@ -200,12 +200,14 @@ enum OpenTypeFeatureTables {
     scripts: [OpenTypeScript],
     features: [OpenTypeFeature],
     lookupCount: Int,
-    scriptTag: UInt32
+    scriptTag: UInt32,
+    overrides: FontFeatureSet
   ) -> [(lookupIndex: Int, formMask: UInt8)] {
     guard let langSys = resolveLangSys(scripts: scripts, scriptTag: scriptTag) else { return [] }
     var masks: [Int: UInt8] = [:]
     for fIdx in langSys.featureIndices where Int(fIdx) < features.count {
       let feature = features[Int(fIdx)]
+      guard overrides.value(for: feature.tag) != 0 else { continue }
       let bit: UInt8
       switch feature.tag {
       case OpenTypeTag.isol: bit = 1 << ArabicJoiningForm.isolated.rawValue
