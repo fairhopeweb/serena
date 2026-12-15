@@ -96,6 +96,11 @@ jobs:
           SERENA_REQUIRE_GPU: "1"
         run: swift test -debug-info-format none
 
+      - name: Verify the synchronous SDL bridge
+        env:
+          SERENA_LIFECYCLE_PROBE: "1"
+        run: swift run -debug-info-format none serena-lifecycle
+
       - name: Release benchmark & 0-alloc steady-frame gate
         run: |
           rm -rf .build
@@ -147,6 +152,14 @@ jobs:
           test -s "$site/docs/index.html"
           rm -rf "$site" /tmp/serena-ci-docs-build /tmp/serena-docs-error
 
+      - name: Verify SerenaPerf is independent of desktop process tools
+        run: |
+          swift build --scratch-path /tmp/serena-perf-purity --target SerenaPerf
+          if find /tmp/serena-perf-purity -name Subprocess.swiftmodule | grep -q .; then
+            echo "SerenaPerf links Swift Subprocess"
+            exit 1
+          fi
+
       - name: Verify target purity (Serena, SerenaUI, SerenaTesting)
         run: |
           rm -rf /tmp/serena-umbrella /tmp/serena-ui-purity /tmp/serena-testing-purity
@@ -197,7 +210,7 @@ jobs:
   macos:
     name: macOS (Xcode 27 / Swift 6.4 + SerenaMetal + BundledWGPU)
     runs-on: xcode-27
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
 
@@ -229,14 +242,27 @@ jobs:
       - name: Test isolated Macros sub-package
         run: swift test --package-path Macros --scratch-path /tmp/serena-macros-test
 
+      - name: Drive SDK calls from the native main event loop
+        env:
+          SERENA_LIFECYCLE_PROBE: "1"
+        run: swift run serena-lifecycle
+
       - name: Release benchmark & 0-alloc steady-frame gate (cumulative + net)
         run: |
           swift build -c release --product serena-bench
           .build/release/serena-bench --samples 3 --check-alloc
 
+      - name: Build and sign a package product through the SwiftPM plugin
+        run: |
+          swift package --allow-writing-to-package-directory serena \
+            --product serena-bench --format app --output "$PWD/.build/packaged-benchmark"
+          codesign --verify --deep --strict .build/packaged-benchmark/*.app
+
       - name: Build external examples and smoke-test Studio
         run: |
-          swift build --package-path Examples -c release
+          sdk="$(xcrun --sdk macosx --show-sdk-version)"
+          swift build --package-path Examples -c release \
+            -Xlinker -platform_version -Xlinker macos -Xlinker 27.0 -Xlinker "$sdk"
           studio="$(swift build --package-path Examples -c release --show-bin-path)/serena-studio"
           "$studio" --scene diff-review --snap /tmp/serena-studio.png --settle
           test -s /tmp/serena-studio.png

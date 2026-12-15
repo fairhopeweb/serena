@@ -5,12 +5,8 @@ private import Synchronization
   private import Darwin
 #endif
 
-/// One-shot synchronous OS thread latch for running startup and teardown async work off Thread 0
-/// without entering `@MainActor` or `swift_task_asyncMainDrainQueue()`.
-///
-/// Built on `SerenaCore.OSConditionLock`. Reserved for synchronous scene construction and
-/// live-session startup/teardown handoffs. Operations must not need the
-/// caller's executor, the main actor, or a running native event pump, even during cancellation.
+/// One-shot latch for synchronous headless scene discovery only. Its operation cannot
+/// depend on the calling thread, the main actor or an active native event source.
 @safe
 package enum MainThreadAwaiter {
   /// A synchronous wrapper can hide a Swift task from `noasync`. Never block a task's executor

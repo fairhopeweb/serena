@@ -174,7 +174,7 @@ private final class SpikeMockWindowHost: LiveWindowHost, Sendable {
   }
 }
 
-private actor SpikeDedicatedShellThread {
+internal actor SpikeDedicatedShellThread {
   nonisolated let executor: DedicatedThreadExecutor
 
   init(name: String) {

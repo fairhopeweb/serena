@@ -6,6 +6,7 @@ package enum MacOSPackager {
     internal let copiedBundlePaths: [String]
     internal let embeddedNames: [String]
     internal let embeddedDylibPaths: [String]
+    internal let artifacts: MacOSArtifacts
   }
 
   internal static func packageMacOSBundle(
@@ -17,16 +18,8 @@ package enum MacOSPackager {
     let options = context.options
     try PackageFileSystem.createDirectory(at: options.outputDirectory)
 
-    let (appBundlePath, dmgStageDir) = try Self.prepareMacOSStagingPaths(
-      context: context,
-      createDMG: createDMG
-    )
-    defer {
-      if let dmgStageDir {
-        try? PackageFileSystem.removeItemIfExists(at: dmgStageDir)
-      }
-    }
-
+    let appBundlePath = PackageFileSystem.joinPath(
+      options.outputDirectory, "\(context.displayName).app")
     let staged = try await Self.stageMacOSAppLayout(
       appBundlePath: appBundlePath,
       context: context,
@@ -45,25 +38,13 @@ package enum MacOSPackager {
       options: options
     )
 
-    if let profile = options.notarizeProfile {
-      try await Self.notarizeMacOSApp(
-        appBundlePath: appBundlePath,
-        outputDirectory: options.outputDirectory,
-        profile: profile
-      )
-    }
-
     if createDMG {
-      guard let dmgStageDir else {
-        throw .invalidConfiguration("Missing DMG staging directory")
-      }
-      try await Self.buildMacOSDMG(
-        appBundlePath: appBundlePath,
-        stageDir: dmgStageDir,
-        dmgPath: context.artifactPath,
-        context: context
-      )
+      try context.clearStagingDirectory(
+        at: context.artifactPath, binaryPath: binaryPath, resourceBundles: resourceBundles)
+      try await MacOSDiskImage.create(app: appBundlePath, context: context)
     }
+    try await MacOSSigning(options: options).notarize(
+      context.artifactPath, app: createDMG ? appBundlePath : nil)
     return PackageResult(
       productName: context.productName,
       format: createDMG ? .dmg : .app,
@@ -75,22 +56,6 @@ package enum MacOSPackager {
       signed: signed,
       verified: verified
     )
-  }
-
-  private static func prepareMacOSStagingPaths(
-    context: ResolvedPackageContext,
-    createDMG: Bool
-  ) throws(PackageError) -> (appBundlePath: String, dmgStageDir: String?) {
-    guard createDMG else {
-      return (context.artifactPath, nil)
-    }
-    let stageDir = PackageFileSystem.makeTemporaryPath(
-      in: context.options.outputDirectory,
-      prefix: "dmg-stage"
-    )
-    try PackageFileSystem.createDirectory(at: stageDir)
-    let appPath = PackageFileSystem.joinPath(stageDir, "\(context.displayName).app")
-    return (appPath, stageDir)
   }
 
   internal static func stageMacOSAppLayout(
@@ -133,17 +98,22 @@ package enum MacOSPackager {
     let copiedBundles = try PackageResources.copyResourceBundles(
       resourceBundles, into: resourcesDir)
     let copiedBundlePaths = copiedBundles.map { PackageFileSystem.joinPath(resourcesDir, $0) }
+    let artifacts = try await MacOSArtifacts.stage(
+      manifest: options.manifest, resources: resourcesDir, frameworks: frameworksDir)
+    let frameworkNames = (options.manifest?.embeddedFrameworks ?? []).map {
+      PackageFileSystem.lastPathComponent(of: $0)
+    }
     let (embeddedNames, embeddedPaths) = try await Self.embedExternalMacOSDylibs(
       stagedBinary: stagedBinary,
-      frameworksDir: frameworksDir
+      frameworksDir: frameworksDir, frameworkNames: frameworkNames, credentials: context.credentials
     )
     return StagedMacOSBundle(
       binaryPath: stagedBinary,
       binarySizeBytes: PackageFileSystem.fileSize(at: stagedBinary),
       copiedBundles: copiedBundles,
       copiedBundlePaths: copiedBundlePaths,
-      embeddedNames: embeddedNames,
-      embeddedDylibPaths: embeddedPaths
+      embeddedNames: embeddedNames + frameworkNames,
+      embeddedDylibPaths: embeddedPaths, artifacts: artifacts
     )
   }
 
@@ -200,7 +170,7 @@ package enum MacOSPackager {
   /// strictly when absent from `cmd LC_RPATH`).
   private static func embedExternalMacOSDylibs(
     stagedBinary: String,
-    frameworksDir: String
+    frameworksDir: String, frameworkNames: [String], credentials: [String]
   ) async throws(PackageError) -> (names: [String], paths: [String]) {
     var embeddedNames: [String] = []
     var embeddedPaths: [String] = []
@@ -213,20 +183,26 @@ package enum MacOSPackager {
       guard visitedTargets.insert(currentTarget).inserted else { continue }
 
       let report = try await Self.runRawOtoolAudit(binaryPath: currentTarget)
-      guard !report.externalDependencies.isEmpty else { continue }
 
       var editArgs: [String] = []
       for externalPath in report.externalDependencies {
+        let parts = externalPath.split(separator: "/")
+        if let index = parts.lastIndex(where: { frameworkNames.contains(String($0)) }) {
+          let relative = parts[index...].joined(separator: "/")
+          editArgs += ["-change", externalPath, "@rpath/" + relative]
+          continue
+        }
         guard PackageFileSystem.isRegularFile(at: externalPath) else { continue }
         let libName = PackageFileSystem.lastPathComponent(of: externalPath)
         let destPath = PackageFileSystem.joinPath(frameworksDir, libName)
         let newInstallName = "@rpath/\(libName)"
 
         if embeddedSet.insert(libName).inserted {
+          try PackageFileSystem.validateCopySources([externalPath], excluding: credentials)
           try PackageFileSystem.copyRegularFileFollowingSymlinks(
             from: externalPath,
             to: destPath,
-            overwrite: true
+            overwrite: false
           )
           try PackageFileSystem.setPermissions(0o755, at: destPath)
           _ = try await PackageCommandRunner.run(
@@ -240,25 +216,15 @@ package enum MacOSPackager {
         editArgs.append(contentsOf: ["-change", externalPath, newInstallName])
       }
 
-      if currentTarget == stagedBinary && !editArgs.isEmpty {
-        let existingRpaths = try await Self.readMachORpaths(binaryPath: stagedBinary)
-        let frameworksRpath = "@executable_path/../Frameworks"
-        if !existingRpaths.contains(frameworksRpath) {
-          editArgs.append(contentsOf: ["-add_rpath", frameworksRpath])
-        }
-      }
-
       if !editArgs.isEmpty {
         editArgs.append(currentTarget)
         _ = try await PackageCommandRunner.run("install_name_tool", arguments: editArgs)
       }
     }
+    if !frameworkNames.isEmpty || !embeddedPaths.isEmpty {
+      try await MacOSArtifacts.ensureFrameworkRpath(binary: stagedBinary)
+    }
     return (embeddedNames, embeddedPaths)
-  }
-
-  private static func readMachORpaths(binaryPath: String) async throws(PackageError) -> [String] {
-    let output = try await PackageCommandRunner.run("otool", arguments: ["-l", binaryPath])
-    return DynamicDependencyAudit.parseOtoolRpaths(output.stdout)
   }
 }
 
@@ -268,7 +234,14 @@ extension MacOSPackager {
     staged: StagedMacOSBundle,
     options: PackageOptions
   ) async throws(PackageError) -> Bool {
+    let signer = MacOSSigning(options: options)
     guard options.sign != .none else {
+      if staged.artifacts.helpers.contains(where: {
+        if case .signWithEntitlements = $0.signing { return true }
+        return false
+      }) {
+        throw .invalidConfiguration("Helpers with entitlements require signing")
+      }
       return false
     }
     var tempEntitlementsPath: String?
@@ -293,17 +266,17 @@ extension MacOSPackager {
       }
     }
 
-    for dylibPath in staged.embeddedDylibPaths {
-      try await Self.codesignTarget(at: dylibPath, mode: options.sign, entitlementsPath: nil)
+    for path in staged.embeddedDylibPaths { try await signer.sign(path) }
+    for path in staged.artifacts.nestedCode { try await signer.sign(path, preserve: true) }
+    for helper in staged.artifacts.helpers {
+      if case .signWithEntitlements(let path) = helper.signing {
+        try await signer.sign(helper.destination, entitlements: path)
+      }
     }
-    for bundlePath in staged.copiedBundlePaths where Self.isSignableMacOSBundle(at: bundlePath) {
-      try await Self.codesignTarget(at: bundlePath, mode: options.sign, entitlementsPath: nil)
+    for path in staged.copiedBundlePaths where Self.isSignableMacOSBundle(at: path) {
+      try await signer.sign(path)
     }
-    try await Self.codesignTarget(
-      at: appBundlePath,
-      mode: options.sign,
-      entitlementsPath: effectiveEntitlements
-    )
+    try await signer.sign(appBundlePath, entitlements: effectiveEntitlements)
     return true
   }
 
@@ -315,35 +288,11 @@ extension MacOSPackager {
       || PackageFileSystem.isRegularFile(at: flatPlist)
   }
 
-  internal static func codesignTarget(
-    at targetPath: String,
-    mode: CodeSignMode,
-    entitlementsPath: String?
-  ) async throws(PackageError) {
-    switch mode {
-    case .none:
-      return
-    case .adHoc:
-      var args = ["--force"]
-      if let entitlementsPath {
-        args.append(contentsOf: ["--entitlements", entitlementsPath])
-      }
-      args.append(contentsOf: ["--sign", "-", targetPath])
-      _ = try await PackageCommandRunner.run("codesign", arguments: args)
-    case .identity(let identity):
-      var args = ["--force", "--options", "runtime", "--timestamp"]
-      if let entitlementsPath {
-        args.append(contentsOf: ["--entitlements", entitlementsPath])
-      }
-      args.append(contentsOf: ["--sign", identity, targetPath])
-      _ = try await PackageCommandRunner.run("codesign", arguments: args)
-    }
-  }
-
   private static func runRawOtoolAudit(
     binaryPath: String
   ) async throws(PackageError) -> DynamicDependencyAuditReport {
-    let output = try await PackageCommandRunner.run("otool", arguments: ["-L", binaryPath])
+    let output = try await PackageCommandRunner.run(
+      "otool", arguments: ["-arch", "all", "-L", binaryPath])
     return DynamicDependencyAudit.parseOtoolOutput(output.stdout, binaryPath: binaryPath)
   }
 
@@ -362,13 +311,22 @@ extension MacOSPackager {
     signed: Bool,
     options: PackageOptions
   ) async throws(PackageError) -> (DynamicDependencyAuditReport?, Bool) {
-    guard options.verify else {
-      return (nil, false)
+    let signer = MacOSSigning(options: options)
+    for helper in staged.artifacts.helpers {
+      if case .preserveUpstreamSignature(let team) = helper.signing {
+        try await signer.verify(helper.destination, expectedTeamID: team)
+      } else if signed && options.verify {
+        try await signer.verify(helper.destination)
+      }
     }
+    guard options.verify else { return (nil, false) }
+    let sdk = try await MacOSBuildVersion.activeSDK()
     let finalReport = try await MacOSDynamicDependencyAudit.verify(
       binaryPath: staged.binaryPath,
       appBundlePath: appBundlePath,
-      extraLibraries: staged.embeddedDylibPaths
+      extraLibraries: staged.embeddedDylibPaths + staged.artifacts.libraries,
+      extraExecutables: staged.artifacts.executables,
+      expectedSDK: sdk
     )
     guard finalReport.isPure else {
       throw .auditFailed(violations: finalReport.externalDependencies)
@@ -377,95 +335,14 @@ extension MacOSPackager {
       try await Self.verifyUniversalMacOSBinaries(staged: staged)
     }
     if signed {
-      _ = try await PackageCommandRunner.run(
-        "codesign",
-        arguments: ["--verify", "--deep", "--strict", appBundlePath]
-      )
+      for path in staged.embeddedDylibPaths + staged.artifacts.nestedCode {
+        try await signer.verify(path)
+      }
+      for path in staged.copiedBundlePaths where Self.isSignableMacOSBundle(at: path) {
+        try await signer.verify(path)
+      }
+      try await signer.verify(appBundlePath)
     }
     return (finalReport, true)
-  }
-
-  internal static func notarizeMacOSApp(
-    appBundlePath: String,
-    outputDirectory: String,
-    profile: String
-  ) async throws(PackageError) {
-    let zipPath =
-      PackageFileSystem.makeTemporaryPath(in: outputDirectory, prefix: "notarize") + ".zip"
-    defer {
-      try? PackageFileSystem.removeItemIfExists(at: zipPath)
-    }
-    _ = try await PackageCommandRunner.run(
-      "ditto",
-      arguments: ["-c", "-k", "--keepParent", appBundlePath, zipPath]
-    )
-    _ = try await PackageCommandRunner.run(
-      "xcrun",
-      arguments: ["notarytool", "submit", zipPath, "--keychain-profile", profile, "--wait"]
-    )
-    _ = try await PackageCommandRunner.run(
-      "xcrun",
-      arguments: ["stapler", "staple", appBundlePath]
-    )
-  }
-
-  private static func buildMacOSDMG(
-    appBundlePath: String,
-    stageDir: String,
-    dmgPath: String,
-    context: ResolvedPackageContext
-  ) async throws(PackageError) {
-    let appsLink = PackageFileSystem.joinPath(stageDir, "Applications")
-    try PackageFileSystem.createSymbolicLink(at: appsLink, destination: "/Applications")
-    try await Self.stageDMGVolumeIcon(appBundlePath: appBundlePath, stageDir: stageDir)
-    try PackageFileSystem.removeItemIfExists(at: dmgPath)
-
-    _ = try await PackageCommandRunner.run(
-      "hdiutil",
-      arguments: [
-        "create",
-        "-volname",
-        context.displayName,
-        "-srcfolder",
-        stageDir,
-        "-ov",
-        "-format",
-        "UDZO",
-        dmgPath,
-      ]
-    )
-
-    switch context.options.sign {
-    case .none:
-      break
-    case .adHoc:
-      _ = try await PackageCommandRunner.run(
-        "codesign",
-        arguments: ["--force", "--sign", "-", dmgPath]
-      )
-    case .identity(let identity):
-      _ = try await PackageCommandRunner.run(
-        "codesign",
-        arguments: ["--force", "--timestamp", "--sign", identity, dmgPath]
-      )
-    }
-
-    if context.options.sign != .none && context.options.verify {
-      _ = try await PackageCommandRunner.run(
-        "codesign",
-        arguments: ["--verify", "--strict", dmgPath]
-      )
-    }
-
-    if let profile = context.options.notarizeProfile {
-      _ = try await PackageCommandRunner.run(
-        "xcrun",
-        arguments: ["notarytool", "submit", dmgPath, "--keychain-profile", profile, "--wait"]
-      )
-      _ = try await PackageCommandRunner.run(
-        "xcrun",
-        arguments: ["stapler", "staple", dmgPath]
-      )
-    }
   }
 }

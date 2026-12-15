@@ -1,22 +1,41 @@
 internal import CSerenaAlloc
 
-/// Cross-platform process memory metrics and secure memory zeroization backed by `CSerenaAlloc`.
+/// Memory usage of this process and cumulative CPU usage of the calling OS thread.
 @safe
-package enum ProcessMetrics {
+public enum ProcessMetrics {
+  /// Samples user and kernel CPU seconds together. Sample before and after synchronous work
+  /// on the same OS thread. A task can change threads at a suspension point.
+  /// Unavailable counters return zero. On Linux without per-thread resource usage, the thread
+  /// clock provides combined CPU time in `userSeconds` and `systemSeconds` is zero.
+  public static func threadCPUTime() -> (userSeconds: Double, systemSeconds: Double) {
+    let time = serena_read_thread_cpu_time()
+    return (time.user_seconds, time.system_seconds)
+  }
+
+  /// Returns cumulative user CPU seconds of the calling thread. See ``threadCPUTime()``.
+  public static func threadUserSeconds() -> Double {
+    threadCPUTime().userSeconds
+  }
+
+  /// Returns cumulative system CPU seconds of the calling thread. See ``threadCPUTime()``.
+  public static func threadSystemSeconds() -> Double {
+    threadCPUTime().systemSeconds
+  }
+
   /// Returns live process resident set size (RSS) in bytes (`0` when unavailable).
-  package static func residentBytes() -> UInt64 {
+  public static func residentBytes() -> UInt64 {
     serena_read_process_rss_bytes()
   }
 
   /// Returns live process physical memory footprint in bytes (`task_vm_info.phys_footprint` on
   /// Apple, `/proc/self/status` `VmRSS`/`RssAnon` on Linux, `PrivateUsage` on Windows).
-  package static func physFootprintBytes() -> UInt64 {
+  public static func physFootprintBytes() -> UInt64 {
     serena_read_process_phys_footprint_bytes()
   }
 
   /// Returns peak process physical footprint in bytes (`ledger_phys_footprint_peak` on Apple,
   /// `/proc/self/status` `VmHWM` on Linux, `PeakWorkingSetSize` on Windows).
-  package static func peakFootprintBytes() -> UInt64 {
+  public static func peakFootprintBytes() -> UInt64 {
     serena_read_process_peak_footprint_bytes()
   }
 

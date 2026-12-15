@@ -36,6 +36,7 @@ package enum CodeSignMode: Sendable, Equatable {
   case none
   case adHoc
   case identity(String)
+  case localDevelopment(String)
 
   /// Default signing mode for the current host operating system.
   package static var hostDefault: Self {
@@ -192,6 +193,10 @@ package struct PackageOptions: Sendable, Equatable {
   package var sign: CodeSignMode
   package var entitlementsPath: String?
   package var notarizeProfile: String?
+  package var keychainPath: String?
+  package var notarizeKey: String?
+  package var notarizeKeyID: String?
+  package var notarizeIssuer: String?
   package var verify: Bool
   package var dryRun: Bool
   package var showHelp: Bool
@@ -228,6 +233,10 @@ package struct PackageOptions: Sendable, Equatable {
     sign: CodeSignMode = .hostDefault,
     entitlementsPath: String? = nil,
     notarizeProfile: String? = nil,
+    keychainPath: String? = nil,
+    notarizeKey: String? = nil,
+    notarizeKeyID: String? = nil,
+    notarizeIssuer: String? = nil,
     verify: Bool = true,
     dryRun: Bool = false,
     showHelp: Bool = false
@@ -268,6 +277,10 @@ package struct PackageOptions: Sendable, Equatable {
     self.sign = sign
     self.entitlementsPath = entitlementsPath
     self.notarizeProfile = notarizeProfile
+    self.keychainPath = keychainPath
+    self.notarizeKey = notarizeKey
+    self.notarizeKeyID = notarizeKeyID
+    self.notarizeIssuer = notarizeIssuer
     self.verify = verify
     self.dryRun = dryRun
     self.showHelp = showHelp
@@ -304,6 +317,10 @@ package struct PackageOptions: Sendable, Equatable {
       && lhs.sign == rhs.sign
       && lhs.entitlementsPath == rhs.entitlementsPath
       && lhs.notarizeProfile == rhs.notarizeProfile
+      && lhs.keychainPath == rhs.keychainPath
+      && lhs.notarizeKey == rhs.notarizeKey
+      && lhs.notarizeKeyID == rhs.notarizeKeyID
+      && lhs.notarizeIssuer == rhs.notarizeIssuer
       && lhs.verify == rhs.verify
       && lhs.dryRun == rhs.dryRun
       && lhs.showHelp == rhs.showHelp
@@ -318,6 +335,7 @@ extension PackageOptions {
   ) throws(PackageError) -> PackageOptions {
     try manifest.validate()
     var resolvedManifest = manifest
+    resolvedManifest.resolveArtifactPaths(baseDirectory: baseDirectory)
     if let infoPlistMerge = resolvedManifest.infoPlistMerge {
       resolvedManifest.infoPlistMerge = SerenaAppManifest.resolveRelativePath(
         infoPlistMerge,

@@ -22,16 +22,16 @@ extension SerenaPerfTests {
 
     let profileOnly = try BenchCLIOptions.parse(["--gpu-profile"])
     #expect(profileOnly.gpuProfile)
-    #expect(!profileOnly.json)
+    #expect(!profileOnly.workload.json)
     #expect(profileOnly.effectiveGPUProfileFrames == 60)
 
     let profileJSONAndSamples = try BenchCLIOptions.parse([
       "--gpu-profile", "--json", "--samples", "30", "--warmup", "0", "--log-level", "info",
     ])
     #expect(profileJSONAndSamples.gpuProfile)
-    #expect(profileJSONAndSamples.json)
-    #expect(profileJSONAndSamples.samples == 30)
-    #expect(profileJSONAndSamples.warmup == 0)
+    #expect(profileJSONAndSamples.workload.json)
+    #expect(profileJSONAndSamples.workload.samples == 30)
+    #expect(profileJSONAndSamples.workload.warmup == 0)
     #expect(profileJSONAndSamples.logLevel == SerenaLogging.parseLogLevel("info"))
     #expect(profileJSONAndSamples.effectiveGPUProfileFrames == 30)
 
@@ -39,16 +39,17 @@ extension SerenaPerfTests {
       "--samples=7", "--gpu-profile", "--filter", "studio",
     ])
     #expect(explicitDefaultSamples.gpuProfile)
-    #expect(explicitDefaultSamples.samples == 7)
+    #expect(explicitDefaultSamples.workload.samples == 7)
     #expect(explicitDefaultSamples.effectiveGPUProfileFrames == 7)
-    #expect(explicitDefaultSamples.filter == "studio")
+    #expect(explicitDefaultSamples.workload.filter == "studio")
 
     let implicitSeven = try BenchCLIOptions.parse(["--gpu-profile"])
     let explicitSeven = try BenchCLIOptions.parse([
       "--gpu-profile", "--samples", "7",
     ])
     #expect(implicitSeven != explicitSeven)
-    #expect(explicitSeven == BenchCLIOptions(samples: 7, gpuProfile: true))
+    let reordered = try BenchCLIOptions.parse(["--samples=7", "--gpu-profile"])
+    #expect(explicitSeven == reordered)
 
     do {
       _ = try BenchCLIOptions.parse(["--gpu-profile", "--samples", "0"])

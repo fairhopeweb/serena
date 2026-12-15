@@ -88,6 +88,23 @@ extension Doctor {
         files.append(("infoPlistMerge", options.infoPlistPath))
         files.append(("masProfile", options.masProfilePath))
         files.append(("assetCatalog", options.assetCatalogPath))
+        for (index, source) in (options.manifest?.embeddedFrameworks ?? []).enumerated() {
+          files.append(("embeddedFrameworks[\(index)]", source))
+        }
+        for (index, helper) in (options.manifest?.helperBinaries ?? []).enumerated() {
+          files.append(("helperBinaries[\(index)].source", helper.source))
+          if case .signWithEntitlements(let path) = helper.signing {
+            files.append(("helperBinaries[\(index)].entitlements", path))
+          }
+        }
+        for (index, resource) in (options.manifest?.stagedResources ?? []).enumerated() {
+          if !PackageFileSystem.isDirectory(at: resource.source) {
+            files.append(("stagedResources[\(index)].source", resource.source))
+          }
+        }
+        if options.format == .dmg {
+          files.append(("dmgLayout.backgroundImage", options.manifest?.dmgLayout?.backgroundImage))
+        }
       #endif
     }
     #if os(macOS)
@@ -110,7 +127,7 @@ extension Doctor {
         }
       #endif
       guard let path else { return nil }
-      let directory = key == "assetCatalog"
+      let directory = key == "assetCatalog" || key.hasPrefix("embeddedFrameworks[")
       let found =
         directory
         ? PackageFileSystem.isDirectory(at: path) : PackageFileSystem.isRegularFile(at: path)
@@ -140,8 +157,13 @@ extension Doctor {
         tools += ["pkgbuild", "productbuild"]
         if options.installerSignIdentity != nil { tools.append("pkgutil") }
       }
-      if options.format != .singleBinary && options.assetCatalogPath != nil {
-        tools.append("xcrun")
+      if options.format != .singleBinary { tools += ["xcrun", "install_name_tool"] }
+      if options.universal || options.manifest?.helperBinaries?.isEmpty == false {
+        tools.append("lipo")
+      }
+      if options.notarizing {
+        tools.append("spctl")
+        if options.format == .app { tools.append("ditto") }
       }
       return tools
     #elseif os(Linux)

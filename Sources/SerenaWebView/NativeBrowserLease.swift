@@ -78,6 +78,11 @@ internal final class NativeBrowserLease: Sendable {
 
   func load(uri: String?, html: String?) throws(NativeSurfaceError) {
     #if os(Linux) || os(Windows)
+      #if os(Windows)
+        if let html, html.utf8.count > NativeBrowserCallbacks.htmlByteLimit {
+          throw .invalidURL("WebView2 inline HTML exceeds 2 MiB")
+        }
+      #endif
       guard unsafe serena_web_load(OpaquePointer(bitPattern: address), uri, html) else {
         throw .creationFailed("The browser rejected the navigation request")
       }
@@ -163,6 +168,10 @@ internal final class NativeBrowserLease: Sendable {
       return unsafe SerenaWebCallbacks(
         token: token,
         release: { token in unsafe NativeBrowserLease.object(token).release() },
+        prepare_html: { token, html in
+          unsafe NativeBrowserLease.object(token).takeUnretainedValue().prepareHTML(
+            NativeBrowserLease.string(html))
+        },
         navigation: { token, url, mainFrame in
           guard let raw = unsafe NativeBrowserLease.string(url) else { return false }
           return unsafe NativeBrowserLease.object(token).takeUnretainedValue().allows(

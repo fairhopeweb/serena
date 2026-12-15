@@ -64,16 +64,12 @@ extension SerenaAppRunner {
         explicit: logger,
         logLevel: plan.args.logLevel
       )
-      let liveStats = try Self.runLiveSingleWindowSync(
-        plan: plan,
-        executableName: appName,
-        knobs: knobStore,
-        logger: scopedLogger,
-        windowFactory: nil,
-        controller: DesktopAppController(),
-        onReady: nil,
-        onInspectorReady: nil
-      )
+      let controller = DesktopAppController()
+      let liveStats = try DesktopAppLauncher.run(controller: controller, windowFactory: nil) {
+        Self.makeDesktopLaunchPlan(
+          plan: plan, catalog: nil, executableName: appName, knobs: knobStore, logger: scopedLogger,
+          controller: controller, onReady: nil, onInspectorReady: nil, report: { $0 })
+      }
       return Self.makeLiveWindowResult(plan: plan, liveStats: liveStats)
     }
   }
@@ -105,23 +101,35 @@ extension SerenaAppRunner {
     .invalidCLIArgs(.invalidArgument("Use await SerenaAppRunner.run(...) for headless execution."))
   }
 
-  internal static func runLiveSingleWindowSync<Root: View>(
+  internal static func makeDesktopLaunchPlan<Root: View, Output: Sendable>(
     plan: PreparedLaunch<Root>,
+    catalog: SceneCatalog?,
     executableName: String,
     knobs: InspectorKnobStore,
     logger: Logger,
-    windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)?,
     controller: DesktopAppController,
     onReady: LiveReadyCallback?,
-    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?
-  ) throws -> DesktopWindowStats {
+    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?,
+    report: @escaping @Sendable (DesktopWindowStats) async -> Output
+  ) -> DesktopLaunchPlan<Output> {
     let services = LiveToolingServicesBox()
     let title = plan.args.title ?? plan.selected.defaultTitle ?? executableName
+    let sceneOverrides: (@Sendable (inout EnvironmentValues) -> Void)?
+    if catalog == nil {
+      sceneOverrides = plan.effectiveApplyEnvironment
+    } else if let theme = plan.pinThemeOverride {
+      sceneOverrides = { env in
+        env.theme = theme
+        env.colorScheme = theme.colorScheme
+      }
+    } else {
+      sceneOverrides = nil
+    }
     let hooks = Self.makeDesktopLoopHooks(
       plan: plan,
-      title: title,
-      initialTheme: plan.effectiveTheme,
-      applyEnvironment: plan.effectiveApplyEnvironment,
+      title: catalog == nil ? title : plan.args.title,
+      initialTheme: catalog == nil ? plan.effectiveTheme : plan.pinThemeOverride,
+      applyEnvironment: sceneOverrides,
       services: services,
       knobs: knobs,
       logger: logger,
@@ -138,18 +146,13 @@ extension SerenaAppRunner {
         }
       }
       : nil
-    return try DesktopAppLauncher.runSingleWindow(
-      id: plan.selected.name,
-      title: title,
-      width: plan.effectiveWidth,
-      height: plan.effectiveHeight,
-      options: DesktopLaunchOptions(),
-      hooks: hooks,
-      controller: controller,
-      windowFactory: windowFactory,
-      onWindowsReady: onWindowsReady,
-      makeRoot: plan.selected.makeRoot
-    )
+    let launchCatalog =
+      catalog
+      ?? DesktopAppLauncher.singleWindowCatalog(
+        id: plan.selected.name, title: title, width: plan.effectiveWidth,
+        height: plan.effectiveHeight, hooks: hooks, makeRoot: plan.selected.makeRoot)
+    return DesktopLaunchPlan(
+      catalog: launchCatalog, hooks: hooks, onWindowsReady: onWindowsReady, report: report)
   }
 
   internal static func makeDesktopLoopHooks<Root: View>(

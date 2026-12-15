@@ -7,6 +7,12 @@
   import Synchronization
   import Testing
 
+  #if canImport(FoundationEssentials)
+    import FoundationEssentials
+  #else
+    import Foundation
+  #endif
+
   @testable import SerenaWebView
 
   #if canImport(Glibc)
@@ -60,9 +66,13 @@
       #expect(blocked.lastError != nil)
       #expect(blocked.resource == nil)
 
+      let canonicalMainFrame = Mutex(false)
       let rejectedFrame = Mutex(false)
       let delegates = WebViewDelegates(decideNavigation: { request in
-        if request.isMainFrame { return .allow }
+        if request.isMainFrame {
+          canonicalMainFrame.withLock { $0 = request.url.absoluteString == "about:blank" }
+          return .allow
+        }
         rejectedFrame.withLock { $0 = true }
         return .cancel
       })
@@ -81,6 +91,9 @@
         let state = driver.navigationState(for: handle)
         return state.lastError != nil || (state.title == "Browser" && !state.isLoading)
       }
+      #if os(Windows)
+        #expect(canonicalMainFrame.withLock { $0 }, "Expected inline main frame at about:blank")
+      #endif
       if let error = driver.navigationState(for: handle).lastError {
         throw NativeSurfaceError.creationFailed(error)
       }

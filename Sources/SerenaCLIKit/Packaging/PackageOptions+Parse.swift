@@ -134,7 +134,7 @@ package struct PackageCLIOptions: ParsableArguments, Sendable {
   @Option(
     name: .customLong("asset-catalog"),
     help: ArgumentHelp(
-      "Optional .xcassets catalog compiled into Assets.car via actool.",
+      "Optional .xcassets or .icon catalog compiled into Assets.car via actool.",
       valueName: "path"
     )
   )
@@ -201,6 +201,24 @@ package struct PackageCLIOptions: ParsableArguments, Sendable {
     )
   )
   package var notarizeProfile: String?
+
+  @Option(
+    name: .customLong("keychain"), help: "Use this keychain for signing and notary profile lookup.")
+  package var keychainPath: String?
+
+  @Option(name: .customLong("notarize-key"), help: "Path to the App Store Connect API private key.")
+  package var notarizeKey: String?
+
+  @Option(name: .customLong("notarize-key-id"), help: "App Store Connect API key ID.")
+  package var notarizeKeyID: String?
+
+  @Option(name: .customLong("notarize-issuer"), help: "App Store Connect API issuer ID.")
+  package var notarizeIssuer: String?
+
+  @Option(
+    name: .customLong("local-dev-identity"),
+    help: "Sign with an existing local development identity without timestamping.")
+  package var localDevIdentity: String?
 
   @Flag(
     name: .customLong("verify"),
@@ -287,9 +305,20 @@ package struct PackageCLIOptions: ParsableArguments, Sendable {
       options.explicitOverrides.insert(.timestampURL)
     }
     options.sparkleFeedURL = try Self.nonEmpty(cli.sparkleFeedURL, flag: "--sparkle-feed-url")
-    if let sign = cli.sign { options.sign = sign }
+    if let local = try Self.nonEmpty(cli.localDevIdentity, flag: "--local-dev-identity") {
+      guard cli.sign == nil else {
+        throw .invalidConfiguration("Choose one of --local-dev-identity and --sign")
+      }
+      options.sign = .localDevelopment(local)
+    } else if let sign = cli.sign {
+      options.sign = sign
+    }
     options.entitlementsPath = try Self.nonEmpty(cli.entitlementsPath, flag: "--entitlements")
     options.notarizeProfile = try Self.nonEmpty(cli.notarizeProfile, flag: "--notarize-profile")
+    options.keychainPath = try Self.nonEmpty(cli.keychainPath, flag: "--keychain")
+    options.notarizeKey = try Self.nonEmpty(cli.notarizeKey, flag: "--notarize-key")
+    options.notarizeKeyID = try Self.nonEmpty(cli.notarizeKeyID, flag: "--notarize-key-id")
+    options.notarizeIssuer = try Self.nonEmpty(cli.notarizeIssuer, flag: "--notarize-issuer")
     options.verify = cli.verify
     options.dryRun = cli.dryRun
   }
@@ -302,7 +331,8 @@ extension PackageCLIOptions: CLIOptionGroup {
       "--traits", "--bundle-id", "--display-name", "--version", "--build", "--icon",
       "--info-plist", "--asset-catalog", "--mas-profile", "--installer-sign",
       "--timestamp-url", "--sparkle-feed-url", "--sign", "--entitlements",
-      "--notarize-profile",
+      "--notarize-profile", "--notarize-key", "--notarize-key-id", "--notarize-issuer",
+      "--keychain", "--local-dev-identity",
     ],
     flags: [
       "--universal", "--static-swift-stdlib", "--no-static-swift-stdlib", "--gui-subsystem",

@@ -109,17 +109,26 @@ extension SerenaPerfTests {
 
   @Test("AllocationGate.measure clamps iterations >= 1 and detects >= 256 KiB allocations")
   func largeAllocationDetectionAndIterationClamp() {
+    // Net heap counters span the process. Retain distinct buffers so an unrelated release
+    // on another thread cannot mask the only allocation in the clamped iteration.
+    let bufferCount = 16
     var retained: [[UInt64]] = []
-    retained.reserveCapacity(8)
+    retained.reserveCapacity(bufferCount)
     var calls = 0
 
     let delta = AllocationGate.measure(warmup: 0, iterations: 0) {
       calls += 1
-      retained.append([UInt64](repeating: 1, count: 65_536))
+      for index in 0..<bufferCount {
+        retained.append([UInt64](repeating: UInt64(index), count: 32_768))
+      }
     }
 
     withExtendedLifetime(retained) {}
     #expect(calls == 1)
+    #expect(retained.count == bufferCount)
+    if delta.hasCumulativeCounter {
+      #expect(delta.cumulativeAllocations >= bufferCount)
+    }
     #expect(!delta.isZeroNetAllocation)
     #if !os(Windows)
       #expect(delta.hasAnyAllocatorCounter)
@@ -304,12 +313,12 @@ extension SerenaPerfTests {
   @Test("BenchCLIOptions parses defaults, flags, help, and log levels")
   func cliOptionsParsing() throws {
     let defaults = try BenchCLIOptions.parse([])
-    #expect(defaults.samples == nil)
+    #expect(defaults.workload.samples == nil)
     #expect(defaults.effectiveSamples == BenchCLIOptions.defaultSamples)
     #expect(defaults.effectiveGPUProfileFrames == BenchCLIOptions.defaultGPUProfileFrames)
-    #expect(defaults.warmup == nil)
-    #expect(defaults.filter == nil)
-    #expect(!defaults.json)
+    #expect(defaults.workload.warmup == nil)
+    #expect(defaults.workload.filter == nil)
+    #expect(!defaults.workload.json)
     #expect(!defaults.checkAlloc)
     #expect(!defaults.gpuProfile)
     #expect(defaults.logLevel == nil)
@@ -327,20 +336,20 @@ extension SerenaPerfTests {
       "--samples=3", "--warmup=1", "--filter", "spring", "--json", "--check-alloc",
       "--log-level", "debug",
     ])
-    #expect(combined.samples == 3)
+    #expect(combined.workload.samples == 3)
     #expect(combined.effectiveSamples == 3)
-    #expect(combined.warmup == 1)
-    #expect(combined.filter == "spring")
-    #expect(combined.json)
+    #expect(combined.workload.warmup == 1)
+    #expect(combined.workload.filter == "spring")
+    #expect(combined.workload.json)
     #expect(combined.checkAlloc)
     #expect(combined.logLevel == SerenaLogging.parseLogLevel("debug"))
 
     let eqOptions = try BenchCLIOptions.parse([
       "--samples", "5", "--warmup", "0", "--filter=layout", "--log-level=WARN",
     ])
-    #expect(eqOptions.samples == 5)
-    #expect(eqOptions.warmup == 0)
-    #expect(eqOptions.filter == "layout")
+    #expect(eqOptions.workload.samples == 5)
+    #expect(eqOptions.workload.warmup == 0)
+    #expect(eqOptions.workload.filter == "layout")
     #expect(eqOptions.logLevel == SerenaLogging.parseLogLevel("warning"))
 
     let critical = try BenchCLIOptions.parse(["--log-level", "critical"])

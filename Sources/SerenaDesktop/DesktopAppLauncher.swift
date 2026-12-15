@@ -207,13 +207,16 @@ package struct DesktopLoopHooks: Sendable {
   package var traceLaunch: String?
   package var traceHz: Double?
   package var applyEnvironment: (@Sendable (inout EnvironmentValues) -> Void)?
-  /// Internal startup only. The native thread waits for completion and is not pumping events.
+  /// Per-window SDK setup, including dynamically opened scenes. Input stays quarantined
+  /// until this callback and the first frame have finished.
+  package var onWindowBootstrap: (@AppActor @Sendable (DesktopWindowHandle) async throws -> Void)?
+  /// Runs while Thread 0 pumps events and before workers receive their first batch.
   package var onBeforeEventLoopStart:
     (@Sendable ([DesktopWindowHandle], DesktopAppController) async throws -> Void)?
   package var onPrimaryHostReady:
     (@AppActor @Sendable (SerenaAppHost<AnyView>, DesktopAppController) async throws -> Void)?
-  /// Shut down services after cancellation, before joining ready callbacks. Neither hook may
-  /// depend on OS Thread 0 or on a callback that is waiting for service shutdown.
+  /// Shut down services after cancellation, before joining ready callbacks. Do not wait for
+  /// a callback that is itself waiting for service shutdown.
   package var onAfterEventLoopExit: (@Sendable () async -> Void)?
 
   package init(
@@ -226,6 +229,7 @@ package struct DesktopLoopHooks: Sendable {
     traceLaunch: String? = nil,
     traceHz: Double? = nil,
     applyEnvironment: (@Sendable (inout EnvironmentValues) -> Void)? = nil,
+    onWindowBootstrap: (@AppActor @Sendable (DesktopWindowHandle) async throws -> Void)? = nil,
     onBeforeEventLoopStart: (
       @Sendable ([DesktopWindowHandle], DesktopAppController) async throws -> Void
     )? = nil,
@@ -243,6 +247,7 @@ package struct DesktopLoopHooks: Sendable {
     self.traceLaunch = traceLaunch
     self.traceHz = traceHz
     self.applyEnvironment = applyEnvironment
+    self.onWindowBootstrap = onWindowBootstrap
     self.onBeforeEventLoopStart = onBeforeEventLoopStart
     self.onPrimaryHostReady = onPrimaryHostReady
     self.onAfterEventLoopExit = onAfterEventLoopExit
@@ -281,9 +286,9 @@ package struct DesktopWindowHandle: Sendable {
 /// Synchronous OS Thread-0 launcher powering `App.main()` with zero server or CLI dependencies.
 public enum DesktopAppLauncher {
   /// Launches the application produced by `makeApp` synchronously on OS Thread 0.
-  /// Neither `makeApp` nor scene construction may wait for the main actor or native events.
+  /// The Cocoa pump can service main-actor work while the app factory suspends.
   @available(*, noasync, message: "Launch from synchronous main on OS Thread 0.")
-  public static func launch<A: App>(makeApp: @escaping @AppActor () -> A) throws {
+  public static func launch<A: App>(makeApp: @escaping @AppActor () async throws -> A) throws {
     try validateLaunchContext(nativeWindow: true)
     _ = try run(makeApp: makeApp)
   }
@@ -299,7 +304,7 @@ public enum DesktopAppLauncher {
   /// evaluating `makeApp` and `App.body` strictly on `@AppActor` and rendering on `@RenderActor`.
   @discardableResult
   package static func run<A: App>(
-    makeApp: @escaping @AppActor () -> A,
+    makeApp: @escaping @AppActor () async throws -> A,
     options: DesktopLaunchOptions = DesktopLaunchOptions(),
     hooks: DesktopLoopHooks = DesktopLoopHooks(),
     controller: DesktopAppController = DesktopAppController(),
@@ -334,6 +339,23 @@ public enum DesktopAppLauncher {
     onWindowsReady: (@Sendable ([DesktopWindowHandle]) async throws -> Void)? = nil,
     makeRoot: @escaping @AppActor () -> Root
   ) throws -> DesktopWindowStats {
+    return try run(
+      catalog: singleWindowCatalog(
+        id: id, title: title, width: width, height: height, hooks: hooks, makeRoot: makeRoot
+      ),
+      options: options,
+      hooks: hooks,
+      controller: controller,
+      windowFactory: windowFactory,
+      accessKitDriverFactory: accessKitDriverFactory,
+      onWindowsReady: onWindowsReady
+    )
+  }
+
+  package static func singleWindowCatalog<Root: View>(
+    id: String, title: String, width: Int, height: Int, hooks: DesktopLoopHooks,
+    makeRoot: @escaping @AppActor () -> Root
+  ) -> SceneCatalog {
     let descriptor = WindowSceneDescriptor(
       id: id,
       title: hooks.initialTitle ?? title,
@@ -345,15 +367,7 @@ public enum DesktopAppLauncher {
       makeRoot: { AnyView(makeRoot()) },
       applyEnvironment: { _ in }
     )
-    return try run(
-      catalog: SceneCatalog(windows: [descriptor]),
-      options: options,
-      hooks: hooks,
-      controller: controller,
-      windowFactory: windowFactory,
-      accessKitDriverFactory: accessKitDriverFactory,
-      onWindowsReady: onWindowsReady
-    )
+    return SceneCatalog(windows: [descriptor])
   }
 
   /// Runs exactly the scene graph used to populate the tooling registry.

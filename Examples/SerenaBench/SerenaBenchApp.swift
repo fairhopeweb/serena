@@ -1,5 +1,6 @@
 import ArgumentParser
 import Logging
+import SerenaComparison
 import SerenaCore
 import SerenaPerf
 
@@ -15,6 +16,10 @@ struct SerenaBenchApp: AsyncParsableCommand {
 
   mutating func run() async throws {
     SerenaLogging.bootstrapStandardError(defaultLevel: options.logLevel)
+    if options.compare {
+      try await options.workload.runComparison()
+      return
+    }
     let activeOptions = options
     let exitCode = await SerenaLogging.withComponent("bench") { _ in
       await Self.execute(options: activeOptions)
@@ -32,11 +37,11 @@ struct SerenaBenchApp: AsyncParsableCommand {
     let allocationAudit = SerenaBenchmarks.steadyFrameAllocationAudit()
     let results = await SerenaBenchmarks.runAll(
       samples: options.effectiveSamples,
-      warmup: options.warmup,
-      filter: options.filter
+      warmup: options.workload.warmup,
+      filter: options.workload.filter
     )
 
-    if options.json {
+    if options.workload.json {
       print(BenchmarkRunner.formatJSON(results, allocationAudit: allocationAudit))
     } else {
       Self.printTextReport(results: results, allocationAudit: allocationAudit)
@@ -52,10 +57,10 @@ struct SerenaBenchApp: AsyncParsableCommand {
   private static func runGPUProfileMode(options: BenchCLIOptions) async -> ExitCode {
     let report = await SerenaBenchmarks.runGPUProfile(
       frames: options.effectiveGPUProfileFrames,
-      warmup: options.warmup,
-      filter: options.filter
+      warmup: options.workload.warmup,
+      filter: options.workload.filter
     )
-    if options.json {
+    if options.workload.json {
       print(BenchmarkRunner.formatGPUProfileJSON(report))
     } else {
       print("Serena GPU Backend Profile")

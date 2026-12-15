@@ -257,130 +257,59 @@ extension SerenaAppRunner {
       }
       let context = ToolingLaunchContext(args: args, isLiveWindowMode: isLiveWindowMode)
       let scopedLogger = Self.resolveRunnerLogger(explicit: logger, logLevel: args.logLevel)
-      let prepared = try MainThreadAwaiter.waitThrowing {
+      let prepare: @Sendable () async throws -> PreparedToolingApp<A> = {
         try await withLogger(scopedLogger) { _ in
           try await Self.prepareToolingAppOnAppActor(appType, options: extra, context: context)
         }
       }
-      // Scene factories need not capture the app. Keep it alive through teardown and summary.
-      defer { withExtendedLifetime(prepared.instance) {} }
-      let result = try Self.runPreparedToolingApp(
-        prepared,
-        appType: appType,
-        args: args,
-        scopedLogger: scopedLogger,
-        windowFactory: windowFactory,
-        controller: controller,
-        onReady: onReady,
-        onInspectorReady: onInspectorReady
-      )
-      let summary: String?
-      if terminal && result.standardOutput.isEmpty {
-        summary = MainThreadAwaiter.wait {
-          await prepared.instance.formatSummary(for: result)
-        }
-      } else {
-        summary = nil
+      if args.listScenes {
+        let prepared = try MainThreadAwaiter.waitThrowing(prepare)
+        let registry = SceneRegistry()
+        registry.register(prepared.scenes.map(\.descriptor))
+        let result = AppRunResult(exitCode: 0, standardOutput: registry.listJSON())
+        return ToolingLaunchOutcome(result: result, summary: nil)
       }
-      return ToolingLaunchOutcome(result: result, summary: summary)
+      return try DesktopAppLauncher.run(controller: controller, windowFactory: windowFactory) {
+        try await Self.planToolingLaunch(
+          prepare(), args: args, logger: scopedLogger, controller: controller,
+          onReady: onReady, onInspectorReady: onInspectorReady, terminal: terminal)
+      }
     }
   }
 
-  private static func runPreparedToolingApp<A: ToolingApp>(
+  private static func planToolingLaunch<A: ToolingApp>(
     _ prepared: PreparedToolingApp<A>,
-    appType: A.Type,
     args: CLIArgs,
-    scopedLogger: Logger,
-    windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)?,
+    logger: Logger,
     controller: DesktopAppController,
     onReady: LiveReadyCallback?,
-    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?
-  ) throws -> AppRunResult {
+    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?,
+    terminal: Bool
+  ) throws -> DesktopLaunchPlan<ToolingLaunchOutcome> {
     let canUseFullCatalog =
       args.scene == nil && !prepared.catalog.windows.isEmpty
       && !prepared.catalog.namedScenes.contains(where: { $0.name.isEmpty || $0.name == "default" })
     let daemonFallback =
       (canUseFullCatalog && prepared.scenes.isEmpty)
       ? AppSceneCatalog.liveDaemonFallbackEntry(from: prepared.catalog) : nil
-    switch try Self.prepareLaunch(
-      scenes: prepared.scenes,
-      args: args,
-      executableName: appType.executableName,
-      description: appType.abstract,
-      emptySceneFallback: daemonFallback
-    ) {
-    case .immediate(let result):
-      return result
-    case .ready(let plan):
-      if !canUseFullCatalog {
-        let stats = try Self.runLiveSingleWindowSync(
-          plan: plan, executableName: appType.executableName,
-          knobs: prepared.knobs, logger: scopedLogger, windowFactory: windowFactory,
-          controller: controller, onReady: onReady, onInspectorReady: onInspectorReady
-        )
-        return Self.makeLiveWindowResult(plan: plan, liveStats: stats)
-      }
-      return try Self.runFullCatalogLiveWindow(
-        prepared: prepared,
-        plan: plan,
-        scopedLogger: scopedLogger,
-        windowFactory: windowFactory,
-        controller: controller,
-        onReady: onReady,
-        onInspectorReady: onInspectorReady
+    guard
+      case .ready(let plan) = try Self.prepareLaunch(
+        scenes: prepared.scenes, args: args, executableName: A.executableName,
+        description: A.abstract, emptySceneFallback: daemonFallback
       )
+    else {
+      throw AppRunnerError.noScenesRegistered
     }
-  }
-
-  private static func runFullCatalogLiveWindow<A: ToolingApp>(
-    prepared: PreparedToolingApp<A>,
-    plan: PreparedLaunch<AnyView>,
-    scopedLogger: Logger,
-    windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)?,
-    controller: DesktopAppController,
-    onReady: LiveReadyCallback?,
-    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?
-  ) throws -> AppRunResult {
-    let services = LiveToolingServicesBox()
-    let pinEnv: (@Sendable (inout EnvironmentValues) -> Void)?
-    if let pinned = plan.pinThemeOverride {
-      pinEnv = { @Sendable env in
-        env.theme = pinned
-        env.colorScheme = pinned.colorScheme
-      }
-    } else {
-      pinEnv = nil
+    return Self.makeDesktopLaunchPlan(
+      plan: plan, catalog: canUseFullCatalog ? prepared.catalog : nil,
+      executableName: A.executableName, knobs: prepared.knobs, logger: logger,
+      controller: controller, onReady: onReady, onInspectorReady: onInspectorReady
+    ) { [instance = prepared.instance] stats in
+      defer { withExtendedLifetime(instance) {} }
+      let result = Self.makeLiveWindowResult(plan: plan, liveStats: stats)
+      let summary = terminal ? await instance.formatSummary(for: result) : nil
+      return ToolingLaunchOutcome(result: result, summary: summary)
     }
-    let hooks = Self.makeDesktopLoopHooks(
-      plan: plan,
-      title: plan.args.title,
-      initialTheme: plan.pinThemeOverride,
-      applyEnvironment: pinEnv,
-      services: services,
-      knobs: prepared.knobs,
-      logger: scopedLogger,
-      hasInspectorCallback: onInspectorReady != nil
-    )
-    let onWindowsReady: (@Sendable ([DesktopWindowHandle]) async throws -> Void)? =
-      (onInspectorReady != nil || onReady != nil)
-      ? { @Sendable handles in
-        if let onInspectorReady {
-          try await services.invokeInspectorReady(onInspectorReady)
-        }
-        if let onReady {
-          try await onReady(controller, handles)
-        }
-      }
-      : nil
-    let liveStats = try DesktopAppLauncher.run(
-      catalog: prepared.catalog,
-      options: DesktopLaunchOptions(),
-      hooks: hooks,
-      controller: controller,
-      windowFactory: windowFactory,
-      onWindowsReady: onWindowsReady
-    )
-    return Self.makeLiveWindowResult(plan: plan, liveStats: liveStats)
   }
 
   @AppActor

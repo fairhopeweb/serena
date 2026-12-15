@@ -15,6 +15,8 @@ internal enum MacOSDynamicDependencyAudit {
     internal let required: [String]
     internal let weak: [String]
     internal let rpaths: [String]
+    internal let macOSSDK: String?
+    internal let macOSMinimum: String?
   }
 
   private typealias RpathOrigin = (raw: String, dir: [String]?, abs: String)
@@ -45,13 +47,19 @@ internal enum MacOSDynamicDependencyAudit {
     var slices: [Slice] = []
     var cur: (cpu: String, file: String, req: [String], weak: [String], rpaths: [String])?
     var mode = 0
+    var macOSSDK: String?
+    var minimum: String?
     func flush() {
       guard let c = cur else { return }
       let weakOnly = c.weak.filter { !c.req.contains($0) }
       slices.append(
-        Slice(cputype: c.cpu, filetype: c.file, required: c.req, weak: weakOnly, rpaths: c.rpaths)
+        Slice(
+          cputype: c.cpu, filetype: c.file, required: c.req, weak: weakOnly, rpaths: c.rpaths,
+          macOSSDK: macOSSDK, macOSMinimum: minimum)
       )
       cur = nil
+      macOSSDK = nil
+      minimum = nil
     }
     for raw in output.split(separator: "\n", omittingEmptySubsequences: false) {
       let line = String(raw).trimmingASCIIWhitespace()
@@ -62,6 +70,15 @@ internal enum MacOSDynamicDependencyAudit {
           (cur, mode) = ((String(cols[1]), String(cols[4]), [], [], []), 0)
         }
       } else if line.hasPrefix("Load command ") {
+        mode = 0
+      } else if line == "cmd LC_BUILD_VERSION" {
+        mode = 4
+      } else if mode == 4, line == "platform MACOS" || line == "platform 1" {
+        mode = 5
+      } else if mode == 5, line.hasPrefix("minos ") {
+        minimum = String(line.dropFirst(6)).trimmingASCIIWhitespace()
+      } else if mode == 5, line.hasPrefix("sdk ") {
+        macOSSDK = String(line.dropFirst(4)).trimmingASCIIWhitespace()
         mode = 0
       } else if line.hasPrefix("cmd ") {
         mode =
@@ -84,9 +101,37 @@ internal enum MacOSDynamicDependencyAudit {
     return slices
   }
 
-  /// Audits `binaryPath` (required `EXECUTE` Mach-O) and its packaged `DYLIB` dependency graph.
+  /// Each executable launches in its own dyld context. Even a shared library visited by
+  /// the main app must be checked afresh with each helper's executable path and run paths.
   internal static func verify(
-    binaryPath: String, appBundlePath: String?, extraLibraries: [String] = []
+    binaryPath: String, appBundlePath: String?, extraLibraries: [String] = [],
+    extraExecutables: [String] = [], expectedSDK: String? = nil
+  ) async throws(PackageError) -> DynamicDependencyAuditReport {
+    var system: [String] = []
+    var bundled: [String] = []
+    var external: [String] = []
+    var covered: Set<String> = []
+    var cache: [String: [Slice]] = [:]
+    for path in extraExecutables + [binaryPath] {
+      let main = path == binaryPath
+      let report = try await verifyGraph(
+        binaryPath: path, appBundlePath: appBundlePath,
+        extraLibraries: main ? extraLibraries : [], expectedSDK: main ? expectedSDK : nil,
+        covered: &covered, cache: &cache)
+      for dep in report.systemDependencies where !system.contains(dep) { system.append(dep) }
+      for dep in report.bundleRelativeDependencies where !bundled.contains(dep) {
+        bundled.append(dep)
+      }
+      external += report.externalDependencies.map { main ? $0 : "\(path): \($0)" }
+    }
+    return DynamicDependencyAuditReport(
+      systemDependencies: system, bundleRelativeDependencies: bundled,
+      externalDependencies: external)
+  }
+
+  private static func verifyGraph(
+    binaryPath: String, appBundlePath: String?, extraLibraries: [String], expectedSDK: String?,
+    covered: inout Set<String>, cache: inout [String: [Slice]]
   ) async throws(PackageError) -> DynamicDependencyAuditReport {
     let root = appBundlePath.map(Self.canonical)
     let (binPath, execDir): (String, [String]?)
@@ -100,13 +145,21 @@ internal enum MacOSDynamicDependencyAudit {
       (binPath, execDir) = (Self.canonical(binaryPath), nil)
     }
     let execAbs = PackageFileSystem.parentDirectory(of: binPath)
-    var cache: [String: [Slice]] = [:]
     let rootSlices = try await Self.loadSlices(at: binPath, cache: &cache)
     guard !rootSlices.isEmpty, rootSlices.allSatisfy({ $0.filetype == "EXECUTE" }) else {
       throw .verificationFailed(reason: "Staged binary '\(binaryPath)' is not a Mach-O executable")
     }
     guard Set(rootSlices.map(\.cputype)).count == rootSlices.count else {
       throw .verificationFailed(reason: "Ambiguous duplicate CPU slices in '\(binaryPath)'")
+    }
+
+    if let expectedSDK {
+      for slice in rootSlices where slice.macOSSDK != expectedSDK {
+        throw .verificationFailed(
+          reason: "\(binaryPath) (\(slice.cputype)) LC_BUILD_VERSION sdk "
+            + "\(slice.macOSSDK ?? "missing") differs from active macOS SDK \(expectedSDK). "
+            + "Relink the executable with the active SDK and -platform_version macos.")
+      }
     }
 
     var queue: [QueueEntry] = rootSlices.map { (binPath, execDir, $0.cputype, []) }
@@ -116,10 +169,13 @@ internal enum MacOSDynamicDependencyAudit {
       &queue, visited: &visited, root: root, execDir: execDir, execAbs: execAbs,
       cache: &cache, sys: &sys, bun: &bun, vio: &vio
     )
+    // Check unreferenced libraries in the main context only after all executable graphs.
+    // Helper-private libraries may depend on the helper's own @executable_path.
+    covered.formUnion(visited)
     if let root, !extraLibraries.isEmpty {
       try await Self.enqueueExtras(
         extraLibraries, rawBundle: appBundlePath, root: root, rootSlices: rootSlices,
-        execDir: execDir, execAbs: execAbs, cache: &cache, queue: &queue, visited: &visited,
+        execDir: execDir, execAbs: execAbs, cache: &cache, queue: &queue, visited: &covered,
         vio: &vio
       )
       try await Self.drain(

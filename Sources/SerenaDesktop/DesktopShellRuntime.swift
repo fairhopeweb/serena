@@ -21,16 +21,18 @@ internal final class DesktopShellServicesRuntime: Sendable {
   let appMetadata: AppMetadata
   let appStorageProvider: any AppStorageProvider
   let commandMenus: [CommandMenu]
-  private let openURLBridge = MacOpenURLBridge()
+  private let openURLBridge: MacOpenURLBridge
   private let openURLState = Mutex(OpenURLState())
 
   init(
     commandMenus: [CommandMenu],
     useLiveOSDrivers: Bool,
+    openURLBridge: MacOpenURLBridge = MacOpenURLBridge(),
     explicitMetadata: AppMetadata? = nil,
     explicitStorageProvider: (any AppStorageProvider)? = nil
   ) {
     self.useLiveOSDrivers = useLiveOSDrivers
+    self.openURLBridge = openURLBridge
     self.commandMenus = commandMenus
     let resolvedMetadata = AppMetadata.resolveDefault(explicit: explicitMetadata)
     self.appMetadata = resolvedMetadata
@@ -102,7 +104,7 @@ internal final class DesktopShellServicesRuntime: Sendable {
   ) {
     enqueueIncomingOpenURLs(launchURLs)
     guard useLiveOSDrivers else { return }
-    _ = openURLBridge.install(wake: wake)
+    if !openURLBridge.isInstalled { openURLBridge.install(wake: wake) }
     guard !appMetadata.urlSchemes.isEmpty else { return }
     let server = SingleInstanceHandoff.startServer(
       identifier: appMetadata.identifier,

@@ -1,5 +1,6 @@
 import SerenaCore
 import SerenaHostSPI
+import SerenaLayout
 import SerenaRuntime
 import SerenaUI
 import Synchronization
@@ -64,7 +65,10 @@ private final class LifecycleWebViewDriver: WebViewDriver {
   }
 
   func destroySurface(_: EmbeddedSurfaceHandle) { state.withLock { $0.destroyed += 1 } }
-  func updatePlacement(_: NativeSurfacePlacement, for _: EmbeddedSurfaceHandle) {}
+  let placements = Mutex<[NativeSurfacePlacement]>([])
+  func updatePlacement(_ placement: NativeSurfacePlacement, for _: EmbeddedSurfaceHandle) {
+    placements.withLock { $0.append(placement) }
+  }
   func goBack(in _: EmbeddedSurfaceHandle) {}
   func goForward(in _: EmbeddedSurfaceHandle) {}
   func reload(in _: EmbeddedSurfaceHandle) {}
@@ -259,11 +263,19 @@ struct WebViewLifecycleTests {
     #expect(driver.loaded.isEmpty)
     #expect(surface.resource == nil)
     #expect(reconciler.activeSurfaceCount == 1)
+    let rect = LayoutRect(x: 0, y: 0, width: 320, height: 400)
+    let placement = NativeSurfacePlacement(id: surface.id, rect: rect, clipRect: rect)
+    reconciler.reconcile([placement])
+    #expect(driver.placements.withLock { $0.isEmpty })
     let complete = try #require(driver.compiler.withLock { $0 })
     if outcome == "retire" { surface.retire(from: reconciler) }
     if outcome == "windowClosed" { reconciler.destroyAll() }
     complete(outcome != "fail")
     complete(true)
+    reconciler.drainPendingCommands()
+    reconciler.reconcile([placement])
+    let applied = driver.placements.withLock { $0 }
+    #expect(applied == (outcome == "succeed" ? [placement] : []))
     if outcome == "succeed" {
       #expect(driver.loaded == [.url("second")])
       #expect(reconciler.activeSurfaceCount == 1)

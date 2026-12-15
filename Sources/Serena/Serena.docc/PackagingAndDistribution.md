@@ -76,7 +76,7 @@ swift package --allow-writing-to-package-directory serena \
   --product HelloSerena --format app \
   --bundle-id com.acme.helloserena --icon Assets/icon.svg
 
-# macOS universal, Developer ID signed, notarized .dmg (staples .app before DMG creation)
+# macOS universal, Developer ID signed, notarized .dmg
 swift package --disable-sandbox serena \
   --product HelloSerena --format dmg \
   --bundle-id com.acme.helloserena --display-name "Hello Serena" \
@@ -109,9 +109,99 @@ Use `--allow-writing-to-package-directory` for sandboxed packaging (`.app`, `.ta
 | Platform | `PackageFormat` values | Highlights |
 | --- | --- | --- |
 | Cross-platform | `single-binary` | Stripped native executable suited for CLI utilities and Homebrew formulae |
-| macOS | `app` (default), `dmg`, `pkg` | Full `Info.plist` schema + `--info-plist` merge, optional `.xcassets` `Assets.car`, pure-Swift Retina `.icns`, dual-arch `lipo` verification on main binary and embedded dylibs, inside-out `codesign`, pre-DMG `.app` stapling, styled `.dmg`, and signed `.pkg` / Mac App Store sandbox signing |
+| macOS | `app` (default), `dmg`, `pkg` | Full `Info.plist` schema + `--info-plist` merge, optional `.xcassets` `Assets.car`, pure-Swift Retina `.icns`, dual-arch `lipo` verification on main binary and embedded dylibs, inside-out `codesign`, app and image stapling, styled `.dmg`, and signed `.pkg` / Mac App Store sandbox signing |
 | Linux | `tarball` (default), `appimage`, `deb`, `rpm`, `flatpak` | Swift `.deb` encoder, RPM via `rpmbuild -bb`, Flatpak manifest + AppStream `.metainfo.xml`, full `hicolor` icon pyramid (`16..512` PNG + `scalable/*.svg`), FreeDesktop `.desktop` with `StartupWMClass`, and `--static-swift-stdlib` or bundled Swift runtime `.so` libraries |
 | Windows | `portable-win` (default), `msix`, `installer-win` | Architecture-aware naming (`x86_64` and `arm64`), pure-Swift multi-size `.ico` encoder + `.rc` `VERSIONINFO` / `llvm-rc` / `rc.exe` compilation, `PerMonitorV2` HiDPI + UTF-8 manifest, `--gui-subsystem`, RFC 3161 SHA-256 timestamped `signtool.exe` (`/tr /td SHA256`), MSIX `AppxManifest.xml` + `makeappx.exe`, and Inno Setup / NSIS installer generation |
+
+### Native frameworks, helpers and update feeds
+
+A macOS app can stage dynamic frameworks, separately signed helpers and arbitrary
+resource folders. These entries belong at the top level of `serena.json`.
+
+```json
+{
+  "assetCatalog": "AppIcon.icon",
+  "embeddedFrameworks": ["Vendor/Sparkle.framework"],
+  "helperBinaries": [
+    {"source":"Tools/runner","destination":"runner/bin/runner","entitlements":"Runner.plist"},
+    {"source":"Tools/node","destination":"runner/bin/node",
+     "preserveUpstreamSignature":{"expectedTeamID":"HX7739G8FX"}}
+  ],
+  "stagedResources": [{"source":"Assets/doc-renderer","destination":"doc-renderer"}],
+  "sparkle": {
+    "feedURL": "https://example.org/releases/appcast.xml",
+    "publicEDKey": "YOUR_ED25519_PUBLIC_KEY",
+    "enableAutomaticChecks": true,
+    "automaticallyUpdate": false
+  },
+  "infoPlistEntries": {"NSAppTransportSecurity":{"NSAllowsLocalNetworking":true}},
+  "dmgLayout": {
+    "backgroundImage":"Assets/Install.png",
+    "windowBounds":[120,120,600,360], "iconSize":96,
+    "applicationPosition":[160,180], "applicationsPosition":[440,180]
+  }
+}
+```
+
+Frameworks go under `Contents/Frameworks`. Helper and resource destinations are relative
+to `Contents/Resources`. Use the selected dynamic framework slice from an XCFramework.
+A statically linked library needs no entry. The packager links the app's framework
+search path, audits load commands per architecture and verifies each preserved helper's
+signature and team. The Finder layout is generated directly on the staged volume.
+
+Keep credentials outside every copied tree. For local builds, pass
+`--local-dev-identity "Name of installed identity"` and optionally `--keychain /path/to/keychain`.
+For distribution, pass `--sign` with your Developer ID identity. Choose either
+`--notarize-profile` or all three of `--notarize-key /path/to/AuthKey.p8`,
+`--notarize-key-id` and `--notarize-issuer`. A disk image goes to the notary service
+once. The packager staples, validates and assesses both the output image and the
+standalone app. Check the notary log included in a rejection before resubmitting.
+On macOS SDK 27 or later, a prebuilt `--binary` must carry the active SDK version
+in every slice. Omit `--binary` to let the packager link a SwiftPM product.
+
+### A Sparkle adapter in the application
+
+Keep the update controller in your application target. Supply a feed token at
+runtime if the feed needs one. Both resources and property lists are readable by
+anyone with a copy of the application.
+
+```swift
+import Serena
+import Sparkle
+
+@MainActor
+final class AppUpdates {
+  static let shared = AppUpdates()
+  private var controller: SPUStandardUpdaterController?
+
+  func start(bypass: String?) {
+    guard controller == nil else { return }
+    let updater = SPUStandardUpdaterController(
+      startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
+    if let bypass, !bypass.isEmpty {
+      updater.updater.httpHeaders = ["x-vercel-protection-bypass": bypass]
+    }
+    controller = updater
+    updater.startUpdater()
+  }
+
+  func check() { controller?.checkForUpdates(nil) }
+}
+
+@AppActor
+func startUpdates(bypass: String?) async throws {
+  try await MainThreadBridge.runAsync {
+    AppUpdates.shared.start(bypass: bypass)
+  }
+}
+```
+
+Call `startUpdates` from a live macOS session when updates are enabled.
+A menu action can enqueue `MainThreadBridge.run { AppUpdates.shared.check() }`.
+The bridge returns `false` for a synchronous request outside a session, and
+`runAsync` throws `inactive`. Accepted async work must finish before the session
+returns. A native synchronous launcher on Linux or Windows supports `run` and
+rejects suspended main-actor SDK work with `unsupportedPlatform`.
 
 ### Linux packaging tools
 

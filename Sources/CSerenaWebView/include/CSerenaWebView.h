@@ -9,6 +9,8 @@ typedef struct SerenaNativeWeb SerenaNativeWeb;
 typedef struct {
   uintptr_t token;
   void (*release)(uintptr_t token);
+  /// WebView2 arms the next main-frame decision on its STA. NULL revokes an unmatched load.
+  void (*prepare_html)(uintptr_t token, const char *html);
   bool (*navigation)(uintptr_t token, const char *url, bool is_main_frame);
   void (*changed)(uintptr_t token, const char *url, const char *title, bool loading,
                   bool can_back, bool can_forward, const char *error);

@@ -79,8 +79,8 @@ public protocol ToolingApp: App {
   init(options: ExtraOptions)
 
   /// Constructs the application synchronously on `@AppActor` before resolving scenes.
-  /// OS Thread 0 may be waiting. Do not block on main-actor or native event-loop work here,
-  /// in scene builders, or in `formatSummary`. Start asynchronous work in a view task.
+  /// Cocoa sessions service main-actor work throughout construction and reporting. Scene
+  /// listing runs without a native event loop. Keep construction free of blocking waits.
   static func makeApp(
     options: ExtraOptions,
     context: ToolingLaunchContext

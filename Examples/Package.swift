@@ -105,6 +105,15 @@ let package = Package(
       swiftSettings: strictSettings
     ),
     .testTarget(
+      name: "DiagnosticsTests",
+      dependencies: [
+        .product(name: "Serena", package: "serena"),
+        .product(name: "SerenaPerf", package: "serena"),
+        .product(name: "SerenaTesting", package: "serena"),
+      ],
+      swiftSettings: strictSettings
+    ),
+    .testTarget(
       name: "SerenaConsumerTests",
       dependencies: [.product(name: "Serena", package: "serena")],
       swiftSettings: strictSettings

@@ -101,7 +101,6 @@ internal final class DesktopDaemonRuntime: Sendable {
   }
   let useMacCocoaRunLoop: Bool
   let menuBarExtras: [MenuBarExtraDescriptor]
-  let daemonWakeGate = DaemonWakeGate()
   let trayCenter: SystemTrayCenter
   let shortcutCenter: GlobalShortcutCenter
   let panelQueue: DesktopPanelQueue
@@ -110,10 +109,6 @@ internal final class DesktopDaemonRuntime: Sendable {
   let shellServices: DesktopShellServicesRuntime
   let announcements: AccessibilityAnnouncement.Mailbox?
   private let accessoryApplied = Mutex(false)
-
-  var idleDaemonWakeHandle: any WindowWakeHandle {
-    useMacCocoaRunLoop ? MacCocoaDaemonWakeHandle() : daemonWakeGate
-  }
 
   init(
     catalog: SceneCatalog,
@@ -160,14 +155,6 @@ internal final class DesktopDaemonRuntime: Sendable {
     }
     shortcutCenter.setWakeHandler { activeWakeProxy.wake() }
     options.onShortcutCenterReady?(shortcutCenter)
-  }
-
-  func waitDaemonIdle(timeoutMilliseconds: Int32) {
-    if useMacCocoaRunLoop {
-      _ = DesktopAppRunLoop.waitAppEvents(timeoutMilliseconds: timeoutMilliseconds)
-    } else {
-      daemonWakeGate.wait(timeoutMilliseconds: timeoutMilliseconds)
-    }
   }
 
   func installMenuBarExtras(
@@ -242,70 +229,9 @@ internal final class DesktopDaemonRuntime: Sendable {
 }
 
 extension DesktopWindowLoop {
-  internal static func executeActiveSession(
-    slots: inout [DesktopWindowSlot],
-    surfaceDescriptors: [NativeSurfaceDescriptor?],
-    usedIDs: inout Set<String>,
-    session: SessionState,
-    onWindowsReady: (@Sendable ([DesktopWindowHandle]) async throws -> Void)?,
-    callbackTask: inout Task<Void, Never>?
-  ) -> (any Error)? {
-    do {
-      try Self.bootstrapAllSlots(slots: &slots, surfaceDescriptors: surfaceDescriptors)
-      for index in slots.indices {
-        slots[index].applyPendingShellUpdates()
-      }
-      Self.pruneClosedSlots(slots: &slots, usedIDs: &usedIDs, session: session)
-      let hasCocoa = slots.contains { $0.context.host.videoDriverName == "cocoa" }
-      session.daemon.installMenuBarExtras(
-        activeWakeProxy: session.activeWakeProxy,
-        controller: session.controller,
-        hasCocoaDriver: hasCocoa
-      )
-      if !session.daemon.menuBarExtras.isEmpty && !session.daemon.isDaemonMode,
-        !slots.contains(where: { $0.context.host.windowState.isVisible })
-      {
-        throw DesktopAppError.invalidConfiguration("No system tray item could be installed")
-      }
-      session.activeWakeProxy.setPrimary(
-        slots.first?.context.host.wakeHandle ?? session.daemon.idleDaemonWakeHandle
-      )
-      let registry = session.channelRegistry
-      session.controller.attach(wakeHandle: session.activeWakeProxy) {
-        registry.finishAll()
-      }
-      if !Self.shouldStopGlobal(session: session)
-        && (!slots.isEmpty || session.daemon.isDaemonMode)
-      {
-        if let beforeStart = session.hooks.onBeforeEventLoopStart {
-          let handles = slots.map { $0.context.makeHandle() }
-          let controller = session.controller
-          try MainThreadAwaiter.waitThrowing {
-            try await beforeStart(handles, controller)
-          }
-        }
-        if !Self.shouldStopGlobal(session: session) {
-          Self.startWorkerTasks(slots: &slots, workerErrorBox: session.workerErrorBox)
-          callbackTask = Self.launchReadyCallbackIfNeeded(
-            slots: slots,
-            controller: session.controller,
-            onPrimaryHostReady: session.hooks.onPrimaryHostReady,
-            onWindowsReady: onWindowsReady,
-            callbackErrorBox: session.callbackErrorBox
-          )
-          Self.runMultiWindowPumpLoop(slots: &slots, usedIDs: &usedIDs, session: session)
-        }
-      }
-      return nil
-    } catch {
-      return error
-    }
-  }
-
   /// Drains tray clicks, global shortcuts, deep links, and `PanelController` commands on Thread 0.
   internal static func pumpDaemonSources(
-    slots: inout [DesktopWindowSlot],
-    usedIDs: inout Set<String>,
+    slots: [DesktopWindowSlot],
     session: SessionState
   ) {
     let daemon = session.daemon
@@ -329,48 +255,36 @@ extension DesktopWindowLoop {
         slots[targetIndex].context.appChannel.pushEvents(incomingURLs.map { .openURL($0) })
       }
     }
-    Self.processPendingPanelRequests(slots: &slots, usedIDs: &usedIDs, session: session)
-    if session.openWindowQueue.hasPending {
-      Self.processPendingOpenWindowRequests(slots: &slots, usedIDs: &usedIDs, session: session)
-    }
   }
 
-  internal static func processPendingPanelRequests(
-    slots: inout [DesktopWindowSlot],
-    usedIDs: inout Set<String>,
-    session: SessionState
-  ) {
-    let requests = session.daemon.panelQueue.drain()
-    guard !requests.isEmpty else { return }
-    for request in requests {
-      guard !Self.shouldStopGlobal(session: session) else { return }
-      switch request {
-      case .show(let id):
-        Self.setPanelVisible(true, id: id, slots: &slots, usedIDs: &usedIDs, session: session)
-      case .hide(let id):
-        Self.setPanelVisible(false, id: id, slots: &slots, usedIDs: &usedIDs, session: session)
-      case .toggle(let id):
-        let currentlyVisible = session.daemon.panelQueue.isVisible(id: id)
-        Self.setPanelVisible(
-          !currentlyVisible, id: id, slots: &slots, usedIDs: &usedIDs, session: session
-        )
-      case .setFrame(let id, let frame):
-        if let slot = Self.findPanelSlot(id: id, in: slots) {
-          slot.context.host.setFrame(frame)
-          let ws = slot.context.host.windowState
-          _ = slot.context.shellControls.updateWindowGeometry(ws)
-          if slot.context.usedHardwareSurface && !ws.isSurfacePaused {
-            slot.context.renderChannel.requestResizeAndPresent(
-              width: ws.pixelWidth, height: ws.pixelHeight, clearReconfigureRetry: true
-            )
-          }
-        }
-      case .setInputRegions(let id, let regions):
-        if let slot = Self.findPanelSlot(id: id, in: slots) {
-          slot.context.host.setInputRegions(regions)
+  internal static func processPanelRequest(
+    _ request: PanelControlRequest, slots: [DesktopWindowSlot], session: SessionState
+  ) -> String? {
+    switch request {
+    case .show(let id):
+      return Self.setPanelVisible(true, id: id, slots: slots, session: session)
+    case .hide(let id):
+      return Self.setPanelVisible(false, id: id, slots: slots, session: session)
+    case .toggle(let id):
+      return Self.setPanelVisible(
+        !session.daemon.panelQueue.isVisible(id: id), id: id, slots: slots, session: session)
+    case .setFrame(let id, let frame):
+      if let slot = Self.findPanelSlot(id: id, in: slots) {
+        slot.context.host.setFrame(frame)
+        let ws = slot.context.host.windowState
+        _ = slot.context.shellControls.updateWindowGeometry(ws)
+        if slot.context.usedHardwareSurface && !ws.isSurfacePaused {
+          slot.context.renderChannel.requestResizeAndPresent(
+            width: ws.pixelWidth, height: ws.pixelHeight, clearReconfigureRetry: true
+          )
         }
       }
+    case .setInputRegions(let id, let regions):
+      if let slot = Self.findPanelSlot(id: id, in: slots) {
+        slot.context.host.setInputRegions(regions)
+      }
     }
+    return nil
   }
 
   internal static func shouldStopGlobal(session: SessionState) -> Bool {
@@ -404,13 +318,12 @@ extension DesktopWindowLoop {
     slots.first { $0.context.descriptor.id == id || $0.context.windowID == id }
   }
 
-  private static func setPanelVisible(
+  internal static func setPanelVisible(
     _ visible: Bool,
     id: String,
-    slots: inout [DesktopWindowSlot],
-    usedIDs: inout Set<String>,
+    slots: [DesktopWindowSlot],
     session: SessionState
-  ) {
+  ) -> String? {
     if let existing = Self.findPanelSlot(id: id, in: slots) {
       existing.context.host.setVisible(visible)
       existing.context.updateRenderVisibility(.visibilityChanged(visible))
@@ -420,21 +333,8 @@ extension DesktopWindowLoop {
         existing.context.host.requestRedraw()
         existing.context.renderChannel.requestPresent()
       }
-      return
+      return nil
     }
-    if visible,
-      session.catalogWindows.contains(where: { $0.id == id })
-    {
-      session.openWindowQueue.enqueue(
-        PendingOpenWindowRequest(from: OpenWindowRequest(id: id))
-      )
-      Self.processPendingOpenWindowRequests(slots: &slots, usedIDs: &usedIDs, session: session)
-      if let spawned = Self.findPanelSlot(id: id, in: slots) {
-        spawned.context.host.setVisible(true)
-        spawned.context.updateRenderVisibility(.visibilityChanged(true))
-        spawned.context.refreshAccessibilityWindow()
-        session.daemon.panelQueue.setVisibility(true, for: spawned.context.descriptor.id)
-      }
-    }
+    return visible ? id : nil
   }
 }

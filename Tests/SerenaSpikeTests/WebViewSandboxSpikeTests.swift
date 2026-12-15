@@ -114,6 +114,11 @@
         defer { tab.close() }
         await mount(tab, driver: driver, reconciler: reconciler)
         try await wait(tab) { tab.title == "Settled" }
+        let surface = try #require(driver.lookupSurface(tab.handle))
+        await MainActor.run {
+          reconciler.drainPendingCommands()
+          #expect(surface.uiBox.resources?.containerView?.isHidden == false)
+        }
         #expect(http.count.withLock { $0 > 0 } == !blocked)
         #expect(socket.count.withLock { $0 > 0 } == !blocked)
       }
@@ -270,6 +275,24 @@
       #expect(!unmounted.handle.isValid)
     }
 
+    @Test("A queued hide cannot supersede a pooled tab returning to the same rectangle")
+    func delayedHide() async throws {
+      let driver = MacWebViewDriver()
+      let reconciler = NativeSurfaceReconciler()
+      let tab = WebViewController(content: .html("<title>Pooled</title>"))
+      defer { tab.close() }
+      await mount(tab, driver: driver, reconciler: reconciler)
+      try await wait(tab) { tab.title == "Pooled" }
+      let surface = try #require(driver.lookupSurface(tab.handle))
+      let delayed = surface.delivery(for: .detach)
+      tab.detach()
+      await mount(tab, driver: driver, reconciler: reconciler)
+      await MainActor.run {
+        delayed()
+        #expect(surface.uiBox.resources?.containerView?.isHidden == false)
+      }
+    }
+
     @Test("Four detached tabs preserve their page state and release their handlers on close")
     func pool() async throws {
       let store = WebViewDataStore.ephemeral()
@@ -300,11 +323,23 @@
       }
       for (index, tab) in tabs.enumerated() {
         await mount(tab, driver: driver, reconciler: reconciler)
+        let mounted = try #require(driver.lookupSurface(tab.handle))
+        await MainActor.run {
+          #expect(mounted.uiBox.resources?.containerView?.isHidden == false)
+        }
         #expect(try await tab.evaluateJavaScript("window.marker") == .int(index))
         tab.detach()
       }
       for tab in tabs { tab.close() }
-      for probe in probes { #expect(await probe()) }
+      // Each native teardown is dispatched to the main thread. Let WebKit release the
+      // callback's last autoreleased reference before asserting that every handler is gone.
+      for probe in probes {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !(await probe()), ContinuousClock.now < deadline {
+          try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await probe())
+      }
     }
 
   }

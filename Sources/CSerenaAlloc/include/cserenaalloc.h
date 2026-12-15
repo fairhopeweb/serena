@@ -13,6 +13,16 @@ typedef struct SerenaHeapStats {
   bool has_byte_counter;
 } SerenaHeapStats;
 
+typedef struct SerenaThreadCPUTime {
+  double user_seconds;
+  double system_seconds;
+} SerenaThreadCPUTime;
+
+SerenaThreadCPUTime serena_read_thread_cpu_time(void);
+bool serena_signposts_enabled(void);
+uint64_t serena_signpost_begin(const char *name);
+void serena_signpost_end(uint64_t identifier);
+
 SerenaHeapStats serena_read_heap_stats(void);
 uint64_t serena_read_process_rss_bytes(void);
 uint64_t serena_read_process_phys_footprint_bytes(void);

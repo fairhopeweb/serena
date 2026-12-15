@@ -22,6 +22,39 @@ the backend and `hardware` flag before comparing timings.
 using the same platform, adapter, build mode, and sample count. A passing benchmark applies to
 that workload, not every application frame.
 
+### Comparing two builds
+
+Build both executables with the same settings. Each invocation receives `--json`
+and the same workload options. A custom probe can return a flat object such as
+`{"openMs": 12.3, "rssBytes": 21200000}`. Every run must have the same metrics.
+The built-in report contributes the median time of each matching benchmark.
+
+```sh
+serena-bench --compare --base ./base --head ./head --pairs 12 --samples 7
+serena-cli compare --base ./base --head ./head --pairs 12 --json
+```
+
+The driver runs each pair consecutively, shuffling which binary goes first.
+Use 6 to 127 pairs. A positive shift means the head cost more. The report gives
+the Hodges–Lehmann estimate, a per-metric 90% interval and exact two-sided
+Wilcoxon signed-rank probabilities. A positive shift with a Holm-adjusted
+probability at or below 0.05 fails the command. Plan enough pairs for the number
+of metrics. With six nonzero pairs and five metrics the smallest first adjusted
+probability is 0.15625. Such a run cannot rule out a regression.
+
+### Measuring one operation
+
+Use `PerfSpan.measure("open thread", jsonl: sink) { ... }` from `SerenaPerf`.
+The synchronous sink receives a complete JSON line. On Apple platforms a
+signpost listener can also record the interval. Use public labels without user
+content. With `enabled: false` the label expression stays unevaluated.
+`ProcessMetrics.threadCPUTime()` returns user and system seconds. Sample on
+the same OS thread on both sides of synchronous work.
+
+For a headless interaction, take `session.subtreeEvaluationCount(for: "feed")`
+before and after changing a sibling. A delta of zero means the observed subtree
+did no work. Use a stable unique debug ID across mounts.
+
 ## Live profiling and memory telemetry
 
 Connect to a running ``/SerenaAppTooling/ToolingApp`` as described in <doc:AgentInspectionAndMCP>.

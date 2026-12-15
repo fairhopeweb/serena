@@ -184,8 +184,8 @@ struct PackagingAndManifestTests {
 
   // MARK: - 2. macOS DMG Offline Gatekeeper Order & Arch-Aware Windows Naming
 
-  @Test("macOS DMG dry-run plan notarizes and staples .app strictly BEFORE hdiutil create")
-  func macOSDMGNotarizesAndStaplesAppBeforeHdiutil() async throws {
+  @Test("macOS submits a single DMG then staples both release artifacts")
+  func macOSDMGSubmitsOnceAndStaplesBoth() async throws {
     let options = PackageOptions(
       product: "demo-app",
       format: .dmg,
@@ -209,7 +209,8 @@ struct PackagingAndManifestTests {
         $0.contains("DemoApp.dmg") && $0.contains("notarytool") && $0.contains("staple")
       }
     )
-    #expect(appNotarizeIdx < hdiutilIdx)
+    #expect(appNotarizeIdx == dmgNotarizeIdx)
+    #expect(plan.count(where: { $0.contains("notarytool") }) == 1)
     #expect(hdiutilIdx < dmgNotarizeIdx)
   }
 

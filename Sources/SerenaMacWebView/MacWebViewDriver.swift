@@ -132,7 +132,7 @@
 
     package func perform(_ command: WebViewCommand, in handle: EmbeddedSurfaceHandle) {
       guard let surface = lookupSurface(handle) else { return }
-      MacThread0Trampoline.performOnMainThread { surface.perform(command) }
+      MacThread0Trampoline.performOnMainThread(surface.delivery(for: command))
     }
 
     package func evaluate(

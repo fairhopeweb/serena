@@ -79,24 +79,10 @@ let package = Package(
   traits: [
     .default(enabledTraits: defaultTraits),
     .trait(name: "WebKitPrivateSPI", description: "Use private WebKit configuration on macOS."),
-    .trait(
-      name: "SerenaMetal",
-      description:
-        "Enables the native Apple Metal GPU backend on macOS/iOS without wgpu-native/Naga."
-    ),
-    .trait(
-      name: "BundledWGPU",
-      description: "Statically links prebuilt wgpu-native via SwiftPM SE-0482 binary target."
-    ),
-    .trait(
-      name: "BundledSDL3",
-      description:
-        "Statically links prebuilt lean video-only SDL3 via SwiftPM SE-0482 binary target."
-    ),
-    .trait(
-      name: "BundledAccessKit",
-      description: "Statically links prebuilt accesskit-c via SwiftPM SE-0482 binary target."
-    ),
+    .trait(name: "SerenaMetal", description: "Native Metal rendering on macOS and iOS."),
+    .trait(name: "BundledWGPU", description: "Statically linked wgpu-native binary."),
+    .trait(name: "BundledSDL3", description: "Statically linked video-only SDL3 binary."),
+    .trait(name: "BundledAccessKit", description: "Statically linked accesskit-c binary."),
   ],
   dependencies: [
     .package(url: "https://github.com/apple/swift-nio.git", from: "2.105.0"),
@@ -363,8 +349,8 @@ let package = Package(
       ]
     ),
     module("SerenaPerf", ["CSerenaAlloc", "SerenaCore", argumentParser, logging]),
+    module("SerenaComparison", ["SerenaPerf", argumentParser, subprocess, systemPackage]),
 
-    // MARK: - Umbrella, executables, and plugin
     module("Serena", ["SerenaCore", "SerenaUI", "SerenaDesktop"]),
     .executableTarget(
       name: "serena-metallib",
@@ -374,7 +360,9 @@ let package = Package(
     ),
     .executableTarget(
       name: "serena-cli",
-      dependencies: ["SerenaCLIKit", "SerenaCore", argumentParser, logging],
+      dependencies: [
+        "SerenaCLIKit", "SerenaCore", "SerenaPerf", "SerenaComparison", argumentParser, logging,
+      ],
       path: "Sources/SerenaCLI",
       swiftSettings: coreSwiftSettings
     ),
@@ -397,14 +385,13 @@ let package = Package(
     .executableTarget(
       name: "SerenaBench",
       dependencies: [
-        "SerenaPerf", "SerenaMotion", "SerenaLayout", "SerenaRuntime", "SerenaGPU",
-        "SerenaRender", "SerenaCore", "SerenaUI", argumentParser, logging,
+        "SerenaPerf", "SerenaComparison", "SerenaMotion", "SerenaLayout", "SerenaRuntime",
+        "SerenaGPU", "SerenaRender", "SerenaCore", "SerenaUI", argumentParser, logging,
       ],
       path: "Examples/SerenaBench",
       swiftSettings: coreSwiftSettings
     ),
 
-    // MARK: - Swift Testing suites
     tests("SerenaCoreTests", ["SerenaCore", configuration, logging]),
     tests("SerenaMotionTests", ["SerenaMotion", "SerenaLayout", "SerenaCore"]),
     tests("SerenaLayoutTests", ["SerenaLayout", "SerenaCore"]),
@@ -415,7 +402,10 @@ let package = Package(
     tests("SerenaImageTests", ["SerenaImage", "SerenaRender"]),
     tests(
       "SerenaPerfTests",
-      ["SerenaBench", "SerenaPerf", "SerenaCore", "SerenaRuntime", argumentParser]
+      [
+        "SerenaBench", "SerenaComparison", "SerenaPerf", "SerenaCore", "SerenaRuntime",
+        argumentParser,
+      ]
     ),
     tests(
       "SerenaRuntimeTests",
@@ -505,9 +495,7 @@ let package = Package(
       ]
     ),
     tests(
-      "SerenaMetalTests",
-      ["SerenaMetal", "SerenaGPU", "SerenaRef", "SerenaRender", "SerenaCore"]
-    ),
+      "SerenaMetalTests", ["SerenaMetal", "SerenaGPU", "SerenaRef", "SerenaRender", "SerenaCore"]),
 
     // MARK: - Architecture and endurance probes
     .target(
@@ -543,6 +531,19 @@ if Context.environment["SERENA_ENDURANCE_PROBE"] == "1" {
     .executableTarget(
       name: "serena-endurance", dependencies: ["SerenaEndurance"],
       path: "Tools/Endurance", swiftSettings: coreSwiftSettings
+    )
+  )
+}
+
+if Context.environment["SERENA_LIFECYCLE_PROBE"] == "1" {
+  package.targets.append(
+    .executableTarget(
+      name: "serena-lifecycle",
+      dependencies: [
+        "SerenaDesktop", "SerenaHost", "SerenaCore", "SerenaHostSPI", "SerenaUI",
+        "SerenaRuntime", "SerenaAppTooling", macOS("SerenaMacWindow"),
+      ],
+      path: "Tools/MainThreadLifecycleSpike", swiftSettings: coreSwiftSettings
     )
   )
 }

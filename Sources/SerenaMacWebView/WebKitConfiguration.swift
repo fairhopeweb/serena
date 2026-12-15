@@ -1,4 +1,5 @@
 #if os(macOS)
+  private import Synchronization
   internal import AppKit
   internal import SerenaHostSPI
   private import SerenaLayout
@@ -87,8 +88,21 @@
       }
     }
 
+    /// A pooled tab can remount at the same rectangle before its queued hide runs.
+    /// The window thread's latest placement then owns visibility and focus.
+    internal func delivery(for command: WebViewCommand) -> @MainActor @Sendable () -> Void {
+      guard case .detach = command else { return { self.perform(command) } }
+      let generation = state.withLock { $0.placementGeneration }
+      return { [weak self] in
+        guard let self, self.state.withLock({ $0.placementGeneration == generation }) else {
+          return
+        }
+        self.perform(.detach)
+      }
+    }
+
     @MainActor
-    internal func perform(_ command: WebViewCommand) {
+    private func perform(_ command: WebViewCommand) {
       guard !isDestroyed, let resources = uiBox.resources, let view = resources.webView else {
         return
       }

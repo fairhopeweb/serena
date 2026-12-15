@@ -216,6 +216,7 @@ internal final class WebViewSurface: NativeSurfaceDriver {
           reconciler?.unbind(id: self.id)
           wake()
         } else if self.finishCreation(initial, resource: resource, reconciler: reconciler) {
+          reconciler?.replayPlacement(id: self.id, driver: self)
           wake()
         }
       }

@@ -198,6 +198,29 @@ package final class NativeSurfaceReconciler: Sendable {
     stale?.destroy()
   }
 
+  /// The child starts hidden until its asynchronous setup completes. Replay the latest
+  /// geometry on the window thread even if the parent has no further layout changes.
+  package func replayPlacement(id: NativeSurfaceID, driver: any NativeSurfaceDriver) {
+    let current = state.withLock { $0.bindings[id] }
+    guard let current, current.driver === driver, let placement = current.lastPlacement else {
+      return
+    }
+    enqueueThread0Command { [weak self, weak lease = current.lease] in
+      guard let self, let lease, let active = self.state.withLock({ $0.bindings[id] }),
+        active.lease === lease, active.lastPlacement == placement
+      else { return }
+      lease.use { active.driver.updatePlacement(placement, for: active.handle) }
+    }
+  }
+
+  /// A detached child can return to exactly the same location. Its driver still needs
+  /// the first placement of that mount to make the child visible.
+  package func forgetPlacement(id: NativeSurfaceID, driver: any NativeSurfaceDriver) {
+    state.withLock { current in
+      if current.bindings[id]?.driver === driver { current.bindings[id]?.lastPlacement = nil }
+    }
+  }
+
   /// Drop discarded creation commands after unlocking. User captures may reenter
   /// this reconciler during deinitialization.
   @discardableResult
@@ -267,7 +290,7 @@ package final class NativeSurfaceReconciler: Sendable {
           out.append((entry, placement))
         }
       }
-      if seenIDs.count < current.bindings.count {
+      if !current.bindings.isEmpty {
         for id in Array(current.bindings.keys) where !seenIDs.contains(id) {
           guard var entry = current.bindings[id] else { continue }
           if let previous = entry.lastPlacement, !previous.isHidden {

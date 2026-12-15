@@ -51,15 +51,49 @@ internal struct ResolvedPackageContext: Sendable {
   internal let bundleIdentifier: String
   internal let artifactPath: String
 
+  internal var credentials: [String] {
+    [options.keychainPath, options.notarizeKey].compactMap { $0 }
+  }
+
+  private var bundleInputs: [String] {
+    [
+      options.iconPath, options.infoPlistPath, options.assetCatalogPath,
+      options.masProfilePath, options.entitlementsPath,
+    ].compactMap { $0 } + (options.manifest?.artifactInputs ?? [])
+  }
+
+  /// Credentials must never enter the payload or be replaced by a packaging output. Check all
+  /// destinations before writing even the first file, including single-binary sidecar bundles.
+  internal func protectCredentials(
+    binaryPath: String, resourceBundles: [String]
+  ) throws(PackageError) {
+    let sensitive = credentials
+    guard !sensitive.isEmpty else { return }
+    var sources = [binaryPath] + resourceBundles
+    var outputs = [artifactPath]
+    if options.format == .singleBinary {
+      outputs += resourceBundles.map {
+        PackageFileSystem.joinPath(
+          options.outputDirectory, PackageFileSystem.lastPathComponent(of: $0))
+      }
+    } else {
+      sources += bundleInputs
+      if options.format == .dmg {
+        outputs.append(PackageFileSystem.joinPath(options.outputDirectory, "\(displayName).app"))
+      }
+    }
+    for output in outputs {
+      try PackageFileSystem.validateDisjointPaths(output: output, inputs: sensitive)
+    }
+    try PackageFileSystem.validateCopySources(sources, excluding: sensitive)
+  }
+
   internal func clearStagingDirectory(
     at path: String,
     binaryPath: String,
     resourceBundles: [String]
   ) throws(PackageError) {
-    let files = [
-      options.manifestPath, options.iconPath, options.infoPlistPath, options.assetCatalogPath,
-      options.masProfilePath, options.entitlementsPath,
-    ].compactMap { $0 }
+    let files = [options.manifestPath].compactMap { $0 } + bundleInputs + credentials
     try PackageFileSystem.removeItemIfExists(
       at: path, protecting: [binaryPath] + resourceBundles + files
     )
@@ -254,12 +288,23 @@ extension AppPackager {
     let isWindowsFormat =
       options.format == .portableWin || options.format == .msix || options.format == .installerWin
 
+    let local: Bool
+    if case .localDevelopment = options.sign { local = true } else { local = false }
+    if local || options.keychainPath != nil {
+      #if os(macOS)
+        guard isMacFormat || options.format == .singleBinary else {
+          throw .invalidConfiguration("Local identity and keychain require a macOS format")
+        }
+      #else
+        throw .invalidConfiguration("Local identity and keychain require macOS")
+      #endif
+    }
     #if !os(macOS)
       if options.universal {
         throw .invalidConfiguration("--universal is only supported on macOS hosts")
       }
-      if options.notarizeProfile != nil {
-        throw .invalidConfiguration("--notarize-profile is only supported on macOS hosts")
+      if options.notarizing {
+        throw .invalidConfiguration("Notarization is only supported on macOS hosts")
       }
       if isMacFormat {
         throw .unsupportedFormatForHost(format: options.format, host: Self.hostName)
@@ -278,10 +323,10 @@ extension AppPackager {
       }
     #endif
 
-    if options.notarizeProfile != nil {
+    if options.notarizing {
       guard isMacFormat else {
         throw .invalidConfiguration(
-          "--notarize-profile is only supported for 'app', 'dmg', and 'pkg' formats"
+          "Notarization is only supported for 'app', 'dmg', and 'pkg' formats"
         )
       }
       if options.format == .pkg {
@@ -289,14 +334,14 @@ extension AppPackager {
         if case .identity = options.sign { hasAppIdentity = true } else { hasAppIdentity = false }
         guard options.installerSignIdentity != nil && hasAppIdentity else {
           throw .invalidConfiguration(
-            "--notarize-profile for 'pkg' requires both --sign <Developer ID Application> "
+            "Notarization for 'pkg' requires both --sign <Developer ID Application> "
               + "and --installer-sign <Developer ID Installer>"
           )
         }
       } else {
         guard case .identity = options.sign else {
           throw .invalidConfiguration(
-            "--notarize-profile requires a Developer ID signing identity via --sign <identity>"
+            "Notarization requires a Developer ID signing identity via --sign <identity>"
           )
         }
       }
@@ -355,6 +400,11 @@ extension AppPackager {
     buildArgs.append(contentsOf: traitArgs)
     showPathArgs.append(contentsOf: traitArgs)
     buildArgs.append(contentsOf: ["--product", context.productName])
+    #if os(macOS)
+      if options.manifest?.embeddedFrameworks?.isEmpty == false {
+        buildArgs += ["-Xlinker", "-headerpad_max_install_names"]
+      }
+    #endif
 
     if triple == nil {
       #if os(Linux)
@@ -397,6 +447,10 @@ extension AppPackager {
     guard PackageFileSystem.isRegularFile(at: builtPath) else {
       throw .binaryNotFound(path: builtPath)
     }
+    #if os(macOS)
+      try await MacOSBuildVersion.linkWithActiveSDK(
+        path: builtPath, build: buildArgs, options: context.options)
+    #endif
     return AcquiredBinary(
       binaryPath: builtPath,
       resourceSearchDir: binDir,
@@ -425,6 +479,7 @@ extension AppPackager {
       guard PackageFileSystem.isRegularFile(at: slice) else {
         throw .binaryNotFound(path: slice)
       }
+      try await MacOSBuildVersion.linkWithActiveSDK(path: slice, build: buildArgs, options: options)
       slicePaths.append(slice)
     }
 

@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdatomic.h>
 #include <wchar.h>
+#include <string.h>
 
 // WebView2 uses immutable COM interfaces. These slots refer to the original interfaces
 // (WebView2.h 1.0.2210.55). Never assume a later interface is present without QueryInterface.
@@ -146,16 +147,24 @@ static HRESULT STDMETHODCALLTYPE event(Callback *cb, Object *sender, Object *arg
   if (cb->kind == NEW_WINDOW) return METHOD(args, 6, BOOL)(args, TRUE);
   if (cb->kind == STARTING) {
     char *url = string_property(args, 3);
+    BOOL redirected = FALSE;
+    if (!cb->is_frame && (!url || FAILED(METHOD(args, 5, BOOL *)(args, &redirected)) || redirected))
+      web->callbacks.prepare_html(web->callbacks.token, NULL);
     bool allowed = !web->closed && web->frame && url &&
                    web->callbacks.navigation(web->callbacks.token, url, !cb->is_frame);
-    free(url);
     if (!allowed) {
       METHOD(args, 8, BOOL)(args, TRUE);
-      if (!cb->is_frame) notify(web, "WebView2 navigation blocked");
+      if (!cb->is_frame) {
+        const char *reason = !url ? "WebView2 navigation URI unavailable" :
+          !_strnicmp(url, "data:", 5) ? "WebView2 data navigation blocked" :
+          "WebView2 navigation blocked";
+        notify(web, reason);
+      }
     } else if (!cb->is_frame) {
       web->loading = true;
       notify(web, NULL);
     }
+    free(url);
   } else if (cb->kind == COMPLETED) {
     BOOL success = FALSE;
     METHOD(args, 3, BOOL *)(args, &success);
@@ -273,9 +282,22 @@ static void perform(SerenaNativeWeb *web, Action *action) {
   Object *core = web->core;
   HRESULT hr = E_FAIL;
   if (core && !web->failed && !web->closed) {
+    // Bind permission to the dispatched document, never to a queued or superseded load.
+    if (action->kind == LOAD_URI || action->kind == SERENA_WEB_BACK ||
+        action->kind == SERENA_WEB_FORWARD || action->kind == SERENA_WEB_RELOAD ||
+        action->kind == SERENA_WEB_STOP)
+      web->callbacks.prepare_html(web->callbacks.token, NULL);
     switch (action->kind) {
     case LOAD_URI: hr = METHOD(core, NAVIGATE, LPCWSTR)(core, action->text); break;
-    case LOAD_HTML: hr = METHOD(core, HTML, LPCWSTR)(core, action->text); break;
+    case LOAD_HTML: {
+      char *html = narrow(action->text);
+      web->callbacks.prepare_html(web->callbacks.token, html);
+      if (!html) break;
+      free(html);
+      hr = METHOD(core, HTML, LPCWSTR)(core, action->text);
+      if (FAILED(hr)) web->callbacks.prepare_html(web->callbacks.token, NULL);
+      break;
+    }
     case SERENA_WEB_BACK: hr = SIMPLE(core, BACK); break;
     case SERENA_WEB_FORWARD: hr = SIMPLE(core, FORWARD); break;
     case SERENA_WEB_RELOAD: hr = SIMPLE(core, RELOAD); break;

@@ -103,6 +103,13 @@ public final class HeadlessSession<Root: View> {
   public var scale: Float { host.scale }
   public var theme: Theme { host.environment.theme }
 
+  /// Returns the cumulative evaluation count of an `ObservedSubtree` debug ID, including its
+  /// initial evaluation. Subtract a baseline to measure re-evaluations over an interaction.
+  /// IDs that have never been evaluated return zero.
+  public func subtreeEvaluationCount(for id: String) -> Int {
+    host.evaluationCount(forSubtree: id)
+  }
+
   /// Post-layout native surface placements published by the underlying `SerenaAppHost`.
   package var nativeSurfacePlacements: [NativeSurfacePlacement] {
     host.nativeSurfacePlacements

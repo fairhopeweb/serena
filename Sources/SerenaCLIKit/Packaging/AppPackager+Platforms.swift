@@ -4,6 +4,7 @@ extension AppPackager {
     binaryPath: String,
     resourceBundles: [String]
   ) async throws(PackageError) -> PackageResult {
+    try context.protectCredentials(binaryPath: binaryPath, resourceBundles: resourceBundles)
     switch context.options.format {
     case .singleBinary:
       return try await Self.packageSingleBinary(
@@ -106,11 +107,8 @@ extension AppPackager {
   ) async throws(PackageError) -> Bool {
     #if os(macOS)
       if options.sign != .none {
-        try await MacOSPackager.codesignTarget(
-          at: binaryPath,
-          mode: options.sign,
-          entitlementsPath: options.entitlementsPath
-        )
+        try await MacOSSigning(options: options).sign(
+          binaryPath, entitlements: options.entitlementsPath)
         return true
       }
       return false

@@ -111,6 +111,16 @@ package enum PackageArtifacts {
         }
       }
     }
+    for (key, value) in manifest?.infoPlistEntries ?? [:]
+    where !mandatoryInfoPlistKeys.contains(key) {
+      dict[key] = PlistValue(manifestValue: value)
+    }
+    if let enabled = manifest?.sparkle?.enableAutomaticChecks {
+      dict["SUEnableAutomaticChecks"] = .bool(enabled)
+    }
+    if let enabled = manifest?.sparkle?.automaticallyUpdate {
+      dict["SUAutomaticallyUpdate"] = .bool(enabled)
+    }
     if let effectiveFeed = sparkleFeedURL ?? manifest?.sparkle?.feedURL {
       dict["SUFeedURL"] = .string(Self.stripIllegalXMLScalars(effectiveFeed))
     }

@@ -207,6 +207,7 @@ public final class WebViewController {
     latestOnNavigationChange = nil
     latestOnScriptMessage = nil
     syncExternalURL = nil
+    if let surface { reconciler?.forgetPlacement(id: surfaceID, driver: surface) }
     if let resource = surface?.resource {
       resource.driver.perform(.detach, in: resource.handle)
     }

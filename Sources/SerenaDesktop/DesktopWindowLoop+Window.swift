@@ -408,6 +408,7 @@ extension DesktopWindowLoop {
     surfaceDescriptor: NativeSurfaceDescriptor?,
     initialEvents: [HostEvent]
   ) async throws {
+    guard !Task.isCancelled, !context.shouldStop else { return }
     let ws = context.host.windowState
     _ = context.shellControls.updateWindowGeometry(ws)
     let resolvedParent =
@@ -447,6 +448,7 @@ extension DesktopWindowLoop {
       if let latestLiveResize {
         await context.appState.renderPipeline.setPresentsWithTransaction(latestLiveResize)
       }
+      guard !Task.isCancelled, !context.shouldStop else { return }
       context.statsStore.addEventsDispatched(initialEvents.count)
       let outcome = try await context.appState.dispatchBatch(
         initialEvents, elapsedSeconds: context.elapsedSeconds

@@ -174,6 +174,7 @@ internal final class NativeBrowserCallbacks: Sendable {
   typealias Completion = CheckedContinuation<WebViewJSValue, any Error>
   private struct State: Sendable {
     var navigation = WebViewNavigationState()
+    var pendingHTMLURL: String?
     var next: UInt64 = 1
     var requests: [UInt64: Completion] = [:]
     var retired = false
@@ -190,13 +191,38 @@ internal final class NativeBrowserCallbacks: Sendable {
 
   var navigation: WebViewNavigationState { state.withLock { $0.navigation } }
 
+  static let htmlByteLimit = 2 * 1_024 * 1_024
+  private static let htmlPrefix = "data:text/html;charset=utf-8;base64,"
+
+  /// WebView2 reports NavigateToString as a data URI during NavigationStarting.
+  /// Only the exact UTF-8 document submitted by this view can represent about:blank.
+  func prepareHTML(_ html: String?) {
+    let expected: String?
+    if configuration.allowLocalHTML, let html, html.utf8.count <= Self.htmlByteLimit {
+      expected = Self.htmlPrefix + Data(html.utf8).base64EncodedString()
+    } else {
+      expected = nil
+    }
+    state.withLock {
+      if !$0.retired { $0.pendingHTMLURL = expected }
+    }
+  }
+
   func allows(_ raw: String, isMainFrame: Bool) -> Bool {
-    guard !state.withLock({ $0.retired }), let url = URL(string: raw) else { return false }
+    let (retired, expected) = state.withLock { state -> (Bool, String?) in
+      defer { if isMainFrame { state.pendingHTMLURL = nil } }
+      return (state.retired, isMainFrame ? state.pendingHTMLURL : nil)
+    }
+    guard !retired else { return false }
+    let target = expected?.utf8.elementsEqual(raw.utf8) == true ? "about:blank" : raw
+    guard
+      (try? WebViewHostValidator.validateURL(target, allowedHosts: configuration.allowedHosts))
+        != nil,
+      let url = URL(string: target)
+    else { return false }
     let request = WebViewNavigationRequest(url: url, isMainFrame: isMainFrame)
-    let decision = configuration.delegates.decideNavigation(request)
-    guard decision == .allow else { return false }
-    return (try? WebViewHostValidator.validateURL(raw, allowedHosts: configuration.allowedHosts))
-      != nil
+    return configuration.delegates.decideNavigation(request) == .allow
+      && !state.withLock { $0.retired }
   }
 
   func changed(
@@ -205,7 +231,9 @@ internal final class NativeBrowserCallbacks: Sendable {
     let update = state.withLock { state in
       guard !state.retired else { return false }
       let snapshot = WebViewNavigationState(
-        currentURL: url, title: title ?? "", isLoading: loading, canGoBack: back,
+        currentURL: url?.hasPrefix(Self.htmlPrefix) == true ? "about:blank" : url,
+        title: title?.hasPrefix(Self.htmlPrefix) == true ? "" : title ?? "",
+        isLoading: loading, canGoBack: back,
         canGoForward: forward, lastError: error, estimatedProgress: loading ? 0 : 1,
         pageZoom: state.navigation.pageZoom
       )
@@ -254,6 +282,7 @@ internal final class NativeBrowserCallbacks: Sendable {
   func cancelAll() {
     let pending = state.withLock { state in
       state.retired = true
+      state.pendingHTMLURL = nil
       let waiting = state.requests
       state.requests.removeAll()
       return waiting

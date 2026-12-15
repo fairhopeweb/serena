@@ -28,15 +28,12 @@ package enum BenchCLIError: Error, Sendable, Equatable, CustomStringConvertible 
   }
 }
 
-/// Parsed command-line options for the `serena-bench` executable.
-package struct BenchCLIOptions: ParsableArguments, Sendable, Equatable {
-  package static let defaultSamples = 7
-  package static let defaultGPUProfileFrames = 60
-
+/// Workload arguments shared by both comparison entry points and single benchmark runs.
+package struct BenchRunOptions: ParsableArguments, Sendable, Equatable {
   @Option(
     name: .long,
     help: ArgumentHelp(
-      "Samples per benchmark, or frames for --gpu-profile (default: 7 / 60).",
+      "Timed samples per benchmark or frames per profile.",
       valueName: "N"
     )
   )
@@ -45,7 +42,7 @@ package struct BenchCLIOptions: ParsableArguments, Sendable, Equatable {
   @Option(
     name: .long,
     help: ArgumentHelp(
-      "Warmup iterations per benchmark or GPU profile workload.",
+      "Warmup iterations per benchmark.",
       valueName: "N"
     )
   )
@@ -65,6 +62,47 @@ package struct BenchCLIOptions: ParsableArguments, Sendable, Equatable {
     help: "Emit a pure-Swift RFC 8259 JSON report."
   )
   package var json = false
+
+  @Option(help: "Base benchmark executable. Receives --json plus workload arguments.")
+  package var base: String?
+
+  @Option(help: "Head benchmark executable. Receives the same arguments as base.")
+  package var head: String?
+
+  @Option(help: "Randomly ordered comparison pairs (6 through 127, default 12).")
+  package var pairs: Int?
+
+  package init() {}
+
+  package mutating func validate() throws {
+    if let samples, samples <= 0 {
+      throw ValidationError("--samples requires a positive integer, got '\(samples)'")
+    }
+    if let warmup, warmup < 0 {
+      throw ValidationError("--warmup requires a non-negative integer, got '\(warmup)'")
+    }
+    if let filter, filter.allSatisfy(\.isWhitespace) {
+      throw ValidationError("--filter must not be empty")
+    }
+  }
+
+  package static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.samples == rhs.samples && lhs.warmup == rhs.warmup
+      && lhs.filter == rhs.filter && lhs.json == rhs.json
+      && lhs.base == rhs.base && lhs.head == rhs.head && lhs.pairs == rhs.pairs
+  }
+}
+
+/// Parsed command-line options for the `serena-bench` executable.
+package struct BenchCLIOptions: ParsableArguments, Sendable, Equatable {
+  package static let defaultSamples = 7
+  package static let defaultGPUProfileFrames = 60
+
+  @OptionGroup
+  package var workload: BenchRunOptions
+
+  @Flag(help: "Compare --base and --head in randomized pairs and fail on regression.")
+  package var compare = false
 
   @Flag(
     name: .long,
@@ -90,51 +128,30 @@ package struct BenchCLIOptions: ParsableArguments, Sendable, Equatable {
 
   package init() {}
 
-  package init(
-    samples: Int?,
-    warmup: Int? = nil,
-    filter: String? = nil,
-    json: Bool = false,
-    checkAlloc: Bool = false,
-    gpuProfile: Bool = false,
-    logLevel: Logger.Level? = nil
-  ) {
-    self.samples = samples
-    self.warmup = warmup
-    self.filter = filter
-    self.json = json
-    self.checkAlloc = checkAlloc
-    self.gpuProfile = gpuProfile
-    self.logLevel = logLevel
-  }
-
   /// Sample count used for CPU/UI benchmarks: explicit `--samples N` when provided, otherwise `7`.
   package var effectiveSamples: Int {
-    max(samples ?? Self.defaultSamples, 1)
+    max(workload.samples ?? Self.defaultSamples, 1)
   }
 
   /// Frame count used by `--gpu-profile`: explicit `--samples N` when provided, otherwise `60`.
   package var effectiveGPUProfileFrames: Int {
-    max(samples ?? Self.defaultGPUProfileFrames, 1)
+    max(workload.samples ?? Self.defaultGPUProfileFrames, 1)
   }
 
   package mutating func validate() throws {
-    if let samples, samples <= 0 {
-      throw ValidationError("--samples requires a positive integer, got '\(samples)'")
-    }
-    if let warmup, warmup < 0 {
-      throw ValidationError("--warmup requires a non-negative integer, got '\(warmup)'")
-    }
-    if let filter, filter.allSatisfy(\.isWhitespace) {
-      throw ValidationError("--filter must not be empty")
+    if compare {
+      guard !gpuProfile && !checkAlloc else {
+        throw ValidationError("--compare cannot be combined with --gpu-profile or --check-alloc")
+      }
+      try workload.validateComparison()
+    } else if workload.base != nil || workload.head != nil || workload.pairs != nil {
+      throw ValidationError("--base, --head and --pairs require --compare")
     }
   }
 
   package static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.samples == rhs.samples
-      && lhs.warmup == rhs.warmup
-      && lhs.filter == rhs.filter
-      && lhs.json == rhs.json
+    lhs.workload == rhs.workload
+      && lhs.compare == rhs.compare
       && lhs.checkAlloc == rhs.checkAlloc
       && lhs.gpuProfile == rhs.gpuProfile
       && lhs.logLevel == rhs.logLevel
@@ -148,5 +165,19 @@ package struct BenchCLIOptions: ParsableArguments, Sendable, Equatable {
       )
     }
     return parsed
+  }
+}
+
+extension BenchRunOptions {
+  @discardableResult
+  package func validateComparison() throws -> (base: String, head: String) {
+    guard let base, let head, !base.allSatisfy(\.isWhitespace), !head.allSatisfy(\.isWhitespace)
+    else {
+      throw ValidationError("Comparison requires --base and --head executables")
+    }
+    if let pairs, !BenchmarkComparison.pairCounts.contains(pairs) {
+      throw ValidationError(BenchmarkComparison.Failure.invalidPairCount(pairs).description)
+    }
+    return (base, head)
   }
 }

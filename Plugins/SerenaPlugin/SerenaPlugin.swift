@@ -86,12 +86,61 @@ struct SerenaPlugin: CommandPlugin {
       return
     }
 
+    #if os(macOS)
+      let flags = try Self.versionFlags(for: artifact.url)
+      if !flags.isEmpty {
+        var parameters = PackageManager.BuildParameters(configuration: .release)
+        parameters.otherLinkerFlags = flags
+        let relink = try packageManager.build(.product(productName), parameters: parameters)
+        guard relink.succeeded else {
+          Diagnostics.error("SDK link failed for '\(productName)':\n\(relink.logText)")
+          return
+        }
+      }
+    #endif
     let workDir = context.package.directoryURL
     var forwarded = ["package", "--package-path", workDir.path, "--binary", artifact.url.path]
     if explicit == nil { forwarded.append(contentsOf: ["--product", productName]) }
     forwarded.append(contentsOf: args)
     try Self.runTool(tool, arguments: forwarded, in: workDir)
   }
+
+  /// SwiftPM can write the deployment target into both version fields. Preserve the product's
+  /// deployment target and ask the linker for an SDK stamp when the two values coincide.
+  #if os(macOS)
+    private static func versionFlags(for executable: URL) throws -> [String] {
+      let sdk = try xcrun(["--sdk", "macosx", "--show-sdk-version"])
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      guard let major = Int(sdk.prefix { $0 != "." }), major >= 27 else { return [] }
+      let output = try xcrun(["vtool", "-show-build", executable.path])
+      var minimum: String?
+      var stamp: String?
+      for line in output.split(separator: "\n") {
+        let fields = line.split(whereSeparator: \.isWhitespace)
+        guard fields.count == 2 else { continue }
+        switch fields[0] {
+        case "minos": minimum = String(fields[1])
+        case "sdk": stamp = String(fields[1])
+        default: break
+        }
+      }
+      guard let minimum, stamp == minimum, sdk != minimum else { return [] }
+      return ["-platform_version", "macos", minimum, sdk]
+    }
+
+    private static func xcrun(_ arguments: [String]) throws -> String {
+      let process = Process()
+      process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+      process.arguments = arguments
+      let pipe = Pipe()
+      process.standardOutput = pipe
+      try process.run()
+      let data = pipe.fileHandleForReading.readDataToEndOfFile()
+      process.waitUntilExit()
+      guard process.terminationStatus == 0 else { return "" }
+      return String(decoding: data, as: UTF8.self)
+    }
+  #endif
 
   /// Returns `nil` for top-level passthrough commands, or the argument slice for `package`.
   private static func packageArguments(from arguments: [String]) -> [String]? {

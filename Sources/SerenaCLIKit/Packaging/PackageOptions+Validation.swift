@@ -16,6 +16,33 @@ extension PackageOptions {
     try Self.validateVersion(buildNumber, field: "build number")
     try self.validatePaths()
     try self.validateTokensAndURLs()
+    try validateMacSigning()
+  }
+
+  internal var notarizing: Bool {
+    notarizeProfile != nil || notarizeKey != nil
+  }
+
+  private func validateMacSigning() throws(PackageError) {
+    if let keychainPath {
+      try Self.validateFilePath(keychainPath, field: "keychain")
+    }
+    if case .localDevelopment(let local) = sign {
+      try Self.validateSafeToken(local, field: "local development identity")
+      guard !notarizing else {
+        throw .invalidConfiguration("Local development identities cannot be used for notarization")
+      }
+    }
+    guard notarizeKey != nil || notarizeKeyID != nil || notarizeIssuer != nil else { return }
+    guard let notarizeKey, let notarizeKeyID, let notarizeIssuer, notarizeProfile == nil else {
+      throw .invalidConfiguration(
+        "Use either --notarize-profile or all of --notarize-key, --notarize-key-id, "
+          + "and --notarize-issuer"
+      )
+    }
+    try Self.validateFilePath(notarizeKey, field: "notarize key")
+    try Self.validateSafeToken(notarizeKeyID, field: "notarize key ID")
+    try Self.validateSafeToken(notarizeIssuer, field: "notarize issuer")
   }
 
   private func validatePaths() throws(PackageError) {

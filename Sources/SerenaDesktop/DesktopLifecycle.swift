@@ -1,0 +1,397 @@
+package import SerenaA11y
+internal import SerenaCore
+private import SerenaGPU
+internal import SerenaHost
+package import SerenaHostSPI
+internal import SerenaRuntime
+package import SerenaUI
+
+/// Resolution, native launch and optional reporting share the same top-level event loop.
+package struct DesktopLaunchPlan<Output: Sendable>: Sendable {
+  let catalog: SceneCatalog
+  let hooks: DesktopLoopHooks
+  let onWindowsReady: (@Sendable ([DesktopWindowHandle]) async throws -> Void)?
+  let report: @Sendable (DesktopWindowStats) async -> Output
+
+  package init(
+    catalog: SceneCatalog,
+    hooks: DesktopLoopHooks,
+    onWindowsReady: (@Sendable ([DesktopWindowHandle]) async throws -> Void)?,
+    report: @escaping @Sendable (DesktopWindowStats) async -> Output
+  ) {
+    self.catalog = catalog
+    self.hooks = hooks
+    self.onWindowsReady = onWindowsReady
+    self.report = report
+  }
+}
+
+extension DesktopAppLauncher {
+  package static func run<Output: Sendable>(
+    options: DesktopLaunchOptions = DesktopLaunchOptions(),
+    controller: DesktopAppController,
+    windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)?,
+    accessKitDriverFactory: (@Sendable () -> AccessKitLiveDriver?)? = nil,
+    resolve: @escaping @Sendable () async throws -> DesktopLaunchPlan<Output>
+  ) throws -> Output {
+    try DesktopWindowLoop.validateOptions(options)
+    SerenaGPUBackend.registerAsDefaultPipelineBackend()
+    DesktopOSDrivers.registerDefaultFactories()
+    let loop = DesktopLifecycle<Output>(
+      options: options, controller: controller, windowFactory: windowFactory,
+      accessKitDriverFactory: accessKitDriverFactory)
+    return try MainThreadBridge.withSession(loop.commands, nativeSession: loop.nativeSession) {
+      try loop.run(resolve)
+    }
+  }
+}
+
+/// Thread 0 exclusively owns this object. Tasks return a command with an attempt token
+/// rather than retaining the loop or borrowing any of its mutable state.
+internal final class DesktopLifecycle<Output: Sendable> {
+  typealias Session = DesktopWindowLoop.SessionState
+  typealias Entry = DesktopWindowLoop.OpenedHostEntry
+  let options: DesktopLaunchOptions
+  let controller: DesktopAppController
+  let windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)?
+  let accessKitDriverFactory: (@Sendable () -> AccessKitLiveDriver?)?
+  let nativeSession = MainThreadAwaiter.canBlockForLaunch(nativeWindow: true)
+  let commands: DesktopThreadCommands<Output>
+  private let launchURLBridge: MacOpenURLBridge?
+  private let useLiveOSDrivers: Bool
+  let gate = DaemonWakeGate()
+  let clock = DesktopWindowLoop.SessionClock()
+  var machine = StateMachineRunner<SessionLifecycleMachine>(initialState: .idle)
+  var plan: DesktopLaunchPlan<Output>?
+  var session: Session?
+  var outcome: Result<Output, any Error>?
+  var failure: (any Error)?
+  var startup: Task<Void, Never>?
+  var callback: Task<Void, Never>?
+  var usedIDs: Set<String> = []
+  var initialHosts: ArraySlice<Entry> = []
+  var opening: Entry?
+  var stagedEvents: [String: [HostEvent]] = [:]
+  var activeSlots: [DesktopWindowSlot] = []
+  var closing: [DesktopWindowSlot] = []
+  var draining: [DesktopWindowSlot] = []
+  var panelRequests: ArraySlice<PanelControlRequest> = []
+  var openRequests: ArraySlice<PendingOpenWindowRequest> = []
+
+  init(
+    options: DesktopLaunchOptions, controller: DesktopAppController,
+    windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)?,
+    accessKitDriverFactory: (@Sendable () -> AccessKitLiveDriver?)?,
+    launchURLBridge: MacOpenURLBridge? = nil
+  ) {
+    #if os(macOS)
+      commands = DesktopThreadCommands(allowsSuspension: true)
+    #else
+      // Dedicated test shells leave the Swift main executor available on its own thread.
+      commands = DesktopThreadCommands(allowsSuspension: !nativeSession)
+    #endif
+    useLiveOSDrivers =
+      options.videoDriverOverride == nil && windowFactory == nil
+      && options.trayDriverFactory == nil && options.shortcutDriverFactory == nil
+    self.launchURLBridge = launchURLBridge ?? (useLiveOSDrivers ? MacOpenURLBridge() : nil)
+    self.options = options
+    self.controller = controller
+    self.windowFactory = windowFactory
+    self.accessKitDriverFactory = accessKitDriverFactory
+  }
+
+  func run(_ resolve: @escaping @Sendable () async throws -> DesktopLaunchPlan<Output>)
+    throws -> Output
+  {
+    defer {
+      launchURLBridge?.uninstall()
+      controller.detach()
+      commands.wake.setPrimary(nil)
+    }
+    guard case .one(.resolve(let token)) = machine.send(.launch) else {
+      throw DesktopAppError.invalidConfiguration("Desktop session has already started")
+    }
+    // The first Cocoa wait can deliver kAEGetURL before the catalog and its schemes exist.
+    // Share the bounded native inbox with the shell and defer validation until resolution.
+    launchURLBridge?.install { [commands] in commands.wake.wake() }
+    controller.attach(wakeHandle: commands.wake)
+    startup = Task(priority: .userInitiated) { [commands] in
+      do {
+        let plan = try await resolve()
+        commands.enqueue { $0.prepare(plan, token: token) }
+      } catch {
+        commands.enqueue { $0.outcome = .failure(error) }
+      }
+    }
+    while true {
+      let primary = pumpTarget
+      commands.wake.setPrimary(primary?.host.wakeHandle ?? idleWakeHandle)
+      for command in commands.drain() { command(self) }
+      if let outcome, commands.finish() { return try outcome.get() }
+      if let session {
+        advance(session)
+      } else if controller.isStopRequested {
+        startup?.cancel()
+      }
+      // After a handoff, re-check every queue under the new primary before sleeping.
+      if primary?.windowID != pumpTarget?.windowID { continue }
+      waitForEvents(primary)
+    }
+  }
+
+  private func prepare(_ plan: DesktopLaunchPlan<Output>, token: Attempt) {
+    guard case .one(.prepare) = machine.send(.resolved(token)) else { return }
+    startup = nil
+    self.plan = plan
+    do {
+      let overrides = SlimAppDevOverrides.resolve()
+      let raw = try DesktopWindowLoop.selectWindowDescriptors(from: plan.catalog)
+      let descriptors = DesktopWindowLoop.applyHookOverrides(
+        plan.hooks, to: DesktopWindowLoop.applyDevOverrides(overrides, to: raw))
+      let catalog = DesktopWindowLoop.applyDevThemeOverride(overrides, to: plan.catalog)
+      let shell = DesktopShellServicesRuntime(
+        commandMenus: catalog.commandMenus,
+        useLiveOSDrivers: useLiveOSDrivers, openURLBridge: launchURLBridge ?? MacOpenURLBridge(),
+        explicitMetadata: options.appMetadata ?? catalog.appMetadata,
+        explicitStorageProvider: options.appStorageProvider
+      )
+      if let stats = shell.tryHandoffOrInstallOpenURLIngress(wake: { [commands] in
+        commands.wake.wake()
+      }) {
+        report(stats)
+        return
+      }
+      let hosts: [Entry]
+      do {
+        hosts = try DesktopWindowLoop.openAllHostsOnMainThread(
+          descriptors: descriptors, usedIDs: &usedIDs, options: options, hooks: plan.hooks,
+          windowFactory: windowFactory)
+      } catch {
+        shell.shutdown()
+        throw error
+      }
+      initialHosts = hosts[...]
+      let session = DesktopWindowLoop.makeSessionState(
+        catalog: catalog, opened: hosts, options: options, hooks: plan.hooks,
+        controller: controller, windowFactory: windowFactory,
+        accessKitDriverFactory: accessKitDriverFactory,
+        sessionClock: clock, activeWakeProxy: commands.wake, shellServices: shell)
+      self.session = session
+      clock.reset()
+      let registry = session.channelRegistry
+      controller.attach(wakeHandle: commands.wake) { registry.finishAll() }
+    } catch {
+      outcome = .failure(error)
+    }
+  }
+
+  func report(_ stats: DesktopWindowStats) {
+    guard let plan else { return }
+    Task(priority: .userInitiated) { [commands] in
+      let result = await plan.report(stats)
+      commands.enqueue { $0.outcome = .success(result) }
+    }
+  }
+
+  private func advance(_ session: Session) {
+    let phase = machine.state
+    guard phase != .finished, case .none = outcome else { return }
+    if case .tearingDown = phase { return }
+
+    let stopping = failure != nil || DesktopWindowLoop.shouldStopGlobal(session: session)
+    if stopping || opening.map({ controller.isCloseRequested(for: $0.windowID) }) == true {
+      if let opening, opening.host.windowState.isVisible { opening.host.setVisible(false) }
+      startup?.cancel()
+    }
+    if phase.isLive && !stopping {
+      DesktopWindowLoop.pumpDaemonSources(slots: activeSlots, session: session)
+    }
+    if phase.isLive || stopping || phase == .available(.startup) {
+      updateSlots(session, closingAll: stopping)
+    }
+    guard case .available(let mode) = phase else { return }
+    if stopping {
+      beginTeardown(session)
+    } else if !closing.isEmpty {
+      if mode == .active && canExitAfterLastClose(session) {
+        beginTeardown(session)
+      } else {
+        beginDrain(session)
+      }
+    } else if mode == .startup {
+      if let entry = initialHosts.popFirst() {
+        if initialHosts.isEmpty { initialHosts = [] }
+        open(entry, session: session)
+      } else {
+        startServices(session)
+      }
+    } else {
+      processRequests(session)
+      if canExitAfterLastClose(session) {
+        beginTeardown(session)
+      }
+    }
+  }
+
+  private func canExitAfterLastClose(_ session: Session) -> Bool {
+    activeSlots.isEmpty && opening == nil && !session.daemon.isDaemonMode
+      && !session.openWindowQueue.hasPending && openRequests.isEmpty
+      && !session.daemon.panelQueue.hasPending && panelRequests.isEmpty
+  }
+
+  private func startServices(_ session: Session) {
+    let daemon = session.daemon
+    daemon.installMenuBarExtras(
+      activeWakeProxy: commands.wake, controller: controller,
+      hasCocoaDriver: activeSlots.contains { $0.context.host.videoDriverName == "cocoa" })
+    if !daemon.menuBarExtras.isEmpty && !daemon.isDaemonMode,
+      !activeSlots.contains(where: { $0.context.host.windowState.isVisible })
+    {
+      failure = DesktopAppError.invalidConfiguration("No system tray item could be installed")
+      beginTeardown(session)
+      return
+    }
+    guard !canExitAfterLastClose(session) else {
+      beginTeardown(session)
+      return
+    }
+    guard case .one(.startServices(let token)) = machine.send(.startServices) else { return }
+    let handles = activeSlots.map { $0.context.makeHandle() }
+    startup = Task(priority: .userInitiated) { [commands, controller] in
+      do {
+        try await session.hooks.onBeforeEventLoopStart?(handles, controller)
+        commands.enqueue { $0.startWorkers(session, token: token) }
+      } catch {
+        commands.enqueue { loop in
+          guard case .one(.ready) = loop.machine.send(.started(token)) else { return }
+          loop.startup = nil
+          if !(error is CancellationError && loop.controller.isStopRequested) {
+            loop.failure = error
+          }
+        }
+      }
+    }
+  }
+
+  private func startWorkers(_ session: Session, token: Attempt) {
+    guard case .one(.ready) = machine.send(.started(token)) else { return }
+    startup = nil
+    guard !DesktopWindowLoop.shouldStopGlobal(session: session) else { return }
+    updateSlots(session, closingAll: false)
+    guard !activeSlots.isEmpty || session.daemon.isDaemonMode else { return }
+    for index in activeSlots.indices {
+      activate(&activeSlots[index], session: session)
+    }
+    callback = DesktopWindowLoop.launchReadyCallbackIfNeeded(
+      slots: activeSlots, controller: controller,
+      onPrimaryHostReady: session.hooks.onPrimaryHostReady,
+      onWindowsReady: plan?.onWindowsReady, callbackErrorBox: session.callbackErrorBox)
+  }
+}
+
+extension DesktopLifecycle {
+  func updateSlots(_ session: Session, closingAll: Bool) {
+    for index in activeSlots.indices.reversed() {
+      let context = activeSlots[index].context
+      if closingAll || context.shouldStop
+        || (activeSlots[index].workersTask == nil
+          && context.host.windowState.hasPendingCloseRequest)
+      {
+        detach(activeSlots.remove(at: index), session: session)
+      } else {
+        let snapshot = activeSlots[index].applyPendingShellUpdates()
+        activeSlots[index].forwardPendingReconfigureIfNeeded(snapshot: snapshot)
+      }
+    }
+  }
+
+  func detach(_ slot: DesktopWindowSlot, session: Session, newest: Bool = false) {
+    let context = slot.context
+    stagedEvents[context.windowID] = nil
+    if context.descriptor.isOverlayPanel {
+      session.daemon.panelQueue.setVisibility(false, for: context.descriptor.id)
+    }
+    context.host.setLiveResizeHandler(nil)
+    context.host.setVisible(false)
+    session.channelRegistry.unregister(windowID: context.windowID)
+    context.appChannel.finish()
+    context.renderChannel.finish()
+    slot.workersTask?.cancel()
+    // A cancelled opening can reply after all its older siblings have been detached.
+    if newest {
+      closing.insert(slot, at: 0)
+    } else {
+      closing.append(slot)
+    }
+  }
+
+  /// Closing windows leave routing immediately. IDs, native adapters and hosts remain
+  /// reserved until the render lane acknowledges surface detach.
+  func beginDrain(_ session: Session) {
+    guard case .one(.drain(let token)) = machine.send(.drain) else { return }
+    swap(&closing, &draining)
+    drainWindows {
+      guard case .one(.finalize) = $0.machine.send(.drained(token)) else { return }
+      $0.finalize(session)
+    }
+  }
+
+  func beginTeardown(_ session: Session) {
+    guard case .one(.teardown(let token)) = machine.send(.stop) else { return }
+    session.callbackErrorBox.markTeardownStarted()
+    session.workerErrorBox.markTeardownStarted()
+    session.openWindowQueue.close()
+    session.daemon.shutdown()
+    controller.detach()
+    callback?.cancel()
+    updateSlots(session, closingAll: true)
+    for entry in initialHosts { entry.host.setVisible(false) }
+    swap(&closing, &draining)
+    drainWindows(afterExit: session.hooks.onAfterEventLoopExit, callback: callback) {
+      guard case .one(.finish) = $0.machine.send(.stopped(token)) else { return }
+      $0.finalize(session)
+      if let error = $0.failure ?? session.workerErrorBox.take() ?? session.callbackErrorBox.take()
+      {
+        $0.outcome = .failure(error)
+      } else {
+        $0.report(session.statsStore.makeStats())
+      }
+    }
+  }
+
+  private func drainWindows(
+    afterExit: (@Sendable () async -> Void)? = nil, callback: Task<Void, Never>? = nil,
+    complete: @escaping DesktopThreadCommands<Output>.Command
+  ) {
+    let workers = draining.compactMap(\.workersTask)
+    let states = draining.map(\.context.appState)
+    Task(priority: .userInitiated) { [commands] in
+      // A cancelled callback may need service shutdown to return.
+      await afterExit?()
+      await callback?.value
+      for worker in workers { await worker.value }
+      for state in states { await state.clearWakeAndDetachSurface() }
+      commands.enqueue(complete)
+    }
+  }
+
+  private func finalize(_ session: Session) {
+    for slot in draining {
+      slot.context.displayLinkPacer.invalidate()
+      slot.context.nativeSurfaceReconciler.destroyAll()
+      slot.context.a11yBridge?.teardown(recording: session.statsStore)
+    }
+    if machine.state == .finished {
+      for entry in initialHosts.reversed() { entry.host.close() }
+      initialHosts = []
+    }
+    for slot in draining {
+      let context = slot.context
+      if slot.isTextInputActive { context.host.stopTextInput() }
+      context.host.close()
+      controller.clearCloseRequest(for: context.windowID)
+      usedIDs.remove(context.windowID)
+    }
+    draining.removeAll()
+  }
+}

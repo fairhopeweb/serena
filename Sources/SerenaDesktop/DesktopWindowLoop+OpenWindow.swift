@@ -366,125 +366,6 @@ extension DesktopWindowLoop {
     return nil
   }
 
-  /// Drains pending `@Environment(\.openWindow)` requests on OS Thread 0, focusing existing
-  /// single-instance `Window(id:)` windows or dynamically spawning fresh hosts and slots.
-  internal static func processPendingOpenWindowRequests(
-    slots: inout [DesktopWindowSlot],
-    usedIDs: inout Set<String>,
-    session: SessionState
-  ) {
-    let requests = session.openWindowQueue.drain()
-    guard !requests.isEmpty else { return }
-    for request in requests {
-      guard !Self.shouldStopGlobal(session: session) else { return }
-      guard
-        let descriptor = Self.resolveOpenWindowDescriptor(
-          for: request, in: session.catalogWindows
-        )
-      else {
-        continue
-      }
-      if !descriptor.isGroup,
-        let existing = slots.first(where: {
-          $0.context.descriptor.id == descriptor.id
-            && !$0.context.descriptor.isGroup
-            && !$0.context.shellControls.isCloseRequested
-            && !session.controller.isCloseRequested(for: $0.context.windowID)
-            && $0.context.host.windowState.isOpen
-        })
-      {
-        existing.context.host.raise()
-        existing.context.host.requestRedraw()
-        continue
-      }
-      Self.spawnDynamicWindow(
-        descriptor: descriptor,
-        request: request,
-        slots: &slots,
-        usedIDs: &usedIDs,
-        session: session
-      )
-    }
-  }
-
-  private static func spawnDynamicWindow(
-    descriptor: WindowSceneDescriptor,
-    request: PendingOpenWindowRequest,
-    slots: inout [DesktopWindowSlot],
-    usedIDs: inout Set<String>,
-    session: SessionState
-  ) {
-    let makeRootOverride: (@AppActor () -> AnyView)?
-    if let parameterized = descriptor.makeRootForValue {
-      guard let payload = request.value else { return }
-      makeRootOverride = { parameterized(payload) ?? AnyView(EmptyView()) }
-    } else {
-      makeRootOverride = nil
-    }
-
-    let host: any LiveWindowHost
-    do {
-      host = try Self.openHostForDescriptor(
-        descriptor, options: session.options, windowFactory: session.windowFactory
-      )
-    } catch {
-      session.workerErrorBox.storeError(error)
-      session.controller.requestStop()
-      return
-    }
-
-    let uniqueID = Self.allocateUniqueWindowID(descriptor.id, used: &usedIDs)
-    session.statsStore.incrementWindowsOpened()
-    let prepared = Self.prepareSingleWindowSlot(
-      descriptor: descriptor,
-      windowID: uniqueID,
-      host: host,
-      makeRootOverride: makeRootOverride,
-      session: session
-    )
-    var slot = prepared.0
-    let surfaceDescriptor = prepared.1
-    let initialEvents = Self.drainPeerEvents(host)
-    let slotContext = slot.context
-    do {
-      try MainThreadAwaiter.waitThrowing {
-        try await Self.bootstrapWindow(
-          context: slotContext,
-          surfaceDescriptor: surfaceDescriptor,
-          initialEvents: initialEvents
-        )
-      }
-    } catch {
-      Self.closeIndividualWindow(slot: slot, session: session)
-      usedIDs.remove(uniqueID)
-      session.workerErrorBox.storeError(error)
-      session.controller.requestStop()
-      return
-    }
-
-    Self.installWindowAccessibility(slot.context)
-    slot.applyPendingShellUpdates()
-    if Self.shouldStopGlobal(session: session)
-      || slot.context.shellControls.isCloseRequested
-      || !slot.context.host.windowState.isOpen
-      || session.controller.isCloseRequested(for: uniqueID)
-    {
-      Self.closeIndividualWindow(slot: slot, session: session)
-      session.controller.clearCloseRequest(for: uniqueID)
-      usedIDs.remove(uniqueID)
-      return
-    }
-
-    slot.startWorkers(reportingTo: session.workerErrorBox)
-    slots.append(slot)
-    if slots.count == 1 {
-      session.activeWakeProxy.setPrimary(slots.first?.context.host.wakeHandle)
-    }
-    if descriptor.isOverlayPanel {
-      session.daemon.panelQueue.setVisibility(descriptor.initiallyVisible, for: descriptor.id)
-    }
-  }
-
   /// Wires the synchronous OS modal live-resize watch hook so live resize enters
   /// `presentsWithTransaction` and dispatches live geometry updates without waiting for mouse-up.
   internal static func bindLiveResizeHandler(
@@ -502,5 +383,154 @@ extension DesktopWindowLoop {
         appChannel.pushEvents([.liveResizeChange(false)])
       }
     }
+  }
+}
+
+extension DesktopLifecycle {
+  /// A panel request that opens a new host is a FIFO barrier. Frame, input-region and
+  /// visibility changes behind it apply only after that panel finishes bootstrap.
+  func processRequests(_ session: Session) {
+    if panelRequests.isEmpty { panelRequests = session.daemon.panelQueue.drain()[...] }
+    while let request = panelRequests.popFirst() {
+      if let id = DesktopWindowLoop.processPanelRequest(
+        request, slots: activeSlots, session: session
+      ) {
+        let request = PendingOpenWindowRequest(from: OpenWindowRequest(id: id))
+        spawn(request, reveal: true, session: session)
+        if opening != nil || failure != nil { return }
+      }
+    }
+    if openRequests.isEmpty { openRequests = session.openWindowQueue.drain()[...] }
+    while let request = openRequests.popFirst() {
+      spawn(request, reveal: false, session: session)
+      if opening != nil || failure != nil { return }
+    }
+  }
+
+  private func spawn(_ request: PendingOpenWindowRequest, reveal: Bool, session: Session) {
+    guard !DesktopWindowLoop.shouldStopGlobal(session: session),
+      let descriptor = DesktopWindowLoop.resolveOpenWindowDescriptor(
+        for: request, in: session.catalogWindows)
+    else { return }
+    if !descriptor.isGroup,
+      let existing = activeSlots.first(where: {
+        $0.context.descriptor.id == descriptor.id && !$0.context.descriptor.isGroup
+          && !$0.context.shouldStop
+      })
+    {
+      existing.context.host.raise()
+      existing.context.host.requestRedraw()
+      return
+    }
+
+    let root: (@AppActor () -> AnyView)?
+    if let parameterized = descriptor.makeRootForValue {
+      guard let payload = request.value else { return }
+      root = { parameterized(payload) ?? AnyView(EmptyView()) }
+    } else {
+      root = nil
+    }
+    do {
+      let host = try DesktopWindowLoop.openHostForDescriptor(
+        descriptor, options: options, windowFactory: windowFactory)
+      let id = DesktopWindowLoop.allocateUniqueWindowID(descriptor.id, used: &usedIDs)
+      session.statsStore.incrementWindowsOpened()
+      open(
+        Entry(descriptor: descriptor, windowID: id, host: host), session: session,
+        root: root, reveal: reveal)
+    } catch {
+      failure = error
+      controller.requestStop()
+    }
+  }
+
+  func open(
+    _ entry: Entry, session: Session, root: (@AppActor () -> AnyView)? = nil, reveal: Bool = false
+  ) {
+    guard case .one(.open(let token)) = machine.send(.open) else { return }
+    opening = entry
+    DesktopWindowLoop.prepareSingleWindowSlot(
+      descriptor: entry.descriptor, windowID: entry.windowID, host: entry.host,
+      makeRootOverride: root, session: session
+    ) { [commands] context, hardware in
+      commands.enqueue {
+        $0.bootstrap(context, hardware: hardware, reveal: reveal, token: token, session: session)
+      }
+    }
+  }
+
+  private func bootstrap(
+    _ context: DesktopWindowContext, hardware: Bool, reveal: Bool, token: Attempt, session: Session
+  ) {
+    guard case .one(.bootstrap(let attempt)) = machine.send(.opened(token)) else { return }
+    let host = context.host
+    let surface =
+      hardware
+      ? DesktopWindowLoop.swapchainSurface(host, context.nativeSurfaceReconciler) : nil
+    context.appState.backdrop.install(on: host)
+    let events = bootstrapEvents(for: context)
+    startup = Task(priority: .userInitiated) { [commands, events] in
+      do {
+        if !context.shouldStop {
+          try await session.hooks.onWindowBootstrap?(context.makeHandle())
+        }
+        try await DesktopWindowLoop.bootstrapWindow(
+          context: context, surfaceDescriptor: surface, initialEvents: events)
+        commands.enqueue {
+          $0.didBootstrap(context, reveal: reveal, token: attempt, session: session)
+        }
+      } catch {
+        commands.enqueue {
+          $0.didBootstrap(context, reveal: reveal, token: attempt, session: session, error: error)
+        }
+      }
+    }
+  }
+
+  private func didBootstrap(
+    _ context: DesktopWindowContext, reveal: Bool, token: Attempt, session: Session,
+    error: (any Error)? = nil
+  ) {
+    guard case .one(.activate(let phase)) = machine.send(.bootstrapped(token)) else { return }
+    startup = nil
+    opening = nil
+    var slot = DesktopWindowSlot(context: context)
+    if let error, !(error is CancellationError && context.shouldStop) {
+      failure = error
+    }
+    if error != nil || context.shouldStop || context.host.windowState.hasPendingCloseRequest {
+      detach(slot, session: session, newest: true)
+      return
+    }
+    DesktopWindowLoop.installWindowAccessibility(context)
+    slot.applyPendingShellUpdates()
+    if context.descriptor.isOverlayPanel {
+      session.daemon.panelQueue.setVisibility(
+        context.descriptor.initiallyVisible, for: context.descriptor.id)
+    }
+    if phase == .active { activate(&slot, session: session) }
+    activeSlots.append(slot)
+    if reveal {
+      _ = DesktopWindowLoop.setPanelVisible(
+        true, id: context.descriptor.id, slots: activeSlots, session: session)
+    }
+  }
+
+  func activate(_ slot: inout DesktopWindowSlot, session: Session) {
+    let context = slot.context
+    session.channelRegistry.register(
+      windowID: context.windowID, appChannel: context.appChannel,
+      renderChannel: context.renderChannel)
+    DesktopWindowLoop.bindLiveResizeHandler(
+      host: context.host, shellControls: context.shellControls, appChannel: context.appChannel,
+      renderChannel: context.renderChannel)
+    // The primary may have consumed this peer's wake while bootstrap was suspended.
+    // Collect the inbox exactly at activation before entering another indefinite wait.
+    var events = stagedEvents.removeValue(forKey: context.windowID) ?? []
+    events += DesktopWindowLoop.drainPeerEvents(context.host)
+    if !events.isEmpty {
+      DesktopWindowLoop.forwardPumpedEventsAndState(events: events, slot: &slot)
+    }
+    slot.startWorkers(reportingTo: session.workerErrorBox)
   }
 }

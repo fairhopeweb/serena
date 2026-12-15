@@ -210,11 +210,19 @@ struct MacOSDependencyVerificationTests {
         at: armSlice, dylib: fatLib,
         extraArgs: ["-arch", "arm64", "-Wl,-rpath,@executable_path/../Frameworks"]
       )
-      try await Self.buildCallerApp(at: x86Slice, dylib: fatLib, extraArgs: ["-arch", "x86_64"])
+      try await Self.buildCallerApp(
+        at: x86Slice, dylib: fatLib,
+        extraArgs: ["-arch", "x86_64", "-Wl,-headerpad_max_install_names"])
       try await Self.runTool("lipo", ["-create", armSlice, x86Slice, "-output", fatBin])
       #expect(
         !(try await MacOSDynamicDependencyAudit.verify(
           binaryPath: fatBin, appBundlePath: appRoot)).isPure)
+      try await MacOSArtifacts.ensureFrameworkRpath(binary: fatBin)
+      try await MacOSArtifacts.ensureFrameworkRpath(binary: fatBin)
+      #expect(
+        try await MacOSDynamicDependencyAudit.verify(
+          binaryPath: fatBin, appBundlePath: appRoot
+        ).isPure)
     }
 
     @Test("Allows embedded dylib, Swift OS runtime, weak absent dylib, and executes relocated")
@@ -362,6 +370,82 @@ struct MacOSDependencyVerificationTests {
         binaryPath: dupBin, appBundlePath: appRoot
       )
       #expect(!dupReport.isPure)
+    }
+
+    @Test("Every helper rechecks shared libraries with its own executable root")
+    func helperRoots() async throws {
+      let root = try Self.makeTempDir("helper-roots")
+      defer { try? PackageFileSystem.removeItemIfExists(at: root) }
+      let main = "\(root)/main"
+      let first = "\(root)/A/runner"
+      let second = "\(root)/B/runner"
+      let mid = "\(root)/Shared/mid.dylib"
+      let leaf = "\(root)/A/leaf.dylib"
+      for dir in ["A", "B", "Shared"] {
+        try PackageFileSystem.createDirectory(at: "\(root)/\(dir)")
+      }
+      try await Self.buildHelperDylib(at: leaf, installName: "@executable_path/leaf.dylib")
+      try PackageFileSystem.writeUTF8(
+        "extern int serena_magic(void); int shared(void) { return serena_magic(); }",
+        to: "\(root)/mid.c")
+      try await Self.runTool(
+        "clang",
+        [
+          "-dynamiclib", "-install_name", "@rpath/mid.dylib", "\(root)/mid.c", leaf, "-o", mid,
+        ])
+      try PackageFileSystem.writeUTF8(
+        "extern int shared(void); int main(void) { return shared(); }", to: "\(root)/runner.c")
+      try await Self.runTool(
+        "clang",
+        [
+          "\(root)/runner.c", mid, "-o", first, "-Wl,-rpath,@executable_path/../Shared",
+        ])
+      try PackageFileSystem.copyItem(from: first, to: second)
+      try PackageFileSystem.writeUTF8("int main(void) { return 0; }", to: "\(root)/main.c")
+      try await Self.runTool("clang", ["\(root)/main.c", "-o", main])
+
+      func audit(_ helpers: [String]) async throws -> DynamicDependencyAuditReport {
+        try await MacOSDynamicDependencyAudit.verify(
+          binaryPath: main, appBundlePath: root, extraLibraries: [mid, leaf],
+          extraExecutables: helpers)
+      }
+      #expect(try await audit([first]).isPure)
+      let report = try await audit([first, second])
+      #expect(report.externalDependencies.contains { $0.contains(second) && $0.contains("leaf") })
+      try PackageFileSystem.copyItem(from: leaf, to: "\(root)/B/leaf.dylib")
+      #expect(try await audit([first, second]).isPure)
+      await #expect(throws: PackageError.self) { try await audit([mid]) }
+      await #expect(throws: PackageError.self) {
+        try await MacOSDynamicDependencyAudit.verify(
+          binaryPath: main, appBundlePath: root, expectedSDK: "999.0")
+      }
+    }
+
+    @Test("Frameworks and custom helpers require both slices, pinned upstream helpers may be thin")
+    func universalCode() async throws {
+      let root = try Self.makeTempDir("universal-code")
+      defer { try? PackageFileSystem.removeItemIfExists(at: root) }
+      let fat = "\(root)/fat"
+      let thin = "\(root)/thin"
+      try await Self.buildHelperDylib(
+        at: fat, installName: "@rpath/fat", archs: ["arm64", "x86_64"])
+      try await Self.buildHelperDylib(at: thin, installName: "@rpath/thin", archs: ["arm64"])
+      let vendor = HelperBinary(
+        source: "vendor", destination: thin,
+        signing: .preserveUpstreamSignature(expectedTeamID: "HX7739G8FX"))
+      func verify(_ artifacts: MacOSArtifacts) async throws {
+        let staged = MacOSPackager.StagedMacOSBundle(
+          binaryPath: fat, binarySizeBytes: 1, copiedBundles: [], copiedBundlePaths: [],
+          embeddedNames: [], embeddedDylibPaths: [], artifacts: artifacts)
+        try await MacOSPackager.verifyUniversalMacOSBinaries(staged: staged)
+      }
+      try await verify(MacOSArtifacts(libraries: [fat], executables: [thin], helpers: [vendor]))
+      await #expect(throws: PackageError.self) {
+        try await verify(MacOSArtifacts(libraries: [thin]))
+      }
+      await #expect(throws: PackageError.self) {
+        try await verify(MacOSArtifacts(executables: [thin]))
+      }
     }
 
     private static func makeTempDir(_ tag: String) throws -> String {

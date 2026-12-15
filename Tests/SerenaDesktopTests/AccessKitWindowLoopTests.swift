@@ -138,6 +138,12 @@ struct AccessKitWindowLoopTests {
       })
     #expect(driver.dispatchRawAction(code: 0, targetID: target))
     #expect(await waitUntilDesktopCondition { await app.inspectorModel.clicks == 1 })
+    // The app actor can publish the count before the OS thread submits its semantic tree.
+    try #require(
+      await waitUntilDesktopCondition {
+        let submitted = inspector.submittedAccessibility
+        return submitted?.tree.node(forKey: "inspector-label")?.label == "Clicks: 1"
+      })
     #expect(await app.primaryModel.clicks == 0)
     session.controller.requestClose(windowID: inspector.windowID)
     try #require(await waitUntilDesktopCondition { !driver.hasActionCallback })

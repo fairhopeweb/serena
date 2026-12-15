@@ -61,6 +61,7 @@
 
     internal struct SharedState: Sendable {
       var isDestroyed: Bool = false
+      var placementGeneration: UInt64 = 0
       var wake: (@Sendable () -> Void)?
       var navigation = WebViewNavigationState()
       var messages: [WebViewScriptMessage] = []
@@ -243,6 +244,7 @@
       else {
         return
       }
+      state.withLock { $0.placementGeneration &+= 1 }
       let x = CGFloat(placement.rect.x)
       let y = CGFloat(placement.rect.y)
       let w = max(CGFloat(placement.rect.width), 0)

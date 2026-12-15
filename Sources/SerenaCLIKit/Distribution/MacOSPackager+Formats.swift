@@ -1,5 +1,11 @@
 private import SerenaCore
 
+#if canImport(FoundationEssentials)
+  private import FoundationEssentials
+#else
+  private import Foundation
+#endif
+
 extension MacOSPackager {
   /// Parses architecture names from `lipo -info` output for both thin and universal binaries,
   /// dispatching strictly on the `lipo -info` line prefix to prevent path spoofing.
@@ -60,14 +66,23 @@ extension MacOSPackager {
     }
   }
 
-  /// Verifies that the main binary and every embedded `.dylib` inside `Contents/Frameworks/`
-  /// carry both `arm64` and `x86_64` slices when building a universal macOS package.
+  /// A vendor helper with a pinned upstream signature may ship a single native slice.
   internal static func verifyUniversalMacOSBinaries(
     staged: StagedMacOSBundle
   ) async throws(PackageError) {
-    let targets = [staged.binaryPath] + staged.embeddedDylibPaths
+    let targets =
+      [staged.binaryPath] + staged.embeddedDylibPaths + staged.artifacts.libraries
+      + staged.artifacts.executables
+    let preserved = staged.artifacts.helpers.compactMap { helper -> String? in
+      guard case .preserveUpstreamSignature = helper.signing else { return nil }
+      return helper.destination
+    }
     for target in targets {
       let output = try await PackageCommandRunner.run("lipo", arguments: ["-info", target])
+      if preserved.contains(target) {
+        let slices = parseLipoInfoArchitectures(output.stdout)
+        if slices == ["arm64"] || slices == ["x86_64"] { continue }
+      }
       try Self.verifyUniversalArchitectures(lipoOutput: output.stdout, binaryPath: target)
     }
   }
@@ -140,12 +155,17 @@ extension MacOSPackager {
       PackageFileSystem.makeTemporaryPath(in: outputDirectory, prefix: "actool-partial") + ".plist"
     defer { try? PackageFileSystem.removeItemIfExists(at: partialPlist) }
 
+    func absolute(_ path: String) -> String {
+      URL(fileURLWithPath: path).standardizedFileURL.path
+    }
     let output = try await PackageCommandRunner.runAllowingFailure(
       "xcrun",
       arguments: [
         "actool",
         "--compile",
-        resourcesDir,
+        absolute(resourcesDir),
+        "--target-device", "mac",
+        "--include-all-app-icons",
         "--platform",
         "macosx",
         "--minimum-deployment-target",
@@ -153,8 +173,8 @@ extension MacOSPackager {
         "--app-icon",
         "AppIcon",
         "--output-partial-info-plist",
-        partialPlist,
-        assetCatalogPath,
+        absolute(partialPlist),
+        absolute(assetCatalogPath),
       ]
     )
     if !output.succeeded {
@@ -172,28 +192,39 @@ extension MacOSPackager {
         stderr: detail
       )
     }
-    try Self.mergeActoolPartialPlist(at: partialPlist, intoInfoPlistAt: infoPlistPath)
+    guard
+      PackageFileSystem.isRegularFile(at: PackageFileSystem.joinPath(resourcesDir, "Assets.car"))
+    else { throw .verificationFailed(reason: "actool did not produce Assets.car") }
+    try Self.mergeActoolPartialPlist(
+      at: partialPlist, intoInfoPlistAt: infoPlistPath, compiledAppIcon: true)
   }
 
-  /// Merges a non-empty `actool` partial plist file into `infoPlistPath`, preserving mandatory
-  /// bundle identity keys.
+  /// Merge actool keys while preserving the mandatory bundle identity. The partial plist
+  /// may omit the primary icon name even when the catalog was generated successfully.
   internal static func mergeActoolPartialPlist(
-    at partialPlistPath: String,
-    intoInfoPlistAt infoPlistPath: String
+    at partialPlistPath: String, intoInfoPlistAt infoPlistPath: String,
+    compiledAppIcon: Bool = false
   ) throws(PackageError) {
-    guard PackageFileSystem.isRegularFile(at: partialPlistPath) else { return }
-    let partialBytes = try PackageFileSystem.readBytes(at: partialPlistPath)
-    guard !partialBytes.isEmpty else { return }
-    guard let partialXML = String(validating: partialBytes, as: UTF8.self) else {
-      throw .manifestParseFailed(reason: "actool partial plist is not valid UTF-8")
-    }
-    guard !partialXML.trimmingASCIIWhitespace().isEmpty else { return }
     let baseBytes = try PackageFileSystem.readBytes(at: infoPlistPath)
     guard let baseXML = String(validating: baseBytes, as: UTF8.self) else {
       throw .manifestParseFailed(reason: "Info.plist at '\(infoPlistPath)' is not valid UTF-8")
     }
-    let merged = try PackageArtifacts.mergeInfoPlist(baseXML, withOverrideXML: partialXML)
-    try PackageFileSystem.writeUTF8(merged, to: infoPlistPath)
+    var entries = try XMLPlistParser.parseRootDictionary(baseXML, field: "Info.plist")
+    if PackageFileSystem.isRegularFile(at: partialPlistPath) {
+      let partialBytes = try PackageFileSystem.readBytes(at: partialPlistPath)
+      guard let xml = String(validating: partialBytes, as: UTF8.self) else {
+        throw .manifestParseFailed(reason: "actool partial plist is not valid UTF-8")
+      }
+      if !xml.trimmingASCIIWhitespace().isEmpty {
+        let partial = try XMLPlistParser.parseRootDictionary(xml, field: "actool partial plist")
+        for (key, value) in partial where !PackageArtifacts.mandatoryInfoPlistKeys.contains(key) {
+          entries[key] = value
+        }
+      }
+    }
+    if compiledAppIcon { entries["CFBundleIconName"] = .string("AppIcon") }
+    try PackageFileSystem.writeUTF8(
+      PackageArtifacts.renderXMLPlistDocument(.dict(entries)), to: infoPlistPath)
   }
 
   /// Stages `.VolumeIcon.icns` into a DMG staging folder and marks the custom volume icon bit
@@ -259,6 +290,8 @@ extension MacOSPackager {
       options: options
     )
 
+    try context.clearStagingDirectory(
+      at: context.artifactPath, binaryPath: binaryPath, resourceBundles: resourceBundles)
     try await Self.buildAndNotarizeProductPKG(
       stageDir: stageDir,
       payloadRoot: payloadRoot,
@@ -304,10 +337,10 @@ extension MacOSPackager {
       ]
     )
 
-    try PackageFileSystem.removeItemIfExists(at: context.artifactPath)
     var productArgs = ["--package", componentPkg]
     if let installerSign = options.installerSignIdentity {
       productArgs.append(contentsOf: ["--sign", installerSign])
+      if let keychain = options.keychainPath { productArgs += ["--keychain", keychain] }
     }
     productArgs.append(context.artifactPath)
     _ = try await PackageCommandRunner.run("productbuild", arguments: productArgs)
@@ -318,18 +351,6 @@ extension MacOSPackager {
         arguments: ["--check-signature", context.artifactPath]
       )
     }
-    if let profile = options.notarizeProfile {
-      _ = try await PackageCommandRunner.run(
-        "xcrun",
-        arguments: [
-          "notarytool", "submit", context.artifactPath,
-          "--keychain-profile", profile, "--wait",
-        ]
-      )
-      _ = try await PackageCommandRunner.run(
-        "xcrun",
-        arguments: ["stapler", "staple", context.artifactPath]
-      )
-    }
+    try await MacOSSigning(options: options).notarize(context.artifactPath)
   }
 }

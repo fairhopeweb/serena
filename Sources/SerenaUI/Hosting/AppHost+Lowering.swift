@@ -301,7 +301,6 @@ extension LoweringSession {
 
     let stampedNodes = cache.storeEvaluatedSubtree(
       slotPath: slotPath, slotIndex: slotIndex, debugID: debugID,
-      previousCount: existing?.evaluationCount ?? 0,
       countEvaluation: evaluatedSlots.insert(slotIndex).inserted, inputs: builderInputs,
       dependencies: dependencies,
       subtreeLayer: subtreeLayer, loweredNodes: result.nodes, childPaths: childPaths,

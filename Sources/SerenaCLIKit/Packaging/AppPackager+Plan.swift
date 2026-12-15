@@ -146,18 +146,32 @@ extension AppPackager {
         "Embed Mac App Store provisioning profile '\(masProfile)' and verify app-sandbox"
       )
     }
+    for framework in options.manifest?.embeddedFrameworks ?? [] {
+      steps.append("Embed framework '\(framework)' and audit nested Mach-O code")
+    }
+    for resource in options.manifest?.stagedResources ?? [] {
+      steps.append("Stage '\(resource.source)' in Contents/Resources/\(resource.destination)")
+    }
+    for helper in options.manifest?.helperBinaries ?? [] {
+      switch helper.signing {
+      case .signWithEntitlements(let path):
+        steps.append("Sign '\(helper.destination)' with entitlements '\(path)'")
+      case .preserveUpstreamSignature(let team):
+        steps.append("Verify '\(helper.destination)' preserves team '\(team)'")
+      }
+    }
     if options.strip {
       steps.append("Strip Mach-O binary via strip -x")
     }
     steps.append("Audit otool -L and embed any non-OS dylibs into Contents/Frameworks/")
     if options.universal {
-      steps.append("Verify arm64 + x86_64 slices across binary and embedded dylibs via lipo -info")
+      steps.append("Verify arm64 + x86_64 slices across app and embedded code via lipo -info")
     }
     if options.sign != .none {
       steps.append("Code-sign bundle inside-out (\(Self.describeSignMode(options.sign)))")
     }
     if options.verify {
-      steps.append("Verify otool -L purity and codesign --verify --deep --strict")
+      steps.append("Audit Mach-O dependencies, SDK stamps and individual code signatures")
     }
     steps.append(contentsOf: Self.macOSDistributionDryRunSteps(for: context))
     return steps
@@ -168,37 +182,25 @@ extension AppPackager {
   ) -> [String] {
     let options = context.options
     var steps: [String] = []
-    if options.format == .app || options.format == .dmg {
-      if let profile = options.notarizeProfile {
-        steps.append(
-          "Notarize '\(context.displayName).app' via Apple notarytool (profile '\(profile)') "
-            + "and staple ticket to bundle"
-        )
-      }
-    }
     if options.format == .dmg {
+      if options.manifest?.dmgLayout != nil {
+        steps.append("Write Finder layout to .DS_Store")
+      }
       steps.append(
         "Stage .VolumeIcon.icns + /Applications symlink and create compressed UDZO disk image "
-          + "'\(context.artifactPath)' via hdiutil"
+          + "'\(context.artifactPath)' via hdiutil, retaining '\(context.displayName).app'"
       )
-      if let profile = options.notarizeProfile {
-        steps.append(
-          "Notarize '\(context.artifactPath)' via Apple notarytool (profile '\(profile)') "
-            + "and staple ticket to DMG"
-        )
-      }
     } else if options.format == .pkg {
-      steps.append(
-        "Build non-relocatable component package via pkgbuild (--component-plist)"
-      )
+      steps.append("Build non-relocatable component package via pkgbuild (--component-plist)")
       let signNote = options.installerSignIdentity.map { " signed with '\($0)'" } ?? ""
       steps.append("Wrap product archive '\(context.artifactPath)' via productbuild\(signNote)")
-      if let profile = options.notarizeProfile {
-        steps.append(
-          "Notarize '\(context.artifactPath)' via Apple notarytool (profile '\(profile)') "
-            + "and staple ticket to PKG"
-        )
-      }
+    }
+    if options.notarizing {
+      let outputs = options.format == .dmg ? " and '\(context.displayName).app'" : ""
+      steps.append(
+        "Submit '\(context.artifactPath)' once via notarytool, staple and validate "
+          + "'\(context.artifactPath)'\(outputs)"
+      )
     }
     return steps
   }
@@ -292,6 +294,8 @@ extension AppPackager {
       return "none"
     case .adHoc:
       return "ad-hoc '-'"
+    case .localDevelopment(let id):
+      return "local identity '\(id)'"
     case .identity(let id):
       return "identity '\(id)'"
     }

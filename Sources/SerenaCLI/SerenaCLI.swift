@@ -1,7 +1,9 @@
 internal import ArgumentParser
 private import Logging
 internal import SerenaCLIKit
+private import SerenaComparison
 private import SerenaCore
+internal import SerenaPerf
 
 /// Top-level `serena` developer CLI built on `ArgumentParser` with `package` as the default
 /// subcommand, global `--log-level`, and stderr-only structured `swift-log` bootstrap.
@@ -15,6 +17,7 @@ struct SerenaRootCommand: AsyncParsableCommand {
       PackageCommand.self,
       InitCommand.self,
       DevCommand.self,
+      CompareCommand.self,
       DoctorCommand.self,
       MCPCommand.self,
       VersionCommand.self,
@@ -302,6 +305,31 @@ struct DoctorCommand: AsyncParsableCommand {
     let report = await Doctor.run(packagePath: packagePath, manifestPath: manifest, format: format)
     print(try report.rendered(json: json))
     if !report.ok { throw ExitCode.failure }
+  }
+}
+
+/// Runs two benchmark executables as one paired regression experiment.
+struct CompareCommand: AsyncParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "compare",
+    abstract: "Compare benchmark executables in randomized pairs and fail on regression.",
+    discussion: "Each executable must print serena-bench JSON or a JSON object of numeric costs. "
+      + "The gate uses per-benchmark p50Ms or all named costs. Lower values are better."
+  )
+
+  @OptionGroup
+  var global: SerenaGlobalOptions
+
+  @OptionGroup
+  var options: BenchRunOptions
+
+  mutating func validate() throws {
+    try options.validateComparison()
+  }
+
+  mutating func run() async throws {
+    SerenaRootCommand.configureLogging(global: global)
+    try await options.runComparison()
   }
 }
 

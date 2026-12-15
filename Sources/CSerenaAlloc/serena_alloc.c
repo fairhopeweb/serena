@@ -14,14 +14,15 @@
 #include <TargetConditionals.h>
 #include <mach/mach.h>
 #include <malloc/malloc.h>
-#if defined(TARGET_OS_OSX) && TARGET_OS_OSX
 #include <pthread.h>
+#if defined(TARGET_OS_OSX) && TARGET_OS_OSX
 #include <stdatomic.h>
 #endif
 #elif defined(__linux__)
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/resource.h>
+#include <time.h>
 #include <unistd.h>
 #if defined(__GLIBC__)
 #include <malloc.h>
@@ -153,6 +154,39 @@ static size_t serena_read_proc_self_status(char *buf, size_t cap) {
   return total;
 }
 #endif
+
+SerenaThreadCPUTime serena_read_thread_cpu_time(void) {
+  SerenaThreadCPUTime time = { 0, 0 };
+#if defined(__APPLE__)
+  thread_basic_info_data_t info;
+  mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
+  // pthread owns this send right. Sampling must not create or deallocate a port.
+  mach_port_t current = pthread_mach_thread_np(pthread_self());
+  if (thread_info(current, THREAD_BASIC_INFO, (thread_info_t)&info, &count) == KERN_SUCCESS) {
+    time.user_seconds = info.user_time.seconds + info.user_time.microseconds * 1e-6;
+    time.system_seconds = info.system_time.seconds + info.system_time.microseconds * 1e-6;
+  }
+#elif defined(__linux__)
+  // The thread clock gives only total CPU. Prefer the per-thread split when available.
+  struct rusage usage;
+  if (getrusage(RUSAGE_THREAD, &usage) == 0) {
+    time.user_seconds = usage.ru_utime.tv_sec + usage.ru_utime.tv_usec * 1e-6;
+    time.system_seconds = usage.ru_stime.tv_sec + usage.ru_stime.tv_usec * 1e-6;
+  } else {
+    struct timespec total;
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &total) == 0) {
+      time.user_seconds = total.tv_sec + total.tv_nsec * 1e-9;
+    }
+  }
+#elif defined(_WIN32)
+  FILETIME creation, exit_time, kernel, user;
+  if (GetThreadTimes(GetCurrentThread(), &creation, &exit_time, &kernel, &user)) {
+    time.user_seconds = (((uint64_t)user.dwHighDateTime << 32) | user.dwLowDateTime) * 1e-7;
+    time.system_seconds = (((uint64_t)kernel.dwHighDateTime << 32) | kernel.dwLowDateTime) * 1e-7;
+  }
+#endif
+  return time;
+}
 
 uint64_t serena_read_process_rss_bytes(void) {
 #if defined(__APPLE__)

@@ -6,6 +6,12 @@ import Testing
 
 @testable import SerenaWebView
 
+#if canImport(FoundationEssentials)
+  import FoundationEssentials
+#else
+  import Foundation
+#endif
+
 @Suite("NativeSurfaceDriver & Cross-Platform WebViewDriver")
 struct NativeSurfaceAndWebViewTests {
   @Test("NativeSurfaceID generates monotonic non-zero IDs and EmbeddedSurfaceHandle validity")
@@ -349,6 +355,70 @@ struct WebViewDriverBackendTests {
         _ = try driver.createWebView(parentWindow: nil, configuration: configuration, wake: nil)
       }
     }
+  }
+
+  @Test("WebView2 authorizes one exact inline document per active main frame")
+  func webView2InlineDocument() {
+    let visits = Mutex<[String]>([])
+    let delegates = WebViewDelegates(decideNavigation: { request in
+      visits.withLock { $0.append(request.url.absoluteString) }
+      return .allow
+    })
+    let config = WebViewConfiguration(allowedHosts: ["example.org"], delegates: delegates)
+    let callbacks = NativeBrowserCallbacks(configuration: config, wake: nil)
+    let other = NativeBrowserCallbacks(configuration: config, wake: nil)
+    let data = "data:text/html;charset=utf-8;base64,PHA+8J+MjzwvcD4="
+    callbacks.prepareHTML("<p>🌏</p>")
+    #expect(!other.allows(data, isMainFrame: true))
+    #expect(!callbacks.allows(data, isMainFrame: false))
+    #expect(callbacks.allows(data, isMainFrame: true))
+    #expect(!callbacks.allows(data, isMainFrame: true))
+    #expect(visits.withLock { $0 } == ["about:blank"])
+    callbacks.changed(
+      url: data, title: data, loading: false, back: false, forward: false, error: nil)
+    #expect(callbacks.navigation.currentURL == "about:blank")
+    #expect(callbacks.navigation.title.isEmpty)
+    #expect(!callbacks.allows("https://elsewhere.org/", isMainFrame: true))
+    #expect(callbacks.allows("https://example.org/", isMainFrame: true))
+  }
+
+  @Test("WebView2 rejects mismatched, superseded, revoked and retired inline loads")
+  func webView2InlineRevocation() {
+    let callbacks = NativeBrowserCallbacks(configuration: .init(), wake: nil)
+    let data = "data:text/html;charset=utf-8;base64,YQ=="
+    callbacks.prepareHTML("a")
+    #expect(!callbacks.allows("data:text/html;charset=utf-8;base64,Yg==", isMainFrame: true))
+    #expect(!callbacks.allows(data, isMainFrame: true))
+    callbacks.prepareHTML("a")
+    callbacks.prepareHTML("b")
+    #expect(!callbacks.allows(data, isMainFrame: true))
+    callbacks.prepareHTML("a")
+    callbacks.prepareHTML(nil)
+    #expect(!callbacks.allows(data, isMainFrame: true))
+    callbacks.prepareHTML("a")
+    #expect(callbacks.allows("about:blank", isMainFrame: true))
+    #expect(!callbacks.allows(data, isMainFrame: true))
+    callbacks.prepareHTML("a")
+    callbacks.cancelAll()
+    #expect(!callbacks.allows(data, isMainFrame: true))
+    callbacks.prepareHTML("a")
+    #expect(!callbacks.allows(data, isMainFrame: true))
+    #expect(!callbacks.allows("about:blank", isMainFrame: true))
+  }
+
+  @Test("WebView2 inline loads respect the local HTML setting and delegate cancellation")
+  func webView2InlinePolicy() {
+    let data = "data:text/html;charset=utf-8;base64,YQ=="
+    let disabled = NativeBrowserCallbacks(configuration: .init(allowLocalHTML: false), wake: nil)
+    disabled.prepareHTML("a")
+    #expect(!disabled.allows(data, isMainFrame: true))
+    let delegates = WebViewDelegates(decideNavigation: { request in
+      request.url.absoluteString == "about:blank" ? .cancel : .allow
+    })
+    let callbacks = NativeBrowserCallbacks(configuration: .init(delegates: delegates), wake: nil)
+    callbacks.prepareHTML("a")
+    #expect(!callbacks.allows(data, isMainFrame: true))
+    #expect(!callbacks.allows(data, isMainFrame: true))
   }
 
   @Test("LinuxWebKitGTKDriver & Win32WebViewDriver probe cleanly and return crisp errors")

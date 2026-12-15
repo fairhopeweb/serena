@@ -330,12 +330,51 @@ internal enum PackageFileSystem {
 }
 
 extension PackageFileSystem {
-  private static func validateDisjointPaths(
+  /// Resolve copy roots just as the staging code does. Check file identities as well when a
+  /// credential has multiple hard links, since two hard links have unrelated canonical paths.
+  internal static func validateCopySources(
+    _ sources: [String], excluding credentials: [String]
+  ) throws(PackageError) {
+    guard !credentials.isEmpty else { return }
+    for source in sources {
+      try validateDisjointPaths(output: source, inputs: credentials)
+    }
+    let manager = FileManager.default
+    let linked = credentials.compactMap { path -> [FileAttributeKey: Any]? in
+      guard let attrs = try? manager.attributesOfItem(atPath: canonicalPath(path)),
+        (POSIXFileIO.extractInt64(attrs[.referenceCount]) ?? 1) > 1
+      else { return nil }
+      return attrs
+    }
+    guard !linked.isEmpty else { return }
+    var pending = sources.map(canonicalPath)
+    while let path = pending.popLast() {
+      guard let attrs = try? manager.attributesOfItem(atPath: path) else {
+        throw .invalidPath(field: "copy source", path: path, reason: "cannot inspect file")
+      }
+      if linked.contains(where: { isSameFileIdentity($0, attrs) }) {
+        throw .invalidPath(field: "copy source", path: path, reason: "links to signing credentials")
+      }
+      if attrs[.type] as? FileAttributeType == .typeDirectory {
+        for child in try contentsOfDirectory(at: path) {
+          pending.append(joinPath(path, child))
+        }
+      }
+    }
+  }
+
+  internal static func validateDisjointPaths(
     output: String,
     inputs: [String]
   ) throws(PackageError) {
     func key(_ path: String) -> String {
-      Self.normalizedComparisonKey(Self.canonicalPath(path))
+      let canonical = Self.normalizedComparisonKey(Self.canonicalPath(path))
+      #if os(macOS)
+        // Destination files may not exist yet on a case-insensitive volume.
+        return canonical.lowercased()
+      #else
+        return canonical
+      #endif
     }
     func contains(_ directory: String, _ path: String) -> Bool {
       path == directory || path.hasPrefix(directory.hasSuffix("/") ? directory : directory + "/")

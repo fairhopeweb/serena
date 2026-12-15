@@ -1,5 +1,5 @@
 private import SerenaCore
-private import SerenaInspector
+package import SerenaInspector
 
 #if canImport(FoundationEssentials)
   internal import FoundationEssentials
@@ -51,9 +51,17 @@ package struct SparkleConfig: Codable, Sendable, Equatable {
   package var feedURL: String
   package var publicEDKey: String
 
-  package init(feedURL: String, publicEDKey: String) {
+  package var enableAutomaticChecks: Bool?
+  package var automaticallyUpdate: Bool?
+
+  package init(
+    feedURL: String, publicEDKey: String, enableAutomaticChecks: Bool? = nil,
+    automaticallyUpdate: Bool? = nil
+  ) {
     self.feedURL = feedURL
     self.publicEDKey = publicEDKey
+    self.enableAutomaticChecks = enableAutomaticChecks
+    self.automaticallyUpdate = automaticallyUpdate
   }
 }
 
@@ -76,6 +84,11 @@ package struct SerenaAppManifest: Codable, Sendable, Equatable {
   package var documentTypes: [DocumentTypeEntry]?
   package var privacyDescriptions: [String: String]?
   package var sparkle: SparkleConfig?
+  package var embeddedFrameworks: [String]?
+  package var helperBinaries: [HelperBinary]?
+  package var stagedResources: [StagedResource]?
+  package var infoPlistEntries: [String: JSONValue]?
+  package var dmgLayout: DMGLayout?
   package var entitlements: String?
   package var infoPlistMerge: String?
   package var assetCatalog: String?
@@ -109,6 +122,11 @@ package struct SerenaAppManifest: Codable, Sendable, Equatable {
     documentTypes: [DocumentTypeEntry]? = nil,
     privacyDescriptions: [String: String]? = nil,
     sparkle: SparkleConfig? = nil,
+    embeddedFrameworks: [String]? = nil,
+    helperBinaries: [HelperBinary]? = nil,
+    stagedResources: [StagedResource]? = nil,
+    infoPlistEntries: [String: JSONValue]? = nil,
+    dmgLayout: DMGLayout? = nil,
     entitlements: String? = nil,
     infoPlistMerge: String? = nil,
     assetCatalog: String? = nil,
@@ -141,6 +159,11 @@ package struct SerenaAppManifest: Codable, Sendable, Equatable {
     self.documentTypes = documentTypes
     self.privacyDescriptions = privacyDescriptions
     self.sparkle = sparkle
+    self.embeddedFrameworks = embeddedFrameworks
+    self.helperBinaries = helperBinaries
+    self.stagedResources = stagedResources
+    self.infoPlistEntries = infoPlistEntries
+    self.dmgLayout = dmgLayout
     self.entitlements = entitlements
     self.infoPlistMerge = infoPlistMerge
     self.assetCatalog = assetCatalog
@@ -230,6 +253,7 @@ package struct SerenaAppManifest: Codable, Sendable, Equatable {
     }
     try Self.validatePathsAndMetadata(self)
     try Self.validateNestedEntries(self)
+    try validateMacOSArtifacts()
   }
 }
 
@@ -250,6 +274,11 @@ extension SerenaAppManifest {
     "documentTypes",
     "privacyDescriptions",
     "sparkle",
+    "embeddedFrameworks",
+    "helperBinaries",
+    "stagedResources",
+    "infoPlistEntries",
+    "dmgLayout",
     "entitlements",
     "infoPlistMerge",
     "assetCatalog",
@@ -273,7 +302,9 @@ extension SerenaAppManifest {
   private static let allowedDocumentTypeKeys: Set<String> = [
     "name", "role", "extensions", "contentTypes", "mimeTypes", "iconFile",
   ]
-  private static let allowedSparkleKeys: Set<String> = ["feedURL", "publicEDKey"]
+  private static let allowedSparkleKeys: Set<String> = [
+    "feedURL", "publicEDKey", "enableAutomaticChecks", "automaticallyUpdate",
+  ]
 
   private static func validateStrictJSONStructure(_ root: JSONValue) throws(PackageError) {
     guard let object = root.objectValue else {
@@ -295,6 +326,7 @@ extension SerenaAppManifest {
         throw .manifestParseFailed(reason: "unknown key 'sparkle.\(key)' in serena.json")
       }
     }
+    try Self.validateArtifactKeys(object)
     if let schemesVal = object["urlSchemes"], schemesVal != .null {
       try Self.validateObjectArrayKeys(
         schemesVal,
@@ -311,7 +343,7 @@ extension SerenaAppManifest {
     }
   }
 
-  private static func validateObjectArrayKeys(
+  internal static func validateObjectArrayKeys(
     _ value: JSONValue,
     field: String,
     allowedKeys: Set<String>
@@ -451,7 +483,7 @@ extension SerenaAppManifest {
     }
   }
 
-  private static func validateSingleLineText(
+  internal static func validateSingleLineText(
     _ text: String,
     field: String,
     forbiddenBytes: [UInt8] = []
