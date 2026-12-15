@@ -7,8 +7,8 @@ extension LazyStackHelpers {
   internal static func itemPath(
     _ p: StructuralPath, tag: UInt8, idx: Int, key: AnyHashable?
   ) -> StructuralPath {
-    let base = p.child(tag: tag, value: UInt64(bitPattern: Int64(idx)))
-    return key.map { base.child(id: $0) } ?? base
+    if let key { return p.child(tag: tag, value: 0).child(id: key) }
+    return p.child(tag: tag, value: UInt64(bitPattern: Int64(idx)))
   }
 
   internal static func makeCollectionKeyProvider<Data: RandomAccessCollection, ID: Hashable>(
@@ -21,7 +21,7 @@ extension LazyStackHelpers {
 // MARK: - LazyVStack & LazyHStack
 
 /// Lazy vertical stack supporting both declarative `@ViewBuilder` composition (with alignment,
-/// spacing, and `PinnedScrollableViews`) and `O(log N)` Fenwick-tree virtualized streams.
+/// spacing, and `PinnedScrollableViews`) and `O(log N)` virtualized streams.
 public struct LazyVStack<ItemContent: View>: PrimitiveView, ViewLowerable {
   internal enum Storage {
     case declarative(
@@ -55,10 +55,13 @@ public struct LazyVStack<ItemContent: View>: PrimitiveView, ViewLowerable {
     estimatedItemHeight: Double = 44.0,
     spacing: Float = 0,
     overscan: Int = 4,
+    autoMeasureRowHeights: Bool = false,
     @ViewBuilder content: @escaping @AppActor (Int) -> ItemContent
   ) {
     self.storage = .indexed(
-      .init(false, count, controller, estimatedItemHeight, spacing, overscan, content)
+      .init(
+        false, count, controller, estimatedItemHeight, spacing, overscan, content,
+        autoMeasureRowHeights: autoMeasureRowHeights)
     )
   }
 
@@ -69,13 +72,14 @@ public struct LazyVStack<ItemContent: View>: PrimitiveView, ViewLowerable {
     controller: ListController? = nil,
     estimatedItemHeight: Double = 44.0,
     spacing: Float = 0,
+    autoMeasureRowHeights: Bool = false,
     @ViewBuilder content: @escaping @AppActor (Data.Element) -> ItemContent
   ) {
     var cfg = LazyLinearConfig<ItemContent>(
       false, data.count, controller, estimatedItemHeight, spacing, 4
     ) { content(data[data.index(data.startIndex, offsetBy: $0)]) }
-    cfg.idResolver = LazyStackHelpers.makeCollectionIDResolver(data: data, id: id)
-    cfg.rowKeyProvider = LazyStackHelpers.makeCollectionKeyProvider(data: data, id: id)
+    cfg.data = ListRowSource(data, id: id)
+    cfg.autoMeasureRowHeights = autoMeasureRowHeights
     self.storage = .indexed(cfg)
   }
 
@@ -85,6 +89,7 @@ public struct LazyVStack<ItemContent: View>: PrimitiveView, ViewLowerable {
     controller: ListController? = nil,
     estimatedItemHeight: Double = 44.0,
     spacing: Float = 0,
+    autoMeasureRowHeights: Bool = false,
     @ViewBuilder content: @escaping @AppActor (Data.Element) -> ItemContent
   ) where Data.Element: Identifiable {
     self.init(
@@ -93,6 +98,7 @@ public struct LazyVStack<ItemContent: View>: PrimitiveView, ViewLowerable {
       controller: controller,
       estimatedItemHeight: estimatedItemHeight,
       spacing: spacing,
+      autoMeasureRowHeights: autoMeasureRowHeights,
       content: content
     )
   }
@@ -124,7 +130,7 @@ public struct LazyVStack<ItemContent: View>: PrimitiveView, ViewLowerable {
 }
 
 /// Lazy horizontal stack supporting both declarative `@ViewBuilder` composition (with alignment,
-/// spacing, and `PinnedScrollableViews`) and `O(log N)` Fenwick-tree virtualized streams.
+/// spacing, and `PinnedScrollableViews`) and `O(log N)` virtualized streams.
 public struct LazyHStack<ItemContent: View>: PrimitiveView, ViewLowerable {
   internal enum Storage {
     case declarative(
@@ -177,8 +183,7 @@ public struct LazyHStack<ItemContent: View>: PrimitiveView, ViewLowerable {
     var cfg = LazyLinearConfig<ItemContent>(
       true, data.count, controller, estimatedItemWidth, spacing, 4
     ) { content(data[data.index(data.startIndex, offsetBy: $0)]) }
-    cfg.idResolver = LazyStackHelpers.makeCollectionIDResolver(data: data, id: id)
-    cfg.rowKeyProvider = LazyStackHelpers.makeCollectionKeyProvider(data: data, id: id)
+    cfg.data = ListRowSource(data, id: id)
     self.storage = .indexed(cfg)
   }
 

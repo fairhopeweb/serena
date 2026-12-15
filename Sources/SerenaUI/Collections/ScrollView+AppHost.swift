@@ -21,15 +21,18 @@ extension SerenaAppHost {
     await subtreeCache.scrollHost.setScrollOffset(
       for: id, offset: offset, animated: animated, session: session
     )
+    await deliverScrollUpdates()
     await refreshNativeSurfaceScrollPlacementsIfNeeded()
   }
 
   public func syncScrollState() async {
     await subtreeCache.scrollHost.syncScrollState(session: session)
+    await deliverScrollUpdates()
   }
 
   internal func applyPendingProgrammaticScrollPositions() async {
     await subtreeCache.scrollHost.applyPendingProgrammaticScrollPositions(session: session)
+    await deliverScrollUpdates(afterCommit: true)
   }
 
   internal func syncUserScrollPosition(for id: NodeID) async {

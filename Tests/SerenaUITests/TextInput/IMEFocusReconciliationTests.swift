@@ -353,7 +353,7 @@ struct IMEFocusReconciliationTests {
     }
   }
 
-  @Test("Deleting, replacing, or shifting an offscreen keyed row cancels preedit without refocus")
+  @Test("Offscreen preedit follows its row key and cancels if that key disappears")
   func keyedOffscreenRowIdentityChanges() async throws {
     enum Mutation { case delete, replace, shift, replaceAndRemountLazyStack, emptyRefAndUnmount }
     let mutations: [Mutation] = [
@@ -391,6 +391,12 @@ struct IMEFocusReconciliationTests {
         model.showList = false
       }
       _ = await host.commit(at: 0.4)
+      if mutation == .shift {
+        #expect(host.focusedNodeID == field0 && host.activeTextInputSession == .active(anchor: nil))
+        try await host.dispatch(.ime(.commit("kept")), at: 0.5)
+        #expect(model.texts["item-0"] == "basekept")
+        continue
+      }
       #expect(host.focusedNodeID == nil && host.activeTextInputSession == .inactive)
       try await host.dispatch(.ime(.commit("stale")), at: 0.5)
       #expect(model.texts["item-0"] == "base" && model.texts["item-60"] == nil)

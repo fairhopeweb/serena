@@ -374,18 +374,13 @@ extension AppSession {
     guard node.scrollEnabled else { return nil }
     let viewW = Double(Self.finiteNonNegative(rect.width))
     let viewH = Double(Self.finiteNonNegative(rect.height))
+    let viewport = SIMD2(viewW, viewH)
     if let override = node.scrollContentSizeOverride {
-      let contentW = max(override.x.isFinite ? max(override.x, 0.0) : 0.0, viewW)
-      let contentH = max(override.y.isFinite ? max(override.y, 0.0) : 0.0, viewH)
-      return ScrollSpec(
-        contentSize: SIMD2(contentW, contentH), viewportSize: SIMD2(viewW, viewH),
-        axisLock: node.scrollAxisLock, virtualScrollBaseOffset: node.virtualScrollBaseOffset,
-        isVirtualScroll: true, scrollShowsIndicators: node.scrollShowsIndicators
-      )
+      return ScrollSpec(node: node, contentSize: override, viewportSize: viewport)
     }
     var editingHead: LayoutRect?
-    var maxRight = viewW
-    var maxBottom = viewH
+    var maxRight = 0.0
+    var maxBottom = 0.0
     let padTrailing = Double(
       Self.finiteNonNegative(node.style.padding.trailing)
         + Self.finiteNonNegative(node.style.border.trailing)
@@ -415,10 +410,7 @@ extension AppSession {
       if relBottom.isFinite { maxBottom = max(maxBottom, relBottom) }
     }
     var spec = ScrollSpec(
-      contentSize: SIMD2(max(maxRight, 0.0), max(maxBottom, 0.0)),
-      viewportSize: SIMD2(viewW, viewH), axisLock: node.scrollAxisLock,
-      virtualScrollBaseOffset: node.virtualScrollBaseOffset,
-      scrollShowsIndicators: node.scrollShowsIndicators
+      node: node, contentSize: SIMD2(maxRight, maxBottom), viewportSize: viewport
     )
     spec.editingHead = editingHead
     return spec

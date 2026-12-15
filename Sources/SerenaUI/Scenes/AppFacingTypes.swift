@@ -50,7 +50,10 @@
 @_exported public import enum SerenaHostSPI.TitlebarStyle
 @_exported public import struct SerenaLayout.EdgeInsets
 @_exported public import struct SerenaLayout.LayoutRect
+@_exported public import enum SerenaLayout.RowHeightEstimate
 @_exported public import class SerenaRuntime.AppActor
 @_exported public import enum SerenaRuntime.CanvasPrimitive
+@_exported public import struct SerenaRuntime.ScrollIndicatorStyle
+@_exported public import enum SerenaRuntime.ScrollPhase
 @_exported public import struct SerenaText.FontWeight
 @_exported public import struct SerenaText.TextStyle

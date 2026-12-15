@@ -79,10 +79,8 @@ extension SerenaAppHost {
     protectedStatePath: StructuralPath? = nil
   ) -> (LoweredNode, LoweredRootResult) {
     let result = evaluateAndLowerRoot(
-      commitMode: true,
-      slotTransactions: slotTransactions,
-      currentTime: timestamp,
-      protectedStatePath: protectedStatePath
+      commitMode: true, slotTransactions: slotTransactions,
+      currentTime: timestamp, protectedStatePath: protectedStatePath
     )
     var node = result.node
     if let activeTransaction {
@@ -101,31 +99,49 @@ extension SerenaAppHost {
   ) -> LoweredRootResult {
     let sessionRef = session
     let recorder = commitMode ? EnvironmentAccessRecorder() : nil
-    var lowering = LoweringSession(
-      environment: environment,
-      scale: scale,
-      focusedNodeID: tables.effectiveFocusedNodeID,
-      pressedNodeID: pointerArena.activePressedNodeID,
-      cache: subtreeCache,
-      isCommit: commitMode,
-      accessRecorder: recorder,
-      layoutRectLookup: { sessionRef.lastLayoutRect(for: $0) },
-      activeSlotTransactions: slotTransactions,
-      currentTime: currentTime ?? lastTimestamp
-    )
-    let lowered: [LoweredNode]
+    let geometry = self.geometry
+    func makeSession() -> LoweringSession {
+      var lowering = LoweringSession(
+        environment: environment,
+        scale: scale,
+        focusedNodeID: tables.effectiveFocusedNodeID,
+        pressedNodeID: pointerArena.activePressedNodeID,
+        cache: subtreeCache,
+        isCommit: commitMode,
+        accessRecorder: recorder,
+        layoutRectLookup: { sessionRef.lastLayoutRect(for: $0) },
+        activeSlotTransactions: slotTransactions,
+        currentTime: currentTime ?? lastTimestamp
+      )
+      lowering.visualRectLookup = { geometry.visualRect($0, session: sessionRef) }
+      return lowering
+    }
+    var lowering = makeSession()
+    var rootNode: LoweredNode
     var protectedPathWasVisited = false
     if commitMode {
-      subtreeCache.tracker.clearRootDirty()
       let tracker = subtreeCache.tracker
-      lowered = EnvironmentValues.$current.withValue(environment) {
-        EnvironmentValues.$activeRecorder.withValue(recorder) {
-          withObservationTracking(options: .didSet) {
-            lowering.lowerView(root, path: .root, overlayPatch: nil)
-          } onChange: { [weak tracker] _ in
-            tracker?.markRootDirty()
+      // Only the settled window can prune state. A presentation withdrawal can consume
+      // a one-shot callback during measurement, so carry it through to the final commit.
+      var probes = ScrollLayoutProgress()
+      while true {
+        tracker.clearRootDirty()
+        let lowered = EnvironmentValues.$current.withValue(environment) {
+          EnvironmentValues.$activeRecorder.withValue(recorder) {
+            withObservationTracking(options: .didSet) {
+              lowering.lowerView(root, path: .root, overlayPatch: nil)
+            } onChange: { [weak tracker] _ in
+              tracker?.markRootDirty()
+            }
           }
         }
+        rootNode = wrapRootWithPresentations(lowered, lowering: &lowering)
+        guard probes.canMeasure, resolveScrollLayout(in: rootNode, progress: &probes) else {
+          break
+        }
+        let callbacks = lowering.collectedPostCommitCallbacks
+        lowering = makeSession()
+        lowering.collectedPostCommitCallbacks = callbacks
       }
       subtreeCache.pruneUnvisited(keeping: lowering.visitedSubtreePaths)
       if let protectedStatePath {
@@ -138,14 +154,13 @@ extension SerenaAppHost {
         NativeSurfaceLifecycleHelpers.dismantlePrunedEntryIfNeeded(entry, reconciler: reconciler)
       }
     } else {
-      lowered = EnvironmentValues.$current.withValue(environment) {
+      let lowered = EnvironmentValues.$current.withValue(environment) {
         EnvironmentValues.$activeRecorder.withValue(nil) {
           lowering.lowerView(root, path: .root, overlayPatch: nil)
         }
       }
+      rootNode = wrapRootWithPresentations(lowered, lowering: &lowering)
     }
-
-    let rootNode = wrapRootWithPresentations(lowered, lowering: &lowering)
     return LoweredRootResult(
       node: rootNode,
       preferenceObservers: lowering.collectedPreferenceObservers,

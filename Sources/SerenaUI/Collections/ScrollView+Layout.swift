@@ -16,6 +16,7 @@ internal struct VirtualListIdentityState {
   let count: Int
   let materializedRange: Range<Int>
   let rowKeyProvider: (@AppActor (Int) -> AnyHashable)?
+  let resolveKey: (@AppActor (AnyHashable) -> Int?)?
   let mountedRowsByNodeID: [NodeID: VirtualRowIdentity]
 }
 
@@ -25,9 +26,13 @@ internal final class ScrollHostBucket {
   internal var proxyRegistries: [UInt64: ScrollProxyRegistry] = [:]
   internal var proxyStack: [ScrollProxyRegistry] = []
   internal var scrollRegistrations: [NodeID: ScrollRuntimeCoordinator.Registration] = [:]
+  internal var insetOverlays: [NodeID: ScrollInsetOverlay] = [:]
+  internal var styledContainers: Set<NodeID> = []
+  internal var hoveredContainers: Set<NodeID> = []
   internal var stickyStates: [NodeID: StickySectionState] = [:]
   internal var activeScrollAxes: [NodeID: ScrollAxisLock] = [:]
   internal var retainedControllers: [NodeID: ListController] = [:]
+  internal var selectedKeys: [NodeID: (cursor: AnyHashable, anchor: AnyHashable)] = [:]
   internal var selectionCursors: [NodeID: (cursor: Int?, anchor: Int?)] = [:]
   internal var autoMeasureLists:
     [NodeID: (controller: ListController, rows: [(nodeID: NodeID, index: Int)])] = [:]
@@ -40,8 +45,14 @@ internal final class ScrollHostBucket {
 
   internal func recordVirtualListIdentity(
     id: NodeID, count: Int, range: Range<Int>,
-    keyProvider: (@AppActor (Int) -> AnyHashable)?, children: [LoweredNode]
+    keyProvider: (@AppActor (Int) -> AnyHashable)?, children: [LoweredNode],
+    resolveKey: (@AppActor (AnyHashable) -> Int?)? = nil
   ) {
+    if keyProvider != nil, let keys = selectedKeys[id], let controller = retainedControllers[id] {
+      selectionCursors[id] = (
+        controller.rowIndex(for: keys.cursor), controller.rowIndex(for: keys.anchor)
+      )
+    }
     var mounted: [NodeID: VirtualRowIdentity] = [:]
     mounted.reserveCapacity(children.count)
     for child in children {
@@ -50,7 +61,7 @@ internal final class ScrollHostBucket {
     }
     virtualListIdentities[id] = VirtualListIdentityState(
       count: count, materializedRange: range,
-      rowKeyProvider: keyProvider, mountedRowsByNodeID: mounted
+      rowKeyProvider: keyProvider, resolveKey: resolveKey, mountedRowsByNodeID: mounted
     )
   }
 }
@@ -76,6 +87,7 @@ internal enum ScrollRuntimeCoordinator {
     var hasAppliedInitialPosition = false
     var pendingProxyScroll: PendingProxyScroll?
     var lastAppliedProxyRevision: UInt64 = 0
+    var phaseChange: (@AppActor (ScrollPhase, ScrollPhase) -> Void)?
     var lastSyncedGeometry: ScrollGeometry?
     var targetBehavior = ScrollTargetBehavior.free
     var axisLock = ScrollAxisLock.vertical
@@ -208,21 +220,6 @@ internal enum ScrollRuntimeCoordinator {
     bucket.scrollRegistrations[id] = r
   }
 
-  internal static func evaluateObserver(
-    in bucket: ScrollHostBucket,
-    path obsPath: StructuralPath,
-    for id: NodeID,
-    geometry: ScrollGeometry
-  ) {
-    guard var r = bucket.scrollRegistrations[id],
-      let item = r.observers.first(where: { $0.path == obsPath })
-    else { return }
-    let res = item.eval(geometry, r.lastValues[item.path])
-    r.lastValues[item.path] = res.nextValue
-    bucket.scrollRegistrations[id] = r
-    res.fire?()
-  }
-
   internal static func evaluateObservers(
     in bucket: ScrollHostBucket,
     for id: NodeID,
@@ -243,6 +240,9 @@ internal enum ScrollRuntimeCoordinator {
 
   internal static func unregister(in bucket: ScrollHostBucket, id: NodeID) {
     bucket.scrollRegistrations.removeValue(forKey: id)
+    bucket.selectedKeys.removeValue(forKey: id)
+    bucket.styledContainers.remove(id)
+    bucket.hoveredContainers.remove(id)
   }
 }
 
@@ -332,48 +332,26 @@ internal enum ScrollLayoutHelpers {
     session: LoweringSession,
     eval: @escaping ScrollRuntimeCoordinator.ObserverEval
   ) -> NodeID? {
-    let fallback = nodes.isEmpty ? nil : 0
-    guard let i = nodes.firstIndex(where: { $0.descriptor.scrollEnabled }) ?? fallback else {
-      return nil
-    }
-    let id = nodes[i].descriptor.id
     let bucket = session.scrollHost
-    let wasMounted = session.previousLayoutRect(for: id) != nil
-    let (_, est) = Self.metrics(nodes[i], session)
+    guard
+      let i = nodes.firstIndex(where: {
+        $0.descriptor.scrollEnabled || bucket.insetOverlays[$0.descriptor.id] != nil
+      })
+    else { return nil }
+    let wrapper = nodes[i].descriptor.id
+    let id = bucket.insetOverlays[wrapper]?.scrollID ?? wrapper
+    observeContainer(id, in: &nodes[i])
     ScrollRuntimeCoordinator.registerObserver(in: bucket, path: obsPath, eval: eval, for: id)
-    nodes[i].geometryChangeObservers.append(
-      GeometryChangeObserver(
-        coordinateSpaces: [],
-        safeAreaInsets: .zero
-      ) { [weak bucket] proxy, _ in
-        let rect = proxy.frame
-        guard let bucket, let reg = bucket.scrollRegistrations[id] else { return (rect, nil) }
-        let (off, cSize): (SIMD2<Float>, SIMD2<Float>)
-        if let synced = reg.lastSyncedGeometry {
-          off = synced.contentOffset
-          cSize = SIMD2(
-            max(rect.width, synced.contentSize.x), max(rect.height, synced.contentSize.y))
-        } else if let pt = reg.positionBinding?.wrappedValue.point {
-          off = SIMD2(Float(pt.x), Float(pt.y))
-          cSize = SIMD2(max(rect.width, est.x), max(rect.height, est.y))
-        } else if !wasMounted {
-          off = .zero
-          cSize = SIMD2(max(rect.width, est.x), max(rect.height, est.y))
-        } else {
-          return (rect, nil)
-        }
-        let g = ScrollGeometry(
-          contentOffset: off,
-          contentSize: cSize,
-          containerSize: SIMD2(rect.width, rect.height),
-          visibleRect: LayoutRect(x: off.x, y: off.y, width: rect.width, height: rect.height)
-        )
-        ScrollRuntimeCoordinator.evaluateObserver(in: bucket, path: obsPath, for: id, geometry: g)
-        return (rect, nil)
-      }
-    )
     Self.attachCleanup(&nodes[i], id, session)
     return id
+  }
+
+  private static func observeContainer(_ target: NodeID, in node: inout LoweredNode) {
+    if node.descriptor.id == target {
+      node.descriptor.observesScrollGeometry = true
+    } else if !node.children.isEmpty {
+      observeContainer(target, in: &node.children[0])
+    }
   }
 
   /// Prevents auto-sized flex descendants aligned with `axisLock` from shrinking to fit the

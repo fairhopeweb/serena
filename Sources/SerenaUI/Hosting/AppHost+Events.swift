@@ -23,6 +23,7 @@ extension SerenaAppHost {
         accentColor: environment.theme.palette.accent, session: session,
         subtreeCache: subtreeCache, markNeedsPresent: { needsPresent = true }
       )
+      await syncIndicatorHover()
       notifyWakeNeeded()
     case .key(let key):
       keyboardRouter.handleKey(
@@ -41,6 +42,7 @@ extension SerenaAppHost {
         subtreeCache: subtreeCache, markNeedsPresent: { needsPresent = true },
         refreshNativeSurfaces: { await refreshNativeSurfaceScrollPlacementsIfNeeded() }
       )
+      await deliverScrollUpdates()
       notifyWakeNeeded()
     case .ime(let ime):
       keyboardRouter.handleIME(ime, at: resolvedTime)
@@ -52,6 +54,7 @@ extension SerenaAppHost {
           session: session, subtreeCache: subtreeCache, markNeedsPresent: { needsPresent = true }
         )
       }
+      await syncIndicatorHover()
       notifyWakeNeeded()
     case .magnify(let magnify):
       await handleMagnifyEvent(magnify, at: resolvedTime)

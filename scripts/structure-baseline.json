@@ -202,9 +202,6 @@
   "Sources/SerenaRuntime/Reconciliation/SerenaEngine+Collect.swift" : {
     "extension AppSession / func collectSubtree ( node root : NodeDescriptor , parentID : NodeID ? , context : SubtreeCollectContext , scale : Float , reusedSubtreeRoots : Set < NodeID > , hadDuplicateNodeIDs : Bool , skipReusedPayloads : Bool , expandSkippedSubtree : ( ( NodeID , UInt64 ) -> NodeDescriptor ? ) ? = nil , emittedNodeIDs : inout Set < NodeID > , into builder : inout CommitBuilderState ) -> CollectOutcome" : 81
   },
-  "Sources/SerenaRuntime/Reconciliation/SerenaEngine+Reconcile.swift" : {
-    "extension AppSession" : 400
-  },
   "Sources/SerenaRuntime/Rendering" : {
     "family RenderPipeline" : 2,
     "family SceneEncoder" : 3
@@ -296,7 +293,7 @@
     "family NativeSurfaceView" : 2
   },
   "Sources/SerenaUI/NativeSurfaces/NativeSurfaceHostState+Placement.swift" : {
-    "extension NativeSurfaceHostState" : 459
+    "extension NativeSurfaceHostState" : 453
   },
   "Sources/SerenaUI/Navigation" : {
     "family NavigationSplitView" : 2,

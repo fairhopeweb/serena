@@ -300,12 +300,13 @@ extension SerenaAppHost {
     matchedEntries: [(nodeID: NodeID, spec: MatchedGeometrySpec)],
     matchedFollowerLinks: [NodeID: MatchedGeometryFollowerLink]
   ) {
-    geometry.reconcileGeometry(
-      liveNodeIDs: liveNodeIDs, session: session, subtreeCache: subtreeCache
-    )
-    geometry.reconcileAutoMeasuredListRows(
-      liveNodeIDs: liveNodeIDs, session: session, subtreeCache: subtreeCache
-    )
+    geometry.indexTransforms(in: loweredRoot)
+    if !geometry.hasScrollAncestors {
+      geometry.reconcileGeometry(
+        liveNodeIDs: liveNodeIDs, session: session, subtreeCache: subtreeCache
+      )
+    }
+    subtreeCache.scrollHost.pruneLayouts(keeping: liveNodeIDs)
     reconcileMatchedGeometryAfterCommit(
       entries: matchedEntries, resolvedSameCommitLinks: matchedFollowerLinks
     )
@@ -333,7 +334,7 @@ extension SerenaAppHost {
           let record = tables.actionsByNodeID[nodeID],
           record.onVirtualScroll != nil
         else { return false }
-        return abs(record.virtualScrollBaseOffset - target) <= 1.0
+        return record.virtualScrollBaseOffset == target
       }
     if case .active(let fieldNodeID, _, _, _) = textSelection.editableDragState,
       !liveNodeIDs.contains(fieldNodeID)
@@ -424,6 +425,7 @@ extension SerenaAppHost {
       at: resolvedTime, recordTrace: recordTrace, readback: readback
     )
     if !motionState.pendingCompletions.isEmpty { await drainMotionCompletions() }
+    await deliverScrollUpdates()
     return stats
   }
 
@@ -441,6 +443,7 @@ extension SerenaAppHost {
     )
     await refreshNativeSurfaceScrollPlacementsIfNeeded()
     if !motionState.pendingCompletions.isEmpty { await drainMotionCompletions() }
+    await deliverScrollUpdates()
     return stats
   }
 

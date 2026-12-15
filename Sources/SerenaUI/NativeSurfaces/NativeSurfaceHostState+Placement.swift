@@ -86,12 +86,9 @@ extension NativeSurfaceHostState {
   ) async {
     guard !activeScrollAncestorIDs.isEmpty, let rootNode = lastLoweredRoot else { return }
     var changed = false
+    let offsets = await session.pipeline.childScrollOffsets()
     for scrollID in activeScrollAncestorIDs {
-      let rawOffset = await session.pipeline.scrollOffset(for: scrollID) ?? .zero
-      let next = SIMD2<Float>(
-        rawOffset.x.isFinite ? Float(rawOffset.x) : 0,
-        rawOffset.y.isFinite ? Float(rawOffset.y) : 0
-      )
+      let next = offsets[scrollID] ?? .zero
       if cachedScrollOffsetsByNodeID[scrollID] != next {
         cachedScrollOffsetsByNodeID[scrollID] = next
         changed = true
@@ -303,10 +300,7 @@ extension NativeSurfaceHostState {
     )
     if node.descriptor.scrollEnabled {
       let id = node.descriptor.id
-      let cached = cachedScrollOffsetsByNodeID[id] ?? .zero
-      let baseY = Float(node.descriptor.virtualScrollBaseOffset)
-      let effectiveY = baseY.isFinite ? (cached.y - baseY) : cached.y
-      childContext.scrollOffset += SIMD2(cached.x, effectiveY)
+      childContext.scrollOffset += cachedScrollOffsetsByNodeID[id] ?? .zero
       childContext.scrollAncestors.append(id)
     }
     return childContext

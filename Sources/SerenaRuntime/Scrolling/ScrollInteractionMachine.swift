@@ -192,6 +192,7 @@ package enum ScrollInteractionMachine: StateMachine {
     case immediateScroll(delta: SIMD2<Double>, velocity: SIMD2<Double>)
     case fling(velocity: SIMD2<Double>)
     case tickInactivity(now: Double, physics: PhysicsSnapshot)
+    case translateSpring(by: SIMD2<Double>)
     case clearPendingEndTimestamp
     case springSettled
     case physicsSettled
@@ -247,6 +248,14 @@ package enum ScrollInteractionMachine: StateMachine {
       return .two(.fling(velocity: velocity), .markChanged)
     case .tickInactivity(let now, let physics):
       return stepTickInactivity(state: &state, sequence: &sequence, now: now, physics: physics)
+    case .translateSpring(let delta):
+      if case .springAnimation(var animation, let attempt) = state.phase {
+        let target = animation.target + delta
+        guard target.x.isFinite && target.y.isFinite else { return .none }
+        animation.target = target
+        state.phase = .springAnimation(target: animation, attempt: attempt)
+      }
+      return .none
     case .clearPendingEndTimestamp:
       state.pendingEndTimestamp = nil
       return .none

@@ -33,7 +33,6 @@ internal enum DeclarativeListHelpers {
     bucket.activeScrollAxes[id] = effectiveAxis
     StickySectionCursor.beginContainer(id, in: bucket)
     defer {
-      bucket.observerChainStack = savedChain
       _ = session.activeScrollContainerStack.popLast()
       bucket.activeScrollAxes[id] = prevAxis
       StickySectionCursor.endContainer(id, in: bucket)
@@ -63,6 +62,7 @@ internal enum DeclarativeListHelpers {
     if session.isCommit && !hasOuterObserver {
       ScrollRuntimeCoordinator.pruneObservers(in: bucket, for: id, keeping: [])
     }
+    bucket.observerChainStack = savedChain
     return [
       finishDeclarativeListNode(
         path: np, patch: &merged, children: kids, selection: selection,
@@ -137,6 +137,7 @@ internal enum DeclarativeListHelpers {
       handled: true
     )
     ScrollLayoutHelpers.configure(&node, cfg, session: session)
+    ScrollLayoutHelpers.applyBehavior(to: &node, session: session)
     return node
   }
 

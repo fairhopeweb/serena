@@ -341,13 +341,15 @@ extension CommitTableIndex {
   ) -> (containerID: NodeID, rowNodeID: SemanticNodeID)? {
     let tree = semanticTree(session: session, subtreeCache: subtreeCache)
     var child = semanticID
+    var row: SemanticNodeID?
     var cursor = tree.parent(of: semanticID)
     var steps = 0
     let limit = max(tree.nodes.count, 1)
     while let ancestor = cursor, steps < limit {
       let ancestorNodeID = NodeID(ancestor.rawValue)
+      if tree.node(for: child)?.setIndex != nil { row = child }
       if actionsByNodeID[ancestorNodeID]?.onVirtualScroll != nil {
-        return (containerID: ancestorNodeID, rowNodeID: child)
+        return (containerID: ancestorNodeID, rowNodeID: row ?? child)
       }
       child = ancestor
       cursor = tree.parent(of: ancestor)

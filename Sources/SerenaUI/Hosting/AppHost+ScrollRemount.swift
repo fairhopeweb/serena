@@ -45,12 +45,18 @@ internal struct PreCommitFocusSnapshot {
     guard let row = rowIdentity,
       let state = scrollHost.virtualListIdentities[virtualScrollContainerID]
     else { return true }
-    guard row.index >= 0 && row.index < state.count else { return false }
-    if row.key != nil || state.rowKeyProvider != nil {
-      guard let key = row.key, let provider = state.rowKeyProvider else { return false }
-      return provider(row.index) == key
+    guard let index = currentIndex(of: row, in: scrollHost), (0..<state.count).contains(index)
+    else { return false }
+    return state.rowKeyProvider?(index) == row.key
+  }
+
+  @AppActor
+  private func currentIndex(of row: VirtualRowIdentity, in bucket: ScrollHostBucket) -> Int? {
+    guard let key = row.key else { return row.index }
+    if let resolve = bucket.virtualListIdentities[virtualScrollContainerID]?.resolveKey {
+      return resolve(key)
     }
-    return true
+    return bucket.retainedControllers[virtualScrollContainerID]?.rowIndex(for: key)
   }
 
   @AppActor
@@ -58,7 +64,7 @@ internal struct PreCommitFocusSnapshot {
     if rowNodeID != nodeID, builtTree.node(for: rowNodeID) != nil { return true }
     if let row = rowIdentity,
       let state = scrollHost.virtualListIdentities[virtualScrollContainerID],
-      state.materializedRange.contains(row.index)
+      let index = currentIndex(of: row, in: scrollHost), state.materializedRange.contains(index)
     {
       return true
     }

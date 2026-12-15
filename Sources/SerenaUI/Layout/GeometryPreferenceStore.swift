@@ -3,15 +3,16 @@ internal import SerenaLayout
 internal import SerenaRuntime
 
 /// `@AppActor` collaborator owning preference reduction snapshots, deduplicated `.onGeometryChange`
-/// callbacks, `GeometryReader` convergence retries, and auto-measured virtual list row heights.
+/// callbacks, `GeometryReader` convergence retries and visual coordinates.
 @AppActor
 internal final class GeometryPreferenceStore {
   private static let maxGeometryReaderRetries = 4
 
+  internal var transforms: [NodeID: GeometryTransform] = [:]
+  internal var childOffsets: [NodeID: SIMD2<Float>] = [:]
+  internal var hasScrollAncestors = false
   internal var geometryReaderReportsByNodeID: [NodeID: GeometryReaderReport] = [:]
   internal var geometryReaderRetriesByNodeID: [NodeID: Int] = [:]
-  internal var autoMeasureRetriesByNodeID: [NodeID: Int] = [:]
-  internal var autoMeasureLastOffsetByNodeID: [NodeID: Double] = [:]
   internal var lastExternalInvalidationEpoch: UInt64 = 0
   internal var orderedGeometryObservers: [(nodeID: NodeID, observers: [GeometryChangeObserver])] =
     []
@@ -26,7 +27,6 @@ internal final class GeometryPreferenceStore {
   internal func resetExternalRetriesIfNeeded(externalEpoch: UInt64) {
     guard externalEpoch != lastExternalInvalidationEpoch else { return }
     geometryReaderRetriesByNodeID.removeAll(keepingCapacity: true)
-    autoMeasureRetriesByNodeID.removeAll(keepingCapacity: true)
     lastExternalInvalidationEpoch = externalEpoch
   }
 
@@ -65,62 +65,6 @@ internal final class GeometryPreferenceStore {
     }
   }
 
-  internal func reconcileAutoMeasuredListRows(
-    liveNodeIDs: Set<NodeID>,
-    session: AppSession,
-    subtreeCache: SubtreeCacheStore
-  ) {
-    let bucket = subtreeCache.scrollHost
-    if !autoMeasureRetriesByNodeID.isEmpty {
-      for staleID in autoMeasureRetriesByNodeID.keys
-      where !liveNodeIDs.contains(staleID) || bucket.autoMeasureLists[staleID] == nil {
-        autoMeasureRetriesByNodeID.removeValue(forKey: staleID)
-        autoMeasureLastOffsetByNodeID.removeValue(forKey: staleID)
-      }
-    }
-    guard !bucket.autoMeasureLists.isEmpty else { return }
-    for listID in Array(bucket.autoMeasureLists.keys) {
-      guard liveNodeIDs.contains(listID), let entry = bucket.autoMeasureLists[listID] else {
-        bucket.autoMeasureLists.removeValue(forKey: listID)
-        autoMeasureRetriesByNodeID.removeValue(forKey: listID)
-        autoMeasureLastOffsetByNodeID.removeValue(forKey: listID)
-        continue
-      }
-      let currentOffset = entry.controller.scrollOffset
-      if let prevOffset = autoMeasureLastOffsetByNodeID[listID],
-        abs(currentOffset - prevOffset) > 0.5
-      {
-        autoMeasureRetriesByNodeID[listID] = 0
-      }
-      autoMeasureLastOffsetByNodeID[listID] = currentOffset
-
-      let retries = autoMeasureRetriesByNodeID[listID] ?? 0
-      guard retries < 3 else { continue }
-
-      var anyChanged = false
-      for item in entry.rows {
-        guard let rect = session.lastLayoutRect(for: item.nodeID),
-          rect.height.isFinite, rect.height > 0
-        else { continue }
-        let measuredH = Double(rect.height)
-        let currentH = entry.controller.index.height(at: item.index)
-        if abs(measuredH - currentH) > 0.5 {
-          let delta = entry.controller.reportMeasuredHeight(at: item.index, height: measuredH)
-          if abs(delta) > 0.5 { anyChanged = true }
-        }
-      }
-      if anyChanged {
-        let nextRetries = retries + 1
-        autoMeasureRetriesByNodeID[listID] = nextRetries
-        if nextRetries < 3 {
-          subtreeCache.markSubtreesContainingForGeometryRetry(listID)
-        }
-      } else {
-        autoMeasureRetriesByNodeID[listID] = 0
-      }
-    }
-  }
-
   private func reconcileGeometryReaders(
     liveNodeIDs: Set<NodeID>,
     session: AppSession,
@@ -133,11 +77,11 @@ internal final class GeometryPreferenceStore {
       geometryReaderRetriesByNodeID.removeValue(forKey: key)
     }
     for (nodeID, report) in geometryReaderReportsByNodeID {
-      let actualRect = GeometryProxy(frame: session.lastLayoutRect(for: nodeID) ?? .zero).frame
+      let actualRect = GeometryProxy(frame: visualRect(nodeID, session: session) ?? .zero).frame
       var matches = Self.matchesReport(actualRect, report)
       if matches {
         for entry in report.coordinateSpaces {
-          let actualSpace = session.lastLayoutRect(for: entry.nodeID)
+          let actualSpace = visualRect(entry.nodeID, session: session)
           let actualOrigin = actualSpace.map {
             SIMD2<Float>($0.x.isFinite ? $0.x : 0, $0.y.isFinite ? $0.y : 0)
           }
@@ -171,14 +115,14 @@ internal final class GeometryPreferenceStore {
     var callbacksToFire: [@AppActor () -> Void] = []
     for entry in orderedGeometryObservers {
       let nodeID = entry.nodeID
-      let actualRect = session.lastLayoutRect(for: nodeID) ?? .zero
+      let actualRect = visualRect(nodeID, session: session) ?? .zero
       let previousValues = geometryChangeValuesByNodeID[nodeID] ?? []
       var nextValues: [any Sendable] = []
       nextValues.reserveCapacity(entry.observers.count)
       for (idx, observer) in entry.observers.enumerated() {
         var namedOrigins: [CoordinateSpace: SIMD2<Float>] = [:]
         for spaceEntry in observer.coordinateSpaces {
-          if let rect = session.lastLayoutRect(for: spaceEntry.nodeID) {
+          if let rect = visualRect(spaceEntry.nodeID, session: session) {
             namedOrigins[spaceEntry.space] = SIMD2(
               rect.x.isFinite ? rect.x : 0,
               rect.y.isFinite ? rect.y : 0

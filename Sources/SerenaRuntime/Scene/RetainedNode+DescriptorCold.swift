@@ -27,6 +27,17 @@ internal struct NodeDescriptorCold: Sendable {
   internal var scrollShowsIndicators: Bool = true
   internal var scrollContentSizeOverride: SIMD2<Double>? = nil
   internal var virtualScrollBaseOffset: Double = 0.0
+  internal var virtualScrollOffsetDelta: Double = 0.0
+  internal var scrollAdjustmentGeneration: UInt64 = 0
+  internal var scrollJumpGeneration: UInt64 = 0
+  internal var scrollContentInsets: EdgeInsets = .zero
+  internal var scrollIndicatorStyle: ScrollIndicatorStyle = ScrollIndicatorStyle()
+  internal var scrollInitialAnchor: SIMD2<Float>? = nil
+  internal var scrollSizeAnchor: SIMD2<Float>? = nil
+  internal var scrollAlignmentAnchor: SIMD2<Float>? = nil
+  internal var scrollDisabled: Bool = false
+  internal var observesScrollPhase: Bool = false
+  internal var observesScrollGeometry: Bool = false
   internal var gridColumns: [GridTrack] = []
   internal var gridRows: [GridTrack] = []
   internal var customLayout: CustomLayoutBox? = nil
@@ -146,6 +157,70 @@ extension NodeDescriptor {
       let safe = newValue.isFinite ? max(newValue, 0.0) : 0.0
       setCold(\.virtualScrollBaseOffset, to: safe, default: 0.0)
     }
+  }
+
+  private static func sanitizedAnchor(_ point: SIMD2<Float>?) -> SIMD2<Float>? {
+    guard let point, point.x.isFinite, point.y.isFinite else { return nil }
+    return SIMD2(min(max(point.x, 0), 1), min(max(point.y, 0), 1))
+  }
+
+  package var virtualScrollOffsetDelta: Double {
+    get { cold[or: .empty].virtualScrollOffsetDelta }
+    set {
+      setCold(\.virtualScrollOffsetDelta, to: newValue.isFinite ? newValue : 0.0, default: 0.0)
+    }
+  }
+
+  package var scrollAdjustmentGeneration: UInt64 {
+    get { cold[or: .empty].scrollAdjustmentGeneration }
+    set { setCold(\.scrollAdjustmentGeneration, to: newValue, default: 0) }
+  }
+
+  package var scrollJumpGeneration: UInt64 {
+    get { cold[or: .empty].scrollJumpGeneration }
+    set { setCold(\.scrollJumpGeneration, to: newValue, default: 0) }
+  }
+
+  package var scrollContentInsets: EdgeInsets {
+    get { cold[or: .empty].scrollContentInsets }
+    set {
+      setCold(\.scrollContentInsets, to: ScrollIndicatorStyle.sanitized(newValue), default: .zero)
+    }
+  }
+
+  package var scrollIndicatorStyle: ScrollIndicatorStyle {
+    get { cold[or: .empty].scrollIndicatorStyle }
+    set { setCold(\.scrollIndicatorStyle, to: newValue, default: ScrollIndicatorStyle()) }
+  }
+
+  package var scrollInitialAnchor: SIMD2<Float>? {
+    get { cold[or: .empty].scrollInitialAnchor }
+    set { setCold(\.scrollInitialAnchor, to: Self.sanitizedAnchor(newValue), default: nil) }
+  }
+
+  package var scrollSizeAnchor: SIMD2<Float>? {
+    get { cold[or: .empty].scrollSizeAnchor }
+    set { setCold(\.scrollSizeAnchor, to: Self.sanitizedAnchor(newValue), default: nil) }
+  }
+
+  package var scrollAlignmentAnchor: SIMD2<Float>? {
+    get { cold[or: .empty].scrollAlignmentAnchor }
+    set { setCold(\.scrollAlignmentAnchor, to: Self.sanitizedAnchor(newValue), default: nil) }
+  }
+
+  package var scrollDisabled: Bool {
+    get { cold[or: .empty].scrollDisabled }
+    set { setCold(\.scrollDisabled, to: newValue, default: false) }
+  }
+
+  package var observesScrollPhase: Bool {
+    get { cold[or: .empty].observesScrollPhase }
+    set { setCold(\.observesScrollPhase, to: newValue, default: false) }
+  }
+
+  package var observesScrollGeometry: Bool {
+    get { cold[or: .empty].observesScrollGeometry }
+    set { setCold(\.observesScrollGeometry, to: newValue, default: false) }
   }
 
   package var gridColumns: [GridTrack] {

@@ -16,6 +16,11 @@ internal struct LoweringSession {
   internal let cache: SubtreeCacheStore
   internal let isCommit: Bool
   internal let accessRecorder: EnvironmentAccessRecorder?
+  internal var visualRectLookup: (@AppActor (NodeID) -> LayoutRect?)?
+  internal func previousVisualRect(for id: NodeID) -> LayoutRect? {
+    visualRectLookup?(id) ?? layoutRectLookup(id)
+  }
+
   internal let layoutRectLookup: @AppActor (NodeID) -> LayoutRect?
   internal let activeSlotTransactions: [Int: AnimationTransaction]
   internal let currentTime: Double

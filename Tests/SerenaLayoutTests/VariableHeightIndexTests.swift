@@ -214,7 +214,9 @@ struct VariableHeightIndexTests {
     expectClose(index.offset(of: 999_999), 999_999.0 * (estimated + spacing))
     #expect(index.rowIndex(atOffset: 45_999_954.0) == 999_999)
     #expect(index.updateMeasuredHeight(at: 0, height: estimated) == 0.0)
-    #expect(index.measuredCount == 0)
+    #expect(index.isRowMeasured(at: 0))
+    #expect(index.measuredCount == 1)
+    index.invalidateMeasurements()
 
     // Apply 1,000 scattered variable measurements across [0, 999_999], pushing past 46,000,000 pt.
     var rng = SplitMix64(seed: 0x1000_0001)
@@ -322,7 +324,8 @@ struct VariableHeightIndexTests {
     #expect(small.updateMeasuredHeight(at: 1, height: .nan) == 0.0)
     #expect(small.updateMeasuredHeight(at: 1, height: .infinity) == 0.0)
     #expect(small.updateMeasuredHeight(at: 1, height: 50.0 + 1e-7) == 0.0)
-    #expect(small.measuredCount == 0)
+    #expect(small.measuredCount == 1)
+    #expect(small.isRowMeasured(at: 1))
 
     expectClose(small.updateMeasuredHeight(at: 1, height: -20.0), -50.0)
     expectClose(small.height(at: 1), 0.0)

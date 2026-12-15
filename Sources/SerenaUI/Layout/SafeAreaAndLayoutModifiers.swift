@@ -72,7 +72,7 @@ package struct SafeAreaInsetView<Content: View, InsetContent: View>: PrimitiveVi
     let isRoot = session.containerDepth == 0
     let hasDefiniteH = merged.layout.height != .auto
 
-    let (mainChild, insetChild) = session.withParentStackAxis(nil) {
+    let (mainContent, insetChild) = session.withParentStackAxis(nil) {
       s -> (LoweredNode, LoweredNode) in
       s.withContainerDepth { s in
         let mainNodes = s.lowerView(
@@ -90,10 +90,14 @@ package struct SafeAreaInsetView<Content: View, InsetContent: View>: PrimitiveVi
       }
     }
 
+    var mainChild = mainContent
+    let overlaysScroll = overlayScrollView(
+      in: &mainChild, insetID: insetChild.descriptor.id, wrapper: nodePath.nodeID, session: session
+    )
     let gap = spacing ?? 0
     let solver = Self.makeSolver(
       placement: placement,
-      gap: gap,
+      gap: gap, overlaysScroll: overlaysScroll,
       isRoot: isRoot,
       hasDefiniteH: hasDefiniteH
     )
@@ -125,7 +129,7 @@ package struct SafeAreaInsetView<Content: View, InsetContent: View>: PrimitiveVi
 
   private static func makeSolver(
     placement: Placement,
-    gap: Float,
+    gap: Float, overlaysScroll: Bool,
     isRoot: Bool,
     hasDefiniteH: Bool
   ) -> CustomLayoutBox {
@@ -135,6 +139,7 @@ package struct SafeAreaInsetView<Content: View, InsetContent: View>: PrimitiveVi
     case .horizontal(let e, let a):
       key ^= (1 << 32) | (UInt64(e.rawValue) << 33) | (UInt64(a.rawValue) << 36)
     }
+    if overlaysScroll { key ^= 1 << 42 }
     if isRoot { key ^= 1 << 40 }
     if hasDefiniteH { key ^= 1 << 41 }
     return CustomLayoutBox(cacheKey: key) { _, availW, availH, driver in
@@ -144,12 +149,14 @@ package struct SafeAreaInsetView<Content: View, InsetContent: View>: PrimitiveVi
       switch placement {
       case .vertical(let edge, let hAlign):
         return solveVertical(
-          edge: edge, hAlign: hAlign, gap: gap, isRoot: isRoot, hasDefiniteH: hasDefiniteH,
+          edge: edge, hAlign: hAlign, gap: gap, overlaysScroll: overlaysScroll, isRoot: isRoot,
+          hasDefiniteH: hasDefiniteH,
           mainID: mainID, insetID: insetID, availW: availW, availH: availH, driver: &driver
         )
       case .horizontal(let edge, let vAlign):
         return solveHorizontal(
-          edge: edge, vAlign: vAlign, gap: gap, isRoot: isRoot, hasDefiniteH: hasDefiniteH,
+          edge: edge, vAlign: vAlign, gap: gap, overlaysScroll: overlaysScroll, isRoot: isRoot,
+          hasDefiniteH: hasDefiniteH,
           mainID: mainID, insetID: insetID, availW: availW, availH: availH, driver: &driver
         )
       }
@@ -159,7 +166,7 @@ package struct SafeAreaInsetView<Content: View, InsetContent: View>: PrimitiveVi
   private static func solveVertical(
     edge: VerticalEdge,
     hAlign: HorizontalAlignment,
-    gap: Float,
+    gap: Float, overlaysScroll: Bool,
     isRoot: Bool,
     hasDefiniteH: Bool,
     mainID: LayoutNodeID,
@@ -171,15 +178,17 @@ package struct SafeAreaInsetView<Content: View, InsetContent: View>: PrimitiveVi
     let insetM = driver.measureChild(insetID, availableWidth: availW, availableHeight: .maxContent)
     let insetH = insetM.size.y
     let effectiveGap = insetH > 0 ? gap : 0
-    let mainAvailH = availH.subtracting(insetH + effectiveGap)
+    let consumed = overlaysScroll ? 0 : insetH + effectiveGap
+    let mainAvailH = availH.subtracting(consumed)
     let mainM = driver.measureChild(mainID, availableWidth: availW, availableHeight: mainAvailH)
     let naturalW = max(mainM.size.x, insetM.size.x)
-    let naturalH = mainM.size.y + effectiveGap + insetH
+    let naturalH = (overlaysScroll ? availH.definiteValue : nil) ?? (mainM.size.y + consumed)
 
     if driver.isPerformingLayout {
       let boxW = availW.definiteValue ?? naturalW
-      let boxH = (isRoot && !hasDefiniteH) ? naturalH : (availH.definiteValue ?? naturalH)
-      let mainH = max(0, boxH - insetH - effectiveGap)
+      let boxH =
+        (isRoot && !hasDefiniteH && !overlaysScroll) ? naturalH : (availH.definiteValue ?? naturalH)
+      let mainH = max(0, boxH - consumed)
       let isRTL = driver.layoutDirection.isRTL
       let insetLogicalX: Float =
         switch hAlign {
@@ -190,7 +199,7 @@ package struct SafeAreaInsetView<Content: View, InsetContent: View>: PrimitiveVi
       let insetX = isRTL ? (boxW - insetLogicalX - insetM.size.x) : insetLogicalX
       if edge == .top {
         driver.placeChild(insetID, x: insetX, y: 0, width: insetM.size.x, height: insetH)
-        driver.placeChild(mainID, x: 0, y: insetH + effectiveGap, width: boxW, height: mainH)
+        driver.placeChild(mainID, x: 0, y: consumed, width: boxW, height: mainH)
       } else {
         driver.placeChild(mainID, x: 0, y: 0, width: boxW, height: mainH)
         driver.placeChild(
@@ -204,7 +213,7 @@ package struct SafeAreaInsetView<Content: View, InsetContent: View>: PrimitiveVi
   private static func solveHorizontal(
     edge: HorizontalEdge,
     vAlign: VerticalAlignment,
-    gap: Float,
+    gap: Float, overlaysScroll: Bool,
     isRoot: Bool,
     hasDefiniteH: Bool,
     mainID: LayoutNodeID,
@@ -216,15 +225,17 @@ package struct SafeAreaInsetView<Content: View, InsetContent: View>: PrimitiveVi
     let insetM = driver.measureChild(insetID, availableWidth: .maxContent, availableHeight: availH)
     let insetW = insetM.size.x
     let effectiveGap = insetW > 0 ? gap : 0
-    let mainAvailW = availW.subtracting(insetW + effectiveGap)
+    let consumed = overlaysScroll ? 0 : insetW + effectiveGap
+    let mainAvailW = availW.subtracting(consumed)
     let mainM = driver.measureChild(mainID, availableWidth: mainAvailW, availableHeight: availH)
-    let naturalW = mainM.size.x + effectiveGap + insetW
+    let naturalW = (overlaysScroll ? availW.definiteValue : nil) ?? (mainM.size.x + consumed)
     let naturalH = max(mainM.size.y, insetM.size.y)
 
     if driver.isPerformingLayout {
       let boxW = availW.definiteValue ?? naturalW
-      let boxH = (isRoot && !hasDefiniteH) ? naturalH : (availH.definiteValue ?? naturalH)
-      let mainW = max(0, boxW - insetW - effectiveGap)
+      let boxH =
+        (isRoot && !hasDefiniteH && !overlaysScroll) ? naturalH : (availH.definiteValue ?? naturalH)
+      let mainW = max(0, boxW - consumed)
       let insetY: Float =
         switch vAlign {
         case .top, .firstTextBaseline: 0
@@ -235,7 +246,7 @@ package struct SafeAreaInsetView<Content: View, InsetContent: View>: PrimitiveVi
         driver.layoutDirection.isRTL ? (edge == .trailing) : (edge == .leading)
       if placeLeft {
         driver.placeChild(insetID, x: 0, y: insetY, width: insetW, height: insetM.size.y)
-        driver.placeChild(mainID, x: insetW + effectiveGap, y: 0, width: mainW, height: boxH)
+        driver.placeChild(mainID, x: consumed, y: 0, width: mainW, height: boxH)
       } else {
         driver.placeChild(mainID, x: 0, y: 0, width: mainW, height: boxH)
         driver.placeChild(

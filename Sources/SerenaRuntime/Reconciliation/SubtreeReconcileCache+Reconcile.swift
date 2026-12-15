@@ -64,7 +64,7 @@ extension SubtreeReconcileCache {
     {
       return reconcileCommitTree(
         root, commitID: commitID, allowSkip: false,
-        speculativeNodeIDs: visitedDirectNodeIDs,
+        speculativeNodeIDs: speculativeNodeIDs.union(visitedDirectNodeIDs),
         expandSkippedSubtree: expandSkippedSubtree,
         layoutStore: &layoutStore,
         reconcileDescriptor: reconcileDescriptor,

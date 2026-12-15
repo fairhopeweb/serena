@@ -14,8 +14,8 @@ internal struct LazyLinearConfig<ItemContent: View> {
   let spacing: Float
   let overscan: Int
   let itemBuilder: @AppActor (Int) -> ItemContent
-  var idResolver: (@AppActor (AnyHashable) -> Int?)?
-  var rowKeyProvider: (@AppActor (Int) -> AnyHashable)?
+  var data: ListRowSource?
+  var autoMeasureRowHeights: Bool
 
   init(
     _ isHorizontal: Bool,
@@ -24,7 +24,8 @@ internal struct LazyLinearConfig<ItemContent: View> {
     _ extent: Double,
     _ spacing: Float,
     _ overscan: Int,
-    _ itemBuilder: @escaping @AppActor (Int) -> ItemContent
+    _ itemBuilder: @escaping @AppActor (Int) -> ItemContent,
+    autoMeasureRowHeights: Bool = false
   ) {
     self.isHorizontal = isHorizontal
     self.count = max(0, count)
@@ -33,6 +34,7 @@ internal struct LazyLinearConfig<ItemContent: View> {
     self.spacing = spacing.isFinite ? max(spacing, 0) : 0
     self.overscan = max(0, overscan)
     self.itemBuilder = itemBuilder
+    self.autoMeasureRowHeights = autoMeasureRowHeights
   }
 }
 
@@ -45,6 +47,8 @@ internal enum LazyStackHelpers {
     let overscan: Int
     let isHorizontal: Bool
     let explicitScrollOffset: Double?
+    var data: ListRowSource? = nil
+    var probesLayout: Bool = false
   }
 
   internal struct FinishSpec {
@@ -101,75 +105,37 @@ internal enum LazyStackHelpers {
     _ session: LoweringSession
   ) -> ListController {
     let view = Self.resolveExtent(nodeID, dimension, explicit, spec.isHorizontal, session)
-    if let explicit {
-      if session.isCommit {
-        if explicit.count != spec.count { explicit.reset(count: spec.count) }
-        explicit.updateViewportExtent(view)
-        if let targetOff = spec.explicitScrollOffset {
-          let clamped = explicit.clampOffset(targetOff)
-          if abs(explicit.scrollOffset - clamped) > 1e-9 {
-            explicit.updateScrollOffset(clamped)
-          }
-        }
-      } else if let targetOff = spec.explicitScrollOffset {
-        return ListController(
-          count: spec.count,
-          estimatedRowHeight: explicit.index.estimatedRowHeight,
-          spacing: explicit.index.spacing,
-          viewportExtent: view,
-          overscan: explicit.overscan,
-          initialScrollOffset: targetOff
-        )
-      }
-      return explicit
-    }
     let bucket = session.scrollHost
-    let safeEst = (spec.extent.isFinite && spec.extent > 0.0) ? spec.extent : 44.0
-    let safeSpacing = (spec.spacing.isFinite && spec.spacing >= 0.0) ? spec.spacing : 0.0
-    if let existing = bucket.retainedControllers[nodeID],
-      abs(existing.index.estimatedRowHeight - safeEst) < 1e-6,
-      abs(existing.index.spacing - safeSpacing) < 1e-6
+    let estimate = spec.extent.isFinite && spec.extent > 0 ? spec.extent : 44
+    let spacing = spec.spacing.isFinite && spec.spacing >= 0 ? spec.spacing : 0
+    let retained = bucket.retainedControllers[nodeID]
+    let controller: ListController
+    if let explicit {
+      controller = explicit
+    } else if let retained, abs(retained.index.estimatedRowHeight - estimate) < 1e-6,
+      abs(retained.index.spacing - spacing) < 1e-6
     {
-      if session.isCommit {
-        if existing.count != spec.count { existing.reset(count: spec.count) }
-        if existing.overscan != spec.overscan { existing.overscan = spec.overscan }
-        existing.updateViewportExtent(view)
-        if let targetOff = spec.explicitScrollOffset {
-          let clamped = existing.clampOffset(targetOff)
-          if abs(existing.scrollOffset - clamped) > 1e-9 {
-            existing.updateScrollOffset(clamped)
-          }
-        }
-        return existing
-      }
-      if let targetOff = spec.explicitScrollOffset {
+      controller = retained
+    } else {
+      controller = ListController(
+        count: spec.count, estimatedRowHeight: estimate, spacing: spacing,
+        viewportExtent: view, overscan: spec.overscan,
+        initialScrollOffset: spec.explicitScrollOffset ?? retained?.currentOffset ?? 0
+      )
+    }
+    guard session.isCommit else {
+      if let target = spec.explicitScrollOffset, target != controller.currentOffset {
         return ListController(
-          count: spec.count,
-          estimatedRowHeight: safeEst,
-          spacing: safeSpacing,
-          viewportExtent: view,
-          overscan: spec.overscan,
-          initialScrollOffset: targetOff
+          count: spec.count, estimatedRowHeight: controller.index.estimatedRowHeight,
+          spacing: controller.index.spacing, viewportExtent: view, overscan: controller.overscan,
+          initialScrollOffset: target
         )
       }
-      return existing
+      return controller
     }
-    let initialOff =
-      spec.explicitScrollOffset
-      ?? bucket.retainedControllers[nodeID]?.scrollOffset
-      ?? 0.0
-    let created = ListController(
-      count: spec.count,
-      estimatedRowHeight: safeEst,
-      spacing: safeSpacing,
-      viewportExtent: view,
-      overscan: spec.overscan,
-      initialScrollOffset: initialOff
-    )
-    if session.isCommit {
-      bucket.retainedControllers[nodeID] = created
-    }
-    return created
+    bucket.retainedControllers[nodeID] = controller
+    controller.prepare(spec, view: view, explicit: explicit != nil, session: session)
+    return controller
   }
 
   internal static func connect(
@@ -191,7 +157,6 @@ internal enum LazyStackHelpers {
     guard session.isCommit else { return }
     let resolveRow: @AppActor (AnyHashable) -> Int? = { t in
       if let idx = idResolver?(t) { return idx }
-      if let i = t.base as? Int, i >= 0 && i < controller.count { return i }
       return (t.base as? String).flatMap { key in sections.first { $0.id == key }?.startIndex }
     }
     let applyCommand: @AppActor (ScrollPosition) -> SIMD2<Double>? = { pos in
@@ -270,36 +235,37 @@ internal enum LazyStackHelpers {
       spacing: Double(cfg.spacing),
       overscan: cfg.overscan,
       isHorizontal: h,
-      explicitScrollOffset: nil
+      explicitScrollOffset: nil, data: cfg.data, probesLayout: !h
     )
     let active = Self.prepare(cfg.controller, id, prep, dim, session)
-    Self.connect(id, active, h, [], cfg.idResolver, session)
+    Self.connect(id, active, h, [], active.rowIndex(for:), session)
     let lo = min(max(0, active.materializedRange.lowerBound), cfg.count)
     let hi = min(max(lo, active.materializedRange.upperBound), cfg.count)
-    let children = session.withIsolatedScrollChildEnvironment { s in
+    let origin = active.contentOrigin - active.currentOffset
+    var children = session.withIsolatedScrollChildEnvironment { s in
       (lo..<hi).map { index -> LoweredNode in
         let p = Self.itemPath(
-          nodePath, tag: h ? 0x25 : 0x23, idx: index, key: cfg.rowKeyProvider?(index)
+          nodePath, tag: h ? 0x25 : 0x23, idx: index, key: cfg.data?.key(index)
         )
         let lowered = s.withContainerDepth {
           $0.lowerView(cfg.itemBuilder(index), path: p, overlayPatch: nil)
         }
-        let pos = Float(active.index.offset(of: index) - active.scrollOffset)
+        let pos = Float(active.index.offset(of: index) + origin)
         let ext = Float(active.index.height(at: index))
         let insets =
           h
           ? PositionInsets(top: 0, bottom: 0, left: pos)
           : PositionInsets(top: pos, right: 0, left: 0)
         let sz: (Dimension?, Dimension?) = h ? (.points(ext), nil) : (nil, .points(ext))
-        return Self.position(lowered, insets, sz, (index, active.count, .generic), p, s)
+        return Self.position(
+          lowered, insets, sz, (index, active.count, .generic), p, s,
+          flow: cfg.autoMeasureRowHeights)
       }
     }
-    if session.isCommit {
-      session.scrollHost.recordVirtualListIdentity(
-        id: id, count: cfg.count, range: lo..<hi, keyProvider: cfg.rowKeyProvider,
-        children: children
-      )
-    }
+    children = Self.finishRows(
+      children, path: nodePath, controller: active, range: lo..<hi, data: cfg.data,
+      flow: cfg.autoMeasureRowHeights, session: session, horizontal: h
+    )
     let fin = FinishSpec(controller: active, isHorizontal: h, onScroll: nil)
     return [Self.finish(nodePath, patch, children, fin, session)]
   }
@@ -361,7 +327,8 @@ extension LazyStackHelpers {
     if session.isCommit {
       let range = min(loRow * colCount, total)..<min(hiRow * colCount, total)
       session.scrollHost.recordVirtualListIdentity(
-        id: id, count: total, range: range, keyProvider: spec.rowKeyProvider, children: children
+        id: id, count: total, range: range, keyProvider: spec.rowKeyProvider, children: children,
+        resolveKey: spec.idResolver
       )
     }
     let fin = FinishSpec(controller: rows, isHorizontal: false, onScroll: nil)
@@ -424,7 +391,8 @@ extension LazyStackHelpers {
     if session.isCommit {
       let range = min(loCol * rowCount, total)..<min(hiCol * rowCount, total)
       session.scrollHost.recordVirtualListIdentity(
-        id: id, count: total, range: range, keyProvider: spec.rowKeyProvider, children: children
+        id: id, count: total, range: range, keyProvider: spec.rowKeyProvider, children: children,
+        resolveKey: spec.idResolver
       )
     }
     let fin = FinishSpec(controller: cols, isHorizontal: true, onScroll: nil)
@@ -465,10 +433,10 @@ extension LazyStackHelpers {
       : .automatic
     let defaultAxis: ScrollAxisLock = isHorizontal ? .horizontal : .vertical
     let effectiveAxis = session.environment[ScrollGestureAxisLockKey.self] ?? defaultAxis
-    let callback: @AppActor (Float) -> Void =
-      spec.onScroll ?? { delta in
-        controller.updateScrollOffset(controller.scrollOffset + Double(delta))
-      }
+    let callback: @AppActor (Float) -> Void = { delta in
+      controller.syncScroll(by: delta)
+      spec.onScroll?(delta)
+    }
     if !isHorizontal {
       container.descriptor.scrollEnabled = true
       container.descriptor.scrollAxisLock = effectiveAxis
@@ -477,11 +445,15 @@ extension LazyStackHelpers {
       container.descriptor.scrollContentSizeOverride = SIMD2(
         0.0, totalExtent.isFinite ? max(totalExtent, 0.0) : 0.0
       )
-      container.descriptor.virtualScrollBaseOffset = controller.scrollOffset
+      container.descriptor.virtualScrollBaseOffset = controller.currentOffset
+      container.descriptor.virtualScrollOffsetDelta = controller.adjustment
+      container.descriptor.scrollAdjustmentGeneration = controller.adjustmentGeneration
+      container.descriptor.scrollJumpGeneration = controller.jumpGeneration
+      ScrollLayoutHelpers.applyBehavior(to: &container, session: session)
       session.attachScrollCallback(
         callback,
         rowHeight: controller.index.estimatedRowHeight,
-        baseOffset: controller.scrollOffset,
+        baseOffset: controller.currentOffset,
         to: id,
         into: &container
       )
@@ -511,7 +483,8 @@ extension LazyStackHelpers {
     _ size: (Dimension?, Dimension?),
     _ meta: (index: Int, count: Int, role: SemanticRole),
     _ path: StructuralPath,
-    _ session: LoweringSession
+    _ session: LoweringSession,
+    flow: Bool = false
   ) -> LoweredNode {
     var node =
       lowered.count == 1
@@ -519,10 +492,16 @@ extension LazyStackHelpers {
       : session.makeContainerNode(
         path: path, patch: StylePatch(), provenance: SourceProvenance(), children: lowered
       )
-    node.descriptor.style.position = .absolute
-    node.descriptor.style.insets = insets
-    if let w = size.0 { node.descriptor.style.width = w }
-    if let h = size.1 { node.descriptor.style.height = h }
+    if flow {
+      node.descriptor.style.position = .relative
+      node.descriptor.style.insets = .none
+      node.descriptor.style.flexShrink = 0
+    } else {
+      node.descriptor.style.position = .absolute
+      node.descriptor.style.insets = insets
+      if let w = size.0 { node.descriptor.style.width = w }
+      if let h = size.1 { node.descriptor.style.height = h }
+    }
     if meta.role != .generic && (node.semantic.role == .generic || node.semantic.role == .group) {
       node.semantic.role = meta.role
       node.descriptor.role = meta.role.jsonName
@@ -535,9 +514,13 @@ extension LazyStackHelpers {
   internal static func makeCollectionIDResolver<Data: RandomAccessCollection, ID: Hashable>(
     data: Data, id: KeyPath<Data.Element, ID>
   ) -> @AppActor (AnyHashable) -> Int? {
-    { target in
-      guard let typed = target.base as? ID else { return nil }
-      return data.enumerated().first { $0.element[keyPath: id] == typed }?.offset
+    let source = ListRowSource(data, id: id)
+    var index = ListRowIndex()
+    return { [source] target in
+      if !index.isBound {
+        _ = index.synchronize(source, from: data.count, to: data.count)
+      }
+      return index.rowIndex(for: target)
     }
   }
 }

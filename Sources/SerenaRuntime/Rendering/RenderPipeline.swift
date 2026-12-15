@@ -268,10 +268,12 @@ extension RenderPipeline {
     contentSize: SIMD2<Double>,
     offset: SIMD2<Double>,
     axis: ScrollBarAxis,
-    axisLock: ScrollAxisLock = .none
+    axisLock: ScrollAxisLock = .none,
+    style: ScrollIndicatorStyle = .init()
   ) -> LayoutRect? {
     ScrollCoordinator.computeScrollBarThumb(
-      containerRect: rect, contentSize: contentSize, offset: offset, axis: axis, axisLock: axisLock
+      containerRect: rect, contentSize: contentSize, offset: offset, axis: axis, axisLock: axisLock,
+      style: style
     )
   }
 

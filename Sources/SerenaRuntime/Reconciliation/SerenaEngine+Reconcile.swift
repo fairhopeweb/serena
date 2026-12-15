@@ -164,6 +164,27 @@ extension AppSession {
     }
   }
 
+  /// Measure a provisional list window without mounting views, producing GPU payloads,
+  /// advancing the commit ID or changing the pipeline's retained subtree tokens.
+  package func measureScrollLayout(root: NodeDescriptor, viewport: SIMD2<Float>) {
+    let scratch = SubtreeReconcileCache()
+    let result = scratch.reconcileCommitTree(
+      root, commitID: commitCount &+ 1, allowSkip: false,
+      layoutStore: &layoutStore,
+      reconcileDescriptor: { node, store in
+        if self.layoutIDByNodeID[node.id] == nil { self.provisionalLayoutIDs.insert(node.id) }
+        return self.reconcileSingleDescriptor(node, layoutStore: &store)
+      },
+      reconcileMaskWrapper: { nodeID, maskIDs, store in
+        self.reconcileMaskWrapper(for: nodeID, maskLayoutIDs: maskIDs, layoutStore: &store)
+      },
+      pruneRemoved: { _, _ in }
+    )
+    if let id = result.outcome.rootLayoutID {
+      computeCommitLayout(rootLayoutID: id, viewport: SceneCommit.sanitizeViewport(viewport))
+    }
+  }
+
   internal func reconcileCommitTree(
     _ root: NodeDescriptor,
     commitID: UInt64,
@@ -172,6 +193,7 @@ extension AppSession {
     let result = subtreeCache.reconcileCommitTree(
       root,
       commitID: commitID,
+      speculativeNodeIDs: provisionalLayoutIDs,
       expandSkippedSubtree: expandSkippedSubtree,
       layoutStore: &layoutStore,
       reconcileDescriptor: { node, store in
@@ -184,10 +206,14 @@ extension AppSession {
         self.pruneRemovedNodes(removing: staleIDs, layoutStore: &store)
       }
     )
+    provisionalLayoutIDs.removeAll(keepingCapacity: true)
     lastLifecycleDiff = result.lifecycleDiff
     return result.outcome
   }
 
+}
+
+extension AppSession {
   // MARK: - Visible Payload Assembly & Tree Snapshot
 
   internal func appendVisibleNode(

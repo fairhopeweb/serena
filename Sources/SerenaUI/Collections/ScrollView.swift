@@ -248,6 +248,7 @@ public struct ScrollView<Content: View>: PrimitiveView, ViewLowerable {
       handled: true
     )
     ScrollLayoutHelpers.configure(&node, cfg, session: session)
+    ScrollLayoutHelpers.applyBehavior(to: &node, session: session)
     return [node]
   }
 }
@@ -433,8 +434,10 @@ extension LoweringSession {
   internal mutating func withIsolatedScrollChildEnvironment<T>(
     _ body: (inout Self) -> T
   ) -> T {
+    let behavior = environment[DefaultScrollAnchorsKey.self]
+    let childBehavior = ScrollBehavior(disabled: behavior.disabled)
     let hasOverrides =
-      environment[ScrollPositionBindingKey.self] != nil
+      behavior.hasLocalOptions || environment[ScrollPositionBindingKey.self] != nil
       || environment[ScrollGestureAxisLockKey.self] != nil
       || environment[ScrollEdgeEffectConfigKey.self].hasExplicitOverride
       || environment.scrollTargetBehavior != .free
@@ -442,12 +445,14 @@ extension LoweringSession {
       || environment[ContentMarginsEnvironmentKey.self].hasIndicators
     guard hasOverrides else { return body(&self) }
     var childEnv = environment
+    childEnv[DefaultScrollAnchorsKey.self] = childBehavior
     childEnv[ScrollPositionBindingKey.self] = nil
     childEnv[ScrollGestureAxisLockKey.self] = nil
     childEnv[ScrollEdgeEffectConfigKey.self] = ScrollEdgeEffectConfig()
     childEnv.scrollTargetBehavior = .free
     childEnv[ContentMarginsEnvironmentKey.self] = ContentMarginsState()
     let keys: [EnvironmentKeyID] = [
+      .custom(ObjectIdentifier(DefaultScrollAnchorsKey.self)),
       .custom(ObjectIdentifier(ScrollPositionBindingKey.self)),
       .custom(ObjectIdentifier(ScrollGestureAxisLockKey.self)),
       .custom(ObjectIdentifier(ScrollEdgeEffectConfigKey.self)),
@@ -458,6 +463,7 @@ extension LoweringSession {
       childEnv,
       shadowedKeys: keys,
       apply: { env in
+        env[DefaultScrollAnchorsKey.self] = childBehavior
         env[ScrollPositionBindingKey.self] = nil
         env[ScrollGestureAxisLockKey.self] = nil
         env[ScrollEdgeEffectConfigKey.self] = ScrollEdgeEffectConfig()

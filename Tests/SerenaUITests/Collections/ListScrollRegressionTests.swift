@@ -360,7 +360,8 @@ extension ListScrollRegressionTests {
     _ = try await host.renderFrame(at: 0.016)
     model.bump = 1
     _ = await host.commit(at: 0.032)
-    #expect(innerCalls.count == 1)
+    #expect(innerCalls.count == 2)
+    #expect(abs((innerCalls.last?.1 ?? 0) - 220) < 1.0)
 
     await host.syncScrollState()
     #expect(innerCalls.count == 2)

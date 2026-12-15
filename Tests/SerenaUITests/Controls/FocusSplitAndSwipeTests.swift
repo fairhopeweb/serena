@@ -378,11 +378,11 @@ struct FocusSplitAndSwipeTests {
       width: 200, height: 200
     )
     _ = await convHost.commit(at: 0.0)
-    #expect(convHost.needsCommit == true)
-    _ = await convHost.commit(at: 0.016)
+    #expect(convCtrl.totalContentExtent == 102)
+    #expect(convHost.session.commitCount == 1)
     #expect(convHost.needsCommit == false)
 
-    // Intentionally oscillating height halts cleanly after 3 commits (zero infinite loop!).
+    // An oscillating row cannot schedule an unbounded sequence of layout retries.
     let model = Phase34RegressionModel()
     let oscCtrl = ListController(count: 3, estimatedRowHeight: 44, viewportExtent: 220)
     let oscHost = await SerenaAppHost.start(
@@ -392,10 +392,7 @@ struct FocusSplitAndSwipeTests {
       width: 240, height: 220
     )
     _ = await oscHost.commit(at: 0.0)
-    #expect(oscHost.needsCommit == true)
-    _ = await oscHost.commit(at: 0.016)
-    #expect(oscHost.needsCommit == true)
-    _ = await oscHost.commit(at: 0.032)
+    #expect(oscHost.session.commitCount == 1)
     #expect(oscHost.needsCommit == false)
   }
 

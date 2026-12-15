@@ -158,6 +158,7 @@ package final class AppSession {
   internal let imageManager: AppImageManager
   internal let matchedGeometry = MatchedGeometrySolver()
 
+  internal var provisionalLayoutIDs: Set<NodeID> = []
   internal var layoutIDByNodeID: [NodeID: LayoutNodeID] = [:]
   internal var nodeIDByLayoutSlot: [NodeID?] = []
   internal var snapshotMetaByLayoutSlot: [SnapshotNodeMeta?] = []

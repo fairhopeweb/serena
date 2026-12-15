@@ -146,12 +146,14 @@ struct IncrementalCommitLayoutTests {
       )
     }
     if frame.swapped { rows.swapAt(1, 2) }
-    return NodeDescriptor(
+    var list = NodeDescriptor(
       id: 1, role: "list", style: CompactStyle(alignItems: .start, height: .points(144)),
       visual: NodeVisual(background: .black, clipToBounds: true),
       scrollEnabled: true, scrollAxisLock: .vertical, scrollShowsIndicators: false,
       scrollContentSizeOverride: SIMD2(210, 96_000),
       virtualScrollBaseOffset: Double(frame.first * 24), children: rows
     )
+    list.scrollJumpGeneration = UInt64(frame.first)
+    return list
   }
 }

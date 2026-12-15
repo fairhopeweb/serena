@@ -1,146 +1,128 @@
-/// Fenwick-tree (Binary Indexed Tree) variable-height row index with `Double`-precision
-/// virtual coordinates for 1,000,000+ row lists.
-///
-/// Unmeasured rows default to `estimatedRowHeight` with `O(1)` lazy initialization (zero BIT
-/// allocation until a measured row differs from `estimatedRowHeight`). Once specialized, height
-/// updates, offset queries, and offset-to-row lookups all run in `O(log N)` using a non-negative
-/// actual-stride `UniqueArray<Double>` Fenwick tree and direct binary lifting.
+/// How a virtualized list assigns a height to rows that have never been measured.
+@frozen
+public enum RowHeightEstimate: BitwiseCopyable, Sendable, Equatable, Hashable {
+  /// Keep the supplied row height until that row is measured.
+  case fixed(Double)
+  /// Use the current measurements' mean, rounded to 1/64 pt for exact pixel-grid sums.
+  /// Keep the carried estimate or fallback when the rounded mean is zero, so empty
+  /// measured rows cannot collapse the unmeasured part of the list.
+  case runningMean(fallback: Double)
+}
+
+package struct SpliceDelta: BitwiseCopyable {
+  package let extentDelta: Double
+}
+
+/// Double-precision row coordinates with O(1) uniform initialization, O(log N) edits,
+/// and O(1) measurement invalidation. Each index belongs to one list controller.
 package final class VariableHeightIndex {
-  private static let defaultEstimatedRowHeight = 44.0
-  private static let heightEpsilon = 1e-6
-  private static let minRebuildInterval = 4_096
-
   package private(set) var count: Int
-  package let estimatedRowHeight: Double
   package let spacing: Double
+  private let fallback: Double
+  private let adaptive: Bool
+  private var carried: Double
+  private var tree = RowHeightTree()
 
-  private let stride: Double
-  private var measuredOverrides: [Int: Double]
-  private var bit: UniqueArray<Double>
-  private var mutationCount: Int
-
-  /// Creates an index for `count` rows using `estimatedRowHeight` and inter-row `spacing`.
-  ///
-  /// Non-finite or non-positive `estimatedRowHeight` falls back to `44.0`; negative or non-finite
-  /// `spacing` falls back to `0.0`. No Fenwick buffer is allocated until a measured height
-  /// diverges from `estimatedRowHeight`.
-  package init(count: Int, estimatedRowHeight: Double, spacing: Double = 0.0) {
-    let safeCount = min(max(count, 0), Int.max - 1)
-    let safeEstimated =
-      estimatedRowHeight.isFinite && estimatedRowHeight > 0.0
-      ? estimatedRowHeight
-      : Self.defaultEstimatedRowHeight
-    let rawSpacing = spacing.isFinite && spacing >= 0.0 ? spacing : 0.0
-    let safeSpacing = (safeEstimated + rawSpacing).isFinite ? rawSpacing : 0.0
-
-    self.count = safeCount
-    self.estimatedRowHeight = safeEstimated
-    self.spacing = safeSpacing
-    self.stride = safeEstimated + safeSpacing
-    self.measuredOverrides = [:]
-    self.bit = UniqueArray<Double>()
-    self.mutationCount = 0
+  package convenience init(count: Int, estimatedRowHeight: Double, spacing: Double = 0.0) {
+    self.init(count: count, estimate: .fixed(estimatedRowHeight), spacing: spacing)
   }
 
-  /// Number of rows with recorded measured height overrides.
-  package var measuredCount: Int {
-    measuredOverrides.count
-  }
-
-  /// Total scrollable extent across all rows and inter-row spacing in points.
-  ///
-  /// Computed directly from `offset(of: count - 1) + height(at: count - 1)` so
-  /// `offset(of: count - 1) <= offset(of: count) == totalContentExtent` holds bit-for-bit.
-  package var totalContentExtent: Double {
-    guard count > 0 else {
-      return 0.0
+  package init(count: Int, estimate: RowHeightEstimate, spacing: Double = 0.0) {
+    let raw: Double
+    switch estimate {
+    case .fixed(let value):
+      adaptive = false
+      raw = value
+    case .runningMean(let value):
+      adaptive = true
+      raw = value
     }
+    fallback = raw.isFinite && raw > 0 ? raw : 44
+    carried = fallback
+    self.count = min(max(count, 0), Int.max - 1)
+    self.spacing = spacing > 0 && (spacing + fallback).isFinite ? spacing : 0
+  }
+
+  package var stamp: UInt32 { UInt32(truncatingIfNeeded: tree.generation) }
+  package var measuredCount: Int { tree.current.measuredCount }
+
+  package var estimatedRowHeight: Double {
+    guard adaptive else { return fallback }
+    let fresh = tree.current
+    guard fresh.measuredCount > 0, fresh.measuredHeightSum.isFinite else { return carried }
+    let mean = fresh.measuredHeightSum / Double(fresh.measuredCount)
+    let scaled = mean * 64
+    let rounded = scaled.isFinite ? scaled.rounded() / 64 : mean
+    return rounded > 0 ? rounded : carried
+  }
+
+  /// The last row has no trailing gap. Derive the tail from its actual prefix to ensure
+  /// exact equality with that prefix when the last row has zero height.
+  package var totalContentExtent: Double {
+    guard count > 0 else { return 0 }
     return offset(of: count - 1) + height(at: count - 1)
   }
 
-  /// Returns the current height (measured override or `estimatedRowHeight`) for `index`,
-  /// or `0.0` when `index` is out of bounds.
   package func height(at index: Int) -> Double {
-    guard index >= 0 && index < count else {
-      return 0.0
-    }
-    return measuredOverrides[index] ?? estimatedRowHeight
+    guard index >= 0, index < count else { return 0 }
+    guard tree.root >= 0 else { return estimatedRowHeight }
+    let height = tree.row(at: index).height
+    return height < 0 ? estimatedRowHeight : height
   }
 
-  /// Returns the leading coordinate of row `index` in points.
-  ///
-  /// Indices `<= 0` return `0.0`; indices `>= count` return `totalContentExtent` (without trailing
-  /// spacing after the final row).
+  package func isRowMeasured(at index: Int) -> Bool {
+    guard index >= 0, index < count, tree.root >= 0 else { return false }
+    let row = tree.row(at: index)
+    return row.height >= 0 && row.generation == tree.generation
+  }
+
+  package func forEachMeasuredHeight(_ body: (Int, Double) -> Void) {
+    tree.visit(tree.root, at: 0, body: body)
+  }
+
+  /// Existing per-row values remain in the geometry as provisional heights.
+  package func invalidateMeasurements() {
+    carried = estimatedRowHeight
+    tree.generation &+= 1
+  }
+
   package func offset(of index: Int) -> Double {
-    guard count > 0 && index > 0 else {
-      return 0.0
-    }
-    if index >= count {
-      return totalContentExtent
-    }
-    if bit.isEmpty {
-      return Double(index) * stride
-    }
-    return prefixSum(upTo: index)
+    guard index > 0, count > 0 else { return 0 }
+    if index >= count { return totalContentExtent }
+    if tree.root < 0 { return Double(index) * (estimatedRowHeight + spacing) }
+    return tree.prefix(index, estimate: estimatedRowHeight, spacing: spacing)
   }
 
-  /// Maps a virtual content offset `y` to the row index covering `y` in `O(1)` (uniform) or
-  /// `O(log N)` (specialized binary lifting).
-  ///
-  /// Returns `0` when `count == 0`, `!y.isFinite`, or `y <= 0.0`, and `count - 1` when
-  /// `y >= totalContentExtent`. For any interior offset, returns `i` such that
-  /// `offset(of: i) <= y < offset(of: i + 1)`.
+  /// Return the row at the supplied coordinate, clamped to the content boundaries.
   package func rowIndex(atOffset y: Double) -> Int {
-    guard count > 1 && y.isFinite && y > 0.0 else {
-      return 0
+    guard count > 1, y.isFinite, y > 0 else { return 0 }
+    if y >= totalContentExtent { return count - 1 }
+    let estimate = estimatedRowHeight
+    if tree.root < 0 {
+      let stride = estimate + spacing
+      let quotient = (y / stride).rounded(.down)
+      var i = quotient >= Double(count - 1) ? count - 1 : Int(quotient)
+      while i + 1 < count && Double(i + 1) * stride <= y { i += 1 }
+      while i > 0 && Double(i) * stride > y { i -= 1 }
+      return i
     }
-    let total = totalContentExtent
-    if y >= total {
-      return count - 1
-    }
-    if bit.isEmpty {
-      return uniformRowIndex(atOffset: y)
-    }
-    return fenwickRowIndex(atOffset: y)
+    return min(count - 1, tree.index(at: y, estimate: estimate, spacing: spacing))
   }
 
-  /// Records a measured `height` for `index` and returns `delta = newHeight - oldHeight`.
-  ///
-  /// Out-of-bounds indices, non-finite heights, and changes smaller than `1e-6` are no-ops
-  /// returning `0.0`. Finite negative heights are clamped to `0.0`. Reverting all rows back to
-  /// `estimatedRowHeight` releases the Fenwick buffer and restores the `O(1)` uniform fast path.
+  /// Record a fresh measurement even when it matches the estimate.
   @discardableResult
   package func updateMeasuredHeight(at index: Int, height: Double) -> Double {
-    guard index >= 0 && index < count && height.isFinite else {
-      return 0.0
+    guard index >= 0, index < count, height.isFinite else { return 0 }
+    let previous = self.height(at: index)
+    let sanitized = max(0, height)
+    let value = abs(sanitized - previous) < 1e-6 ? previous : sanitized
+    if value != previous || !isRowMeasured(at: index) {
+      tree.measure(index, height: value, count: count)
     }
-    let sanitizedHeight = max(0.0, height)
-    let oldHeight = measuredOverrides[index] ?? estimatedRowHeight
-    let isReverting = abs(sanitizedHeight - estimatedRowHeight) < Self.heightEpsilon
-    let targetHeight = isReverting ? estimatedRowHeight : sanitizedHeight
-    let delta = targetHeight - oldHeight
-    guard abs(delta) >= Self.heightEpsilon else {
-      return 0.0
-    }
-
-    if isReverting {
-      measuredOverrides.removeValue(forKey: index)
-      if measuredOverrides.isEmpty {
-        bit = UniqueArray<Double>()
-        mutationCount = 0
-        return delta
-      }
-    } else {
-      ensureBITAllocated()
-      measuredOverrides[index] = targetHeight
-    }
-
-    addBITDelta(at: index + 1, delta: delta)
-    return delta
+    return value - previous
   }
 
-  /// Updates the measured height for `index` and shifts `scrollOffset` by `delta` when
-  /// `index < anchorIndex`, keeping `anchorIndex` pixel-locked on screen with zero scroll jump.
+  /// Include changes in the shared estimate when preserving the anchor's screen position.
   @discardableResult
   package func updateMeasuredHeightAnchored(
     at index: Int,
@@ -148,16 +130,49 @@ package final class VariableHeightIndex {
     scrollOffset: inout Double,
     anchorIndex: Int
   ) -> Double {
+    let before = adaptive ? offset(of: anchorIndex) : 0
     let delta = updateMeasuredHeight(at: index, height: height)
-    if delta != 0.0 && index < anchorIndex {
-      let adjusted = scrollOffset.isFinite ? scrollOffset + delta : 0.0
-      if adjusted.isFinite {
-        scrollOffset = max(0.0, adjusted)
-      } else {
-        scrollOffset = adjusted == .infinity ? .greatestFiniteMagnitude : 0.0
-      }
+    let shift = adaptive ? offset(of: anchorIndex) - before : (index < anchorIndex ? delta : 0)
+    if shift != 0 && !shift.isNaN {
+      let adjusted = scrollOffset.isFinite ? scrollOffset + shift : 0
+      scrollOffset = min(.greatestFiniteMagnitude, max(0, adjusted))
     }
     return delta
+  }
+
+  package func insert(count: Int, at index: Int) {
+    splice(removing: index..<index, inserting: count)
+  }
+
+  package func remove(range: Range<Int>) {
+    splice(removing: range, inserting: 0)
+  }
+
+  /// Edit an unmeasured range in O(log N) and seed supplied heights in O(k log N).
+  /// Nil, omitted and non-finite heights are estimates. Invalid edits leave the index intact.
+  @discardableResult
+  package func splice(
+    removing range: Range<Int>, inserting inserted: Int, measuredHeights: [Double?] = []
+  ) -> SpliceDelta {
+    guard range.lowerBound >= 0, range.upperBound <= count, inserted >= 0,
+      inserted <= Int.max - 1 - (count - range.count)
+    else { return SpliceDelta(extentDelta: 0) }
+    let before = totalContentExtent
+    tree.splice(removing: range, inserting: inserted)
+    count = count - range.count + inserted
+    for i in 0..<min(inserted, measuredHeights.count) {
+      if let height = measuredHeights[i], height.isFinite {
+        tree.measure(range.lowerBound + i, height: max(0, height), count: count)
+      }
+    }
+    let after = totalContentExtent
+    return SpliceDelta(extentDelta: after == before ? 0 : after - before)
+  }
+
+  package func reset(count: Int) {
+    self.count = min(max(count, 0), Int.max - 1)
+    carried = fallback
+    tree = RowHeightTree()
   }
 
   /// Computes the materialized row range intersecting
@@ -193,122 +208,5 @@ package final class VariableHeightIndex {
     let upperHeadroom = count - last - 1
     let upper = safeOverscan < upperHeadroom ? last + 1 + safeOverscan : count
     return lower..<upper
-  }
-
-  /// Resets the index to `count` unmeasured rows, releasing any allocated Fenwick storage.
-  package func reset(count: Int) {
-    self.count = min(max(count, 0), Int.max - 1)
-    self.measuredOverrides.removeAll(keepingCapacity: false)
-    self.bit = UniqueArray<Double>()
-    self.mutationCount = 0
-  }
-
-  private func uniformRowIndex(atOffset y: Double) -> Int {
-    let rawIndex = (y / stride).rounded(.down)
-    var candidate = rawIndex >= Double(count - 1) ? count - 1 : max(Int(rawIndex), 0)
-    while candidate + 1 < count && Double(candidate + 1) * stride <= y {
-      candidate += 1
-    }
-    while candidate > 0 && Double(candidate) * stride > y {
-      candidate -= 1
-    }
-    return candidate
-  }
-
-  private func fenwickRowIndex(atOffset y: Double) -> Int {
-    var idx = 0
-    var running = 0.0
-    var bitMask = Self.highestPowerOfTwo(atMost: count - 1)
-    while bitMask > 0 {
-      let next = idx + bitMask
-      if next < count {
-        let nextTotal = running + bit[next]
-        if nextTotal <= y {
-          idx = next
-          running = nextTotal
-        }
-      }
-      bitMask >>= 1
-    }
-    return idx
-  }
-
-  private func ensureBITAllocated() {
-    guard bit.isEmpty && count > 0 else {
-      return
-    }
-    var tree = UniqueArray<Double>(repeating: 0.0, count: count + 1)
-    for k in 1...count {
-      tree[k] = Double(k & -k) * stride
-    }
-    bit = tree
-    mutationCount = 0
-  }
-
-  private func rebuildBIT() {
-    guard count > 0 else {
-      bit = UniqueArray<Double>()
-      mutationCount = 0
-      return
-    }
-    var tree = UniqueArray<Double>(repeating: 0.0, count: count + 1)
-    for i in 0..<count {
-      let rowHeight = measuredOverrides[i] ?? estimatedRowHeight
-      let oneBased = i + 1
-      tree[oneBased] += rowHeight + spacing
-      let step = oneBased & -oneBased
-      if count - oneBased >= step {
-        tree[oneBased + step] += tree[oneBased]
-      }
-    }
-    bit = tree
-    mutationCount = 0
-  }
-
-  private func addBITDelta(at oneBasedIndex: Int, delta: Double) {
-    var cursor = oneBasedIndex
-    let limit = count
-    while cursor <= limit {
-      let updated = bit[cursor] + delta
-      bit[cursor] = updated
-      if !updated.isFinite || updated < 0.0 {
-        rebuildBIT()
-        return
-      }
-      let step = cursor & -cursor
-      if limit - cursor < step {
-        break
-      }
-      cursor += step
-    }
-    mutationCount += 1
-    if mutationCount >= max(Self.minRebuildInterval, count) {
-      rebuildBIT()
-    }
-  }
-
-  /// Sums non-negative actual-stride BIT buckets over `1...prefixCount` in MSB-to-LSB bit order so
-  /// `offset(of:)` matches `fenwickRowIndex`'s binary-lifting accumulation bit-for-bit.
-  private func prefixSum(upTo prefixCount: Int) -> Double {
-    guard !bit.isEmpty && prefixCount > 0 else {
-      return 0.0
-    }
-    var sum = 0.0
-    var prefix = 0
-    var remaining = min(prefixCount, count)
-    while remaining > 0 {
-      let highestBit = 1 << (Int.bitWidth - 1 - remaining.leadingZeroBitCount)
-      prefix |= highestBit
-      sum += bit[prefix]
-      remaining ^= highestBit
-    }
-    return sum
-  }
-
-  private static func highestPowerOfTwo(atMost value: Int) -> Int {
-    guard value > 0 else {
-      return 0
-    }
-    return 1 << (Int.bitWidth - 1 - value.leadingZeroBitCount)
   }
 }

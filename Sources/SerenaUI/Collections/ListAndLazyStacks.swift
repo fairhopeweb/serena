@@ -1,207 +1,13 @@
-public import Observation
 private import SerenaA11y
 private import SerenaCore
-package import SerenaLayout
+private import SerenaLayout
 private import SerenaMotion
 public import SerenaRuntime
-
-// MARK: - ListController
-
-/// `@AppActor`-isolated observable controller for a virtual list with variable row heights.
-@AppActor
-@Observable
-public final class ListController {
-  package let index: VariableHeightIndex
-  public private(set) var scrollOffset: Double
-  @ObservationIgnored private var _viewportExtent: Double
-  @ObservationIgnored private var _overscan: Int
-
-  public var viewportExtent: Double {
-    get {
-      access(keyPath: \.viewportExtent)
-      return _viewportExtent
-    }
-    set {
-      let safe = newValue.isFinite ? max(0.0, newValue) : 0.0
-      withMutation(keyPath: \.viewportExtent) {
-        _viewportExtent = safe
-      }
-    }
-  }
-
-  public var overscan: Int {
-    get {
-      access(keyPath: \.overscan)
-      return _overscan
-    }
-    set {
-      let safe = max(0, newValue)
-      withMutation(keyPath: \.overscan) {
-        _overscan = safe
-      }
-    }
-  }
-  public private(set) var materializedRange: Range<Int>
-  public private(set) var windowCommitCount: UInt64 = 1
-
-  public init(
-    count: Int,
-    estimatedRowHeight: Double = 44.0,
-    spacing: Double = 0.0,
-    viewportExtent: Double = 600.0,
-    overscan: Int = 4,
-    initialScrollOffset: Double = 0.0
-  ) {
-    let est = estimatedRowHeight
-    let idx = VariableHeightIndex(count: count, estimatedRowHeight: est, spacing: spacing)
-    let safeView = viewportExtent.isFinite ? max(0.0, viewportExtent) : 600.0
-    let safeOver = max(0, overscan)
-    let maxOff = max(0.0, idx.totalContentExtent - safeView)
-    let safeOff = initialScrollOffset.isFinite ? min(max(initialScrollOffset, 0.0), maxOff) : 0.0
-    self.index = idx
-    self._viewportExtent = safeView
-    self._overscan = safeOver
-    self.scrollOffset = safeOff
-    self.materializedRange = idx.visibleRange(
-      viewportOffset: safeOff,
-      viewportExtent: safeView,
-      overscan: safeOver
-    )
-  }
-
-  public var count: Int { index.count }
-  /// Number of rows whose measured heights differ from the estimate.
-  public var measuredRowCount: Int { index.measuredCount }
-  public var totalContentExtent: Double { index.totalContentExtent }
-  public var maxScrollOffset: Double { max(0.0, index.totalContentExtent - viewportExtent) }
-
-  /// Returns `false` while visible rows at `newOffset` remain strictly inside `materializedRange`.
-  public func needsWindowCommit(forScrollOffset newOffset: Double) -> Bool {
-    guard count > 0 && viewportExtent > 0.0 else { return !materializedRange.isEmpty }
-    let lo = materializedRange.lowerBound
-    let hi = materializedRange.upperBound
-    if lo < 0 || hi > count { return true }
-    let vis = index.visibleRange(
-      viewportOffset: clampOffset(newOffset),
-      viewportExtent: viewportExtent,
-      overscan: 0
-    )
-    guard !vis.isEmpty else { return !materializedRange.isEmpty }
-    guard !materializedRange.isEmpty else { return true }
-    if vis.lowerBound < lo || vis.upperBound > hi { return true }
-    let safeOver = max(0, overscan)
-    if safeOver == 0 { return false }
-    let m = safeOver >= 2 ? 1 : 0
-    return (lo > 0 && vis.lowerBound <= lo + m) || (hi < count && vis.upperBound >= hi - m)
-  }
-
-  /// Updates `scrollOffset` and recomputes `materializedRange` only when `needsWindowCommit`.
-  @discardableResult
-  public func updateScrollOffset(_ newOffset: Double) -> Bool {
-    let clamped = clampOffset(newOffset)
-    let shouldRecompute = needsWindowCommit(forScrollOffset: clamped)
-    if clamped == scrollOffset && !shouldRecompute {
-      return false
-    }
-    ScrollDirtyScope.$isActive.withValue(true) {
-      scrollOffset = clamped
-      if shouldRecompute { recomputeMaterializedRange() }
-    }
-    return shouldRecompute
-  }
-
-  /// Records a measured row height while keeping the anchor row pixel-locked with zero scroll jump.
-  @discardableResult
-  public func reportMeasuredHeight(at rowIndex: Int, height: Double, anchorIndex: Int? = nil)
-    -> Double
-  {
-    guard rowIndex >= 0 && rowIndex < count && height.isFinite else { return 0.0 }
-    var adjustedOffset = scrollOffset
-    let delta = index.updateMeasuredHeightAnchored(
-      at: rowIndex,
-      height: height,
-      scrollOffset: &adjustedOffset,
-      anchorIndex: anchorIndex ?? index.rowIndex(atOffset: scrollOffset)
-    )
-    if delta != 0.0 {
-      let clamped = clampOffset(adjustedOffset)
-      if clamped != scrollOffset { scrollOffset = clamped }
-      if needsWindowCommit(forScrollOffset: scrollOffset) { recomputeMaterializedRange() }
-    }
-    return delta
-  }
-
-  /// Resolves target scroll offset for `rowIndex` in `O(log N)`.
-  public func resolveTargetOffset(rowIndex: Int, anchor: ScrollAnchor = .top) -> Double {
-    guard count > 0 else { return 0.0 }
-    let idx = min(max(rowIndex, 0), count - 1)
-    let top = index.offset(of: idx)
-    let rowH = index.height(at: idx)
-    let raw: Double =
-      switch anchor {
-      case .top, .leading: top
-      case .center: top + (rowH - viewportExtent) * 0.5
-      case .bottom, .trailing: top + rowH - viewportExtent
-      }
-    return clampOffset(raw)
-  }
-
-  @discardableResult
-  public func scrollTo(rowIndex: Int, anchor: ScrollAnchor = .top) -> Double {
-    let target = resolveTargetOffset(rowIndex: rowIndex, anchor: anchor)
-    updateScrollOffset(target)
-    return target
-  }
-
-  public func ensureVisible(rowIndex: Int) {
-    guard count > 0 && viewportExtent > 0 else { return }
-    let idx = min(max(rowIndex, 0), count - 1)
-    let top = index.offset(of: idx)
-    let bottom = top + index.height(at: idx)
-    if top < scrollOffset {
-      updateScrollOffset(top)
-    } else if bottom > scrollOffset + viewportExtent {
-      updateScrollOffset(bottom - viewportExtent)
-    }
-  }
-
-  public func updateViewportExtent(_ newExtent: Double) {
-    let safe = newExtent.isFinite ? max(0.0, newExtent) : 0.0
-    let zeroEdge = (safe == 0.0) != (viewportExtent == 0.0)
-    guard zeroEdge || abs(safe - viewportExtent) > 0.5 else { return }
-    viewportExtent = safe
-    scrollOffset = clampOffset(scrollOffset)
-    recomputeMaterializedRange()
-  }
-
-  public func reset(count: Int) {
-    index.reset(count: count)
-    scrollOffset = clampOffset(scrollOffset)
-    recomputeMaterializedRange()
-  }
-
-  internal func clampOffset(_ raw: Double) -> Double {
-    guard raw.isFinite else { return raw == .infinity ? maxScrollOffset : 0.0 }
-    return min(max(raw, 0.0), maxScrollOffset)
-  }
-
-  internal func recomputeMaterializedRange() {
-    let next = index.visibleRange(
-      viewportOffset: scrollOffset,
-      viewportExtent: viewportExtent,
-      overscan: overscan
-    )
-    if next != materializedRange {
-      materializedRange = next
-      windowCommitCount &+= 1
-    }
-  }
-}
 
 // MARK: - List
 
 /// Scrollable list supporting both declarative `@ViewBuilder` composition (`Section`, `ForEach`,
-/// static rows) and high-scale 1,000,000+ row `O(log N)` Fenwick-tree virtualization with 120 Hz
+/// static rows) and `O(log N)` virtualization for million-row feeds with 120 Hz
 /// scroll sync, sticky section headers, `ScrollPosition`, `ScrollViewReader`, and selection.
 public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
   internal struct IndexedSpec {
@@ -215,8 +21,7 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
     let onScroll: (@AppActor (Float) -> Void)?
     let rowBuilder: @AppActor (Int) -> RowContent
     let sectionHeaderBuilder: (@AppActor (ListSectionDescriptor) -> any View)?
-    let idResolver: (@AppActor (AnyHashable) -> Int?)?
-    let rowKeyProvider: (@AppActor (Int) -> AnyHashable)?
+    let data: ListRowSource?
     let selectionBridge: ListSelectionBridge?
     let autoMeasureRowHeights: Bool
   }
@@ -278,8 +83,7 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
         onScroll: onScroll,
         rowBuilder: rowContent,
         sectionHeaderBuilder: sectionHeader,
-        idResolver: nil,
-        rowKeyProvider: nil,
+        data: nil,
         selectionBridge: nil,
         autoMeasureRowHeights: autoMeasureRowHeights
       )
@@ -332,12 +136,12 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
       spacing: Double(spec.spacing),
       overscan: effectiveOverscan,
       isHorizontal: false,
-      explicitScrollOffset: spec.explicitScrollOffset
+      explicitScrollOffset: spec.explicitScrollOffset, data: spec.data, probesLayout: true
     )
     let active = LazyStackHelpers.prepare(
       spec.controller, listID, prep, patch.layout.height, session
     )
-    LazyStackHelpers.connect(listID, active, false, spec.sections, spec.idResolver, session)
+    LazyStackHelpers.connect(listID, active, false, spec.sections, active.rowIndex(for:), session)
     let bucket = session.scrollHost
     let children = session.withIsolatedScrollChildEnvironment { s in
       var lowered = lowerRows(
@@ -371,22 +175,18 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
     bucket: ScrollHostBucket,
     session: inout LoweringSession
   ) -> [LoweredNode] {
-    let scrollOffset = controller.scrollOffset
+    let scrollOffset = controller.currentOffset - controller.contentOrigin
     let lo = min(max(0, controller.materializedRange.lowerBound), spec.count)
     let hi = min(max(lo, controller.materializedRange.upperBound), spec.count)
     let listStyle = session.environment.listStyle
-    var measuredRows: [(nodeID: NodeID, index: Int)] = []
-    if spec.autoMeasureRowHeights && session.isCommit {
-      measuredRows.reserveCapacity(hi - lo)
-    }
     var runningOffset = lo < hi ? controller.index.offset(of: lo) : 0.0
     let rowSpacing = controller.index.spacing
     var nodes: [LoweredNode] = []
     nodes.reserveCapacity(hi - lo)
     for idx in lo..<hi {
-      let basePath = nodePath.child(tag: 0x22, value: UInt64(bitPattern: Int64(idx)))
-      let rowPath: StructuralPath =
-        if let key = spec.rowKeyProvider?(idx) { basePath.child(id: key) } else { basePath }
+      let rowPath = LazyStackHelpers.itemPath(
+        nodePath, tag: 0x22, idx: idx, key: spec.data?.key(idx)
+      )
       let lowered = session.withContainerDepth {
         $0.lowerView(spec.rowBuilder(idx), path: rowPath, overlayPatch: nil)
       }
@@ -399,27 +199,18 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
         ? (nil, nil)
         : (nil, .points(Float(rowHeight)))
       let meta = (idx, controller.count, SemanticRole.listItem)
-      var rowNode = LazyStackHelpers.position(lowered, insets, sz, meta, rowPath, session)
+      var rowNode = LazyStackHelpers.position(
+        lowered, insets, sz, meta, rowPath, session, flow: spec.autoMeasureRowHeights
+      )
       spec.selectionBridge?.decorateRowNode(
         &rowNode, idx, listID, bucket, listStyle, session.environment.theme
       )
-      if spec.autoMeasureRowHeights && session.isCommit {
-        measuredRows.append((nodeID: rowNode.descriptor.id, index: idx))
-      }
       nodes.append(rowNode)
     }
-    if session.isCommit {
-      if spec.autoMeasureRowHeights {
-        bucket.autoMeasureLists[listID] = (controller: controller, rows: measuredRows)
-      } else {
-        bucket.autoMeasureLists.removeValue(forKey: listID)
-      }
-      bucket.recordVirtualListIdentity(
-        id: listID, count: spec.count, range: lo..<hi,
-        keyProvider: spec.rowKeyProvider, children: nodes
-      )
-    }
-    return nodes
+    return LazyStackHelpers.finishRows(
+      nodes, path: nodePath, controller: controller, range: lo..<hi, data: spec.data,
+      flow: spec.autoMeasureRowHeights, session: session
+    )
   }
 
   @AppActor

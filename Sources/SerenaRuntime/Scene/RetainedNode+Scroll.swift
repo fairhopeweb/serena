@@ -95,3 +95,53 @@ package struct VirtualScrollSyncEntry: BitwiseCopyable, Sendable, Equatable {
     self.isActive = isActive
   }
 }
+
+/// The activity of a scroll container, including motion that continues after input ends.
+@frozen
+public enum ScrollPhase: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+  case idle
+  case tracking
+  case interacting
+  case decelerating
+  case animating
+}
+
+/// Overlay scrollbar geometry and opacity in logical points and unit fractions.
+/// The indicator track also respects any content insets reserved for overlay chrome.
+@frozen
+public struct ScrollIndicatorStyle: BitwiseCopyable, Sendable, Equatable, Hashable {
+  public let thumbWidth: Float
+  public let opacity: Float
+  public let hoverOpacity: Float
+  public let cornerRadius: Float
+  public let trackless: Bool
+  public let indicatorInsets: EdgeInsets
+
+  public init(
+    thumbWidth: Float = 6.5,
+    opacity: Float = 0.52,
+    hoverOpacity: Float? = nil,
+    cornerRadius: Float? = nil,
+    trackless: Bool = true,
+    indicatorInsets: EdgeInsets = .zero
+  ) {
+    self.thumbWidth = thumbWidth.isFinite ? max(thumbWidth, 0) : 6.5
+    self.opacity = opacity.isFinite ? min(max(opacity, 0), 1) : 0.52
+    let hover = hoverOpacity ?? self.opacity
+    self.hoverOpacity = hover.isFinite ? min(max(hover, 0), 1) : self.opacity
+    let radius = cornerRadius ?? self.thumbWidth / 2
+    self.cornerRadius = radius.isFinite ? max(radius, 0) : self.thumbWidth / 2
+    self.trackless = trackless
+    self.indicatorInsets = Self.sanitized(indicatorInsets)
+  }
+
+  internal static func sanitized(_ insets: EdgeInsets) -> EdgeInsets {
+    func safe(_ length: Float) -> Float {
+      length.isFinite ? min(max(length, 0), .greatestFiniteMagnitude / 8) : 0
+    }
+    return EdgeInsets(
+      top: safe(insets.top), leading: safe(insets.leading),
+      bottom: safe(insets.bottom), trailing: safe(insets.trailing)
+    )
+  }
+}

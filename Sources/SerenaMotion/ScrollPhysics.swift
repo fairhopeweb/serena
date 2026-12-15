@@ -118,6 +118,22 @@ package struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
     offset = SIMD2(clampedX, clampedY)
   }
 
+  /// Moves the content coordinate system, preserving finger travel, axis lock and velocity.
+  /// Invert any stretch against the current bounds so the next drag tick starts at this offset.
+  package mutating func translateOffset(by delta: SIMD2<Double>) {
+    let translated = offset + delta
+    guard translated.x.isFinite && translated.y.isFinite else { return }
+    offset = translated
+    guard isDragging else { return }
+    let bounds = maxOffset
+    (rawDragOffset.x, offset.x) = resolveBeginDragAxis(
+      offset.x, maxBound: bounds.x, viewportDim: viewportSize.x
+    )
+    (rawDragOffset.y, offset.y) = resolveBeginDragAxis(
+      offset.y, maxBound: bounds.y, viewportDim: viewportSize.y
+    )
+  }
+
   /// Applies an incremental drag delta with axis locking and rubber-band overscroll clamping.
   package mutating func drag(by delta: SIMD2<Double>) {
     guard delta.x.isFinite && delta.y.isFinite else {

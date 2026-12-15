@@ -96,8 +96,8 @@ struct VariableHeightIndexRegressionTests {
     }
   }
 
-  @Test("Blocker 3: Reverting overrides restores O(1) path and 10,000 updates have zero drift")
-  func overrideRevertAndRepeatedMutationDrift() {
+  @Test("Measurements matching estimates stay fresh and 10,000 updates have zero drift")
+  func matchingEstimateAndRepeatedMutationDrift() {
     let index = VariableHeightIndex(count: 100, estimatedRowHeight: 44.0, spacing: 2.0)
     let baselineTotal = index.totalContentExtent
 
@@ -105,21 +105,22 @@ struct VariableHeightIndexRegressionTests {
     #expect(index.measuredCount == 1)
     expectNear(index.totalContentExtent, baselineTotal + 76.0)
 
-    // Reverting the sole override back to estimatedRowHeight clears measuredOverrides & BIT.
+    // Matching the estimate still records a completed measurement.
     expectNear(index.updateMeasuredHeight(at: 10, height: 44.0), -76.0)
-    #expect(index.measuredCount == 0)
+    #expect(index.measuredCount == 1)
+    #expect(index.isRowMeasured(at: 10))
     #expect(index.totalContentExtent == baselineTotal)
 
-    // Multi-override partial revert keeps remaining override intact.
+    // Updating one measured row leaves others intact.
     index.updateMeasuredHeight(at: 10, height: 120.0)
     index.updateMeasuredHeight(at: 20, height: 80.0)
     expectNear(index.updateMeasuredHeight(at: 10, height: 44.0), -76.0)
-    #expect(index.measuredCount == 1)
+    #expect(index.measuredCount == 2)
     expectNear(index.height(at: 10), 44.0)
     expectNear(index.height(at: 20), 80.0)
     expectNear(index.totalContentExtent, baselineTotal + 36.0)
 
-    // 10,000 repeated fractional updates trigger periodic O(N) rebuilds with zero drift.
+    // Repeated fractional updates must not accumulate drift.
     let driftIndex = VariableHeightIndex(count: 64, estimatedRowHeight: 44.3, spacing: 0.1)
     var expectedHeights = Array(repeating: 44.3, count: 64)
     var rng = RegressionRNG(seed: 0xB10C_0003)

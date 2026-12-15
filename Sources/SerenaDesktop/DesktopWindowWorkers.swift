@@ -345,9 +345,11 @@ internal struct DesktopWindowWorkers: Sendable {
 
   @RenderActor
   private func signalAppFollowUpWorkIfNeeded(pipeline: RenderPipeline) {
-    if pipeline.hasPendingVirtualScrollSync(
-      thresholds: context.appState.virtualScrollThresholdSnapshot()
-    ) {
+    if pipeline.hasPendingScrollUpdates
+      || pipeline.hasPendingVirtualScrollSync(
+        thresholds: context.appState.virtualScrollThresholdSnapshot()
+      )
+    {
       context.appChannel.signalVirtualScrollSync()
     }
     if pipeline.hasPendingMotionCompletions {

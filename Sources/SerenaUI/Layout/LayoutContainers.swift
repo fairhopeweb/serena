@@ -113,12 +113,12 @@ public struct GeometryReader<Content: View>: PrimitiveView, ViewLowerable {
       width: session.environment.viewportSize.x,
       height: session.environment.viewportSize.y
     )
-    let resolvedRect = session.previousLayoutRect(for: nodePath.nodeID) ?? fallbackRect
+    let resolvedRect = session.previousVisualRect(for: nodePath.nodeID) ?? fallbackRect
     var namedOrigins: [CoordinateSpace: SIMD2<Float>] = [:]
     var reportedSpaces: [(space: CoordinateSpace, nodeID: NodeID, reportedOrigin: SIMD2<Float>?)] =
       []
     for entry in session.activeCoordinateSpaces {
-      if let spaceRect = session.previousLayoutRect(for: entry.nodeID) {
+      if let spaceRect = session.previousVisualRect(for: entry.nodeID) {
         let origin = SIMD2<Float>(
           spaceRect.x.isFinite ? spaceRect.x : 0,
           spaceRect.y.isFinite ? spaceRect.y : 0

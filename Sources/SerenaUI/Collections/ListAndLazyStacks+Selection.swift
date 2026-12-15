@@ -100,6 +100,16 @@ internal enum ListSelectionEngine {
     idx.flatMap { ($0 >= 0 && $0 < count) ? $0 : nil }
   }
 
+  private static func remember<ID: Hashable>(
+    _ cursor: Int, _ anchor: Int, _ s: SelectionSpec<ID>, _ listID: NodeID,
+    _ bucket: ScrollHostBucket
+  ) {
+    bucket.selectionCursors[listID] = (cursor, anchor)
+    if bucket.virtualListIdentities[listID]?.rowKeyProvider != nil {
+      bucket.selectedKeys[listID] = (AnyHashable(s.idAt(cursor)), AnyHashable(s.idAt(anchor)))
+    }
+  }
+
   private static func handleKey<ID: Hashable>(
     _ e: KeyEvent,
     _ s: SelectionSpec<ID>,
@@ -115,7 +125,7 @@ internal enum ListSelectionEngine {
       let st = bucket.selectionCursors[listID] ?? (nil, nil)
       let nextCursor = Self.validIndex(st.cursor, count: total) ?? (total - 1)
       let nextAnchor = Self.validIndex(st.anchor, count: total) ?? 0
-      bucket.selectionCursors[listID] = (nextCursor, nextAnchor)
+      remember(nextCursor, nextAnchor, s, listID, bucket)
       s.set(Set((0..<total).map(s.idAt)), s.idAt(nextCursor))
       return true
     }
@@ -161,7 +171,7 @@ internal enum ListSelectionEngine {
       return
     }
     let id = s.idAt(row)
-    bucket.selectionCursors[listID] = (row, row)
+    remember(row, row, s, listID, bucket)
     if cmd && s.multi {
       var next = s.get()
       if next.contains(id) { next.remove(id) } else { next.insert(id) }
@@ -189,17 +199,17 @@ internal enum ListSelectionEngine {
       let lo = min(anchor, target)
       let hi = max(anchor, target)
       guard hi - lo + 1 <= Self.maxSelectAll else {
-        bucket.selectionCursors[listID] = (target, target)
+        remember(target, target, s, listID, bucket)
         let id = s.idAt(target)
         s.set([id], id)
         return
       }
-      bucket.selectionCursors[listID] = (target, anchor)
+      remember(target, anchor, s, listID, bucket)
       var next: Set<ID> = additive ? s.get() : []
       for i in lo...hi { next.insert(s.idAt(i)) }
       s.set(next, s.idAt(target))
     } else {
-      bucket.selectionCursors[listID] = (target, target)
+      remember(target, target, s, listID, bucket)
       let id = s.idAt(target)
       s.set([id], id)
     }
@@ -218,9 +228,15 @@ internal enum ListSelectionEngine {
     let sel = s.get()
     guard !sel.isEmpty else { return nil }
     if let stored, sel.contains(s.idAt(stored)) { return stored }
+    if !s.multi, let id = sel.first,
+      let i = bucket.retainedControllers[listID]?.rowIndex(for: AnyHashable(id))
+    {
+      remember(i, i, s, listID, bucket)
+      return i
+    }
     let limit = s.multi ? min(total, Self.maxSelectAll) : total
     for i in 0..<limit where sel.contains(s.idAt(i)) {
-      if !s.multi { bucket.selectionCursors[listID] = (i, i) }
+      if !s.multi { remember(i, i, s, listID, bucket) }
       return i
     }
     return nil
@@ -260,8 +276,7 @@ extension List {
         onScroll: nil,
         rowBuilder: rowContent,
         sectionHeaderBuilder: sectionHeader,
-        idResolver: nil,
-        rowKeyProvider: nil,
+        data: nil,
         selectionBridge: bridge,
         autoMeasureRowHeights: autoMeasureRowHeights
       )
@@ -296,8 +311,7 @@ extension List {
         onScroll: nil,
         rowBuilder: rowContent,
         sectionHeaderBuilder: sectionHeader,
-        idResolver: nil,
-        rowKeyProvider: nil,
+        data: nil,
         selectionBridge: bridge,
         autoMeasureRowHeights: autoMeasureRowHeights
       )
@@ -404,8 +418,7 @@ extension List {
         onScroll: nil,
         rowBuilder: { rowContent(data[data.index(data.startIndex, offsetBy: $0)]) },
         sectionHeaderBuilder: nil,
-        idResolver: LazyStackHelpers.makeCollectionIDResolver(data: data, id: id),
-        rowKeyProvider: { AnyHashable(idAt($0)) },
+        data: ListRowSource(data, id: id),
         selectionBridge: bridge,
         autoMeasureRowHeights: metrics.autoMeasure
       )

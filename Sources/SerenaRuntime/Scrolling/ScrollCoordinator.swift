@@ -14,6 +14,14 @@ internal struct ScrollContainerEntry: BitwiseCopyable, Sendable {
   var virtualBaseOffset: Double
   var lastSyncedVirtualOffset: Double
   var editingHead: LayoutRect?
+  var contentOrigin: SIMD2<Float> = .zero
+  var adjustmentGeneration: UInt64 = 0
+  var jumpGeneration: UInt64 = 0
+  var cumulativeAdjustment: Double = 0
+  var disabled = false
+  var indicatorHovered = false
+  var observesGeometry = false
+  var phaseObserver: UInt64?
 }
 
 /// `@RenderActor`-owned collaborator managing all mounted scroll containers, spring/momentum
@@ -21,12 +29,18 @@ internal struct ScrollContainerEntry: BitwiseCopyable, Sendable {
 /// scrollbars.
 @RenderActor
 internal final class ScrollCoordinator {
-  private static let externalJumpThreshold = 1.0
-  private static let scrollableAxisThreshold = 0.5
   private static let positionEpsilon = ScrollInteractionMachine.positionEpsilon
   private static let velocityEpsilon = ScrollInteractionMachine.velocityEpsilon
 
   internal var containers: [NodeID: ScrollContainerEntry] = [:]
+
+  private var observerSequence: UInt64 = 0
+  internal var phaseChanges = UniqueArray<
+    (
+      nodeID: NodeID, observer: UInt64, from: ScrollPhase, to: ScrollPhase
+    )
+  >()
+  internal var geometryChanged = false
 
   internal var isEmpty: Bool { containers.isEmpty }
 
@@ -43,11 +57,7 @@ internal final class ScrollCoordinator {
   }
 
   internal func childScrollOffset(for nodeID: NodeID) -> SIMD2<Float> {
-    guard let entry = containers[nodeID] else { return .zero }
-    return SIMD2(
-      Float(entry.physics.offset.x),
-      Float(entry.physics.offset.y - entry.virtualBaseOffset)
-    )
+    containers[nodeID]?.childOffset ?? .zero
   }
 
   internal func scrollBarOverlayState(for nodeID: NodeID) -> ScrollBarOverlayState? {
@@ -104,69 +114,39 @@ internal final class ScrollCoordinator {
 
   internal func reconcile(for id: NodeID, spec: ScrollSpec?) {
     guard let spec else {
-      if !containers.isEmpty { containers.removeValue(forKey: id) }
+      if !containers.isEmpty { remove(for: id) }
       return
     }
-    if var entry = containers[id] {
-      let previousContentSize = entry.physics.contentSize
-      let resized = entry.physics.viewportSize != spec.viewportSize
-      entry.physics.contentSize = spec.contentSize
-      entry.physics.viewportSize = spec.viewportSize
-      entry.physics.axisLock = spec.axisLock
-      entry.physics.alwaysBounce = false
-      entry.showsIndicators = spec.scrollShowsIndicators
-      if !spec.scrollShowsIndicators { _ = entry.bar.send(.reset) }
-      entry.isVirtualScroll = spec.isVirtualScroll
-      entry.virtualBaseOffset = spec.virtualScrollBaseOffset
-      let isExternalJump =
-        abs(spec.virtualScrollBaseOffset - entry.lastSyncedVirtualOffset)
-        > Self.externalJumpThreshold
-      let isVirtualContentReset =
-        spec.isVirtualScroll
-        && spec.virtualScrollBaseOffset == 0.0
-        && spec.contentSize != previousContentSize
-        && (abs(entry.physics.offset.y) > 0.5 || abs(entry.physics.velocity.y) > 0.5
-          || entry.physics.isAnimating)
-      if isExternalJump || isVirtualContentReset {
-        entry.physics.offset.y = spec.virtualScrollBaseOffset
-        entry.physics.endDrag(velocity: .zero)
-        _ = entry.interaction.send(.reset)
-        _ = entry.bar.send(.reset)
-        entry.lastSyncedVirtualOffset = spec.virtualScrollBaseOffset
-      } else if !entry.physics.isCurrentlyDragging && !entry.physics.isAnimating {
-        let bounds = entry.physics.maxOffset
-        if entry.physics.offset.x > bounds.x || entry.physics.offset.y > bounds.y {
-          entry.physics.offset = SIMD2(
-            min(max(entry.physics.offset.x, 0.0), bounds.x),
-            min(max(entry.physics.offset.y, 0.0), bounds.y)
-          )
-          entry.physics.velocity = .zero
-        }
+    var entry: ScrollContainerEntry
+    var reveal = false
+    if let current = containers[id], current.isVirtualScroll == spec.isVirtualScroll {
+      entry = current
+      reveal =
+        current.editingHead != spec.editingHead
+        || current.physics.viewportSize != spec.viewportSize
+      entry.reconcile(spec)
+      if spec.disabled && !current.disabled && current.interaction.state.springTarget == nil
+        && (current.interaction.state.isGestureActive
+          || current.interaction.state.isOSMomentumActive
+          || current.physics.isAnimating)
+      {
+        let snapshot = ScrollInteractionMachine.PhysicsSnapshot(physics: entry.physics)
+        _ = applyInteractionEvent(
+          .setOffset(target: snapshot.offset, animated: false, physics: snapshot),
+          entry: &entry, fallbackTimestamp: 0)
       }
-      if entry.editingHead != spec.editingHead || resized {
-        revealEditingHead(spec.editingHead, in: &entry)
-      }
-      containers[id] = entry
     } else {
-      let physics = ScrollPhysics(
-        contentSize: spec.contentSize,
-        viewportSize: spec.viewportSize,
-        offset: SIMD2(0.0, spec.virtualScrollBaseOffset),
-        decay: .normal,
-        bounceSpring: .scrollBounce,
-        axisLock: spec.axisLock,
-        alwaysBounce: false
-      )
-      var entry = ScrollContainerEntry(
-        physics: physics,
-        showsIndicators: spec.scrollShowsIndicators,
-        isVirtualScroll: spec.isVirtualScroll,
-        virtualBaseOffset: spec.virtualScrollBaseOffset,
-        lastSyncedVirtualOffset: spec.virtualScrollBaseOffset
-      )
-      if let head = spec.editingHead { revealEditingHead(head, in: &entry) }
-      containers[id] = entry
+      entry = ScrollContainerEntry(spec: spec)
+      reveal = spec.editingHead != nil
     }
+    if !spec.observesPhase {
+      entry.phaseObserver = nil
+    } else if entry.phaseObserver == nil {
+      observerSequence &+= 1
+      entry.phaseObserver = observerSequence
+    }
+    if reveal { revealEditingHead(spec.editingHead, in: &entry) }
+    store(entry, for: id)
   }
 
   /// Only a changed head or viewport reveals the insertion point; manual scrolling survives
@@ -195,13 +175,13 @@ internal final class ScrollCoordinator {
       .immediateScroll(delta: delta, velocity: velocity),
       entry: &entry, fallbackTimestamp: 0.0
     )
-    containers[nodeID] = entry
+    store(entry, for: nodeID)
   }
 
   internal func fling(nodeID: NodeID, velocity: SIMD2<Double>) {
     guard var entry = containers[nodeID] else { return }
     _ = applyInteractionEvent(.fling(velocity: velocity), entry: &entry, fallbackTimestamp: 0.0)
-    containers[nodeID] = entry
+    store(entry, for: nodeID)
   }
 
   internal func setScrollOffset(
@@ -217,7 +197,7 @@ internal final class ScrollCoordinator {
       .setOffset(target: target, animated: animated, physics: snapshot),
       entry: &entry, fallbackTimestamp: fallbackTimestamp
     )
-    containers[nodeID] = entry
+    store(entry, for: nodeID)
     return true
   }
 
@@ -233,7 +213,7 @@ internal final class ScrollCoordinator {
       .applySnap(target: target, physics: snapshot),
       entry: &entry, fallbackTimestamp: fallbackTimestamp
     )
-    containers[nodeID] = entry
+    store(entry, for: nodeID)
     return true
   }
 
@@ -248,7 +228,7 @@ internal final class ScrollCoordinator {
     timestamp: Double,
     fallbackTimestamp: Double
   ) -> Bool {
-    guard var entry = containers[nodeID] else { return false }
+    guard var entry = containers[nodeID], !entry.disabled else { return false }
     let ts = SceneCommit.sanitizeTimestamp(
       timestamp, fallback: max(entry.interaction.state.lastEventTimestamp ?? 0.0, fallbackTimestamp)
     )
@@ -262,7 +242,7 @@ internal final class ScrollCoordinator {
       ),
       entry: &entry, fallbackTimestamp: fallbackTimestamp
     )
-    containers[nodeID] = entry
+    store(entry, for: nodeID)
     return changed
   }
 }
@@ -282,7 +262,7 @@ extension ScrollCoordinator {
           activeCount += 1
         }
       }
-      containers[nodeID] = entry
+      store(entry, for: nodeID)
     }
     return activeCount
   }

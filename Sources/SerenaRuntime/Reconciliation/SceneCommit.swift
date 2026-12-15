@@ -42,29 +42,58 @@ package struct ScrollSpec: BitwiseCopyable, Sendable, Equatable {
   package var virtualScrollBaseOffset: Double
   package var isVirtualScroll: Bool
   package var scrollShowsIndicators: Bool
+  /// Cumulative displacement, so one reconciliation can cover several edits or skipped frames.
+  package var virtualScrollOffsetDelta: Double = 0
+  package var scrollAdjustmentGeneration: UInt64 = 0
+  package var scrollJumpGeneration: UInt64 = 0
+  package var contentInsets: EdgeInsets = .zero
+  package var indicatorInsets: EdgeInsets = .zero
+  package var indicatorStyle = ScrollIndicatorStyle()
+  internal var initialAnchor: SIMD2<Float>? = nil
+  internal var sizeAnchor: SIMD2<Float>? = nil
+  internal var contentOrigin: SIMD2<Float> = .zero
+  internal var disabled = false
+  internal var observesPhase = false
+  internal var observesGeometry = false
   internal var editingHead: LayoutRect? = nil
 
-  package init(
-    contentSize: SIMD2<Double>,
-    viewportSize: SIMD2<Double>,
-    axisLock: ScrollAxisLock = .none,
-    virtualScrollBaseOffset: Double = 0.0,
-    isVirtualScroll: Bool = false,
-    scrollShowsIndicators: Bool = true
-  ) {
+  internal init(node: NodeDescriptor, contentSize: SIMD2<Double>, viewportSize: SIMD2<Double>) {
+    self.viewportSize = viewportSize
+    axisLock = node.scrollAxisLock
+    virtualScrollBaseOffset = node.virtualScrollBaseOffset
+    isVirtualScroll = node.scrollContentSizeOverride != nil
+    scrollShowsIndicators = node.scrollShowsIndicators
+    virtualScrollOffsetDelta = node.virtualScrollOffsetDelta
+    scrollAdjustmentGeneration = node.scrollAdjustmentGeneration
+    scrollJumpGeneration = node.scrollJumpGeneration
+    observesPhase = node.observesScrollPhase
+    observesGeometry = node.observesScrollGeometry
+    disabled = node.scrollDisabled
+    indicatorStyle = node.scrollIndicatorStyle
+    contentInsets = node.scrollContentInsets
+    let extra = indicatorStyle.indicatorInsets
+    indicatorInsets = EdgeInsets(
+      top: extra.top + contentInsets.top, leading: extra.leading + contentInsets.leading,
+      bottom: extra.bottom + contentInsets.bottom, trailing: extra.trailing + contentInsets.trailing
+    )
+    let width = contentSize.x + Double(contentInsets.horizontal)
+    let height = contentSize.y + Double(contentInsets.vertical)
     self.contentSize = SIMD2(
-      contentSize.x.isFinite ? max(contentSize.x, 0.0) : 0.0,
-      contentSize.y.isFinite ? max(contentSize.y, 0.0) : 0.0
+      width.isFinite ? max(width, viewportSize.x) : viewportSize.x,
+      height.isFinite ? max(height, viewportSize.y) : viewportSize.y
     )
-    self.viewportSize = SIMD2(
-      viewportSize.x.isFinite ? max(viewportSize.x, 0.0) : 0.0,
-      viewportSize.y.isFinite ? max(viewportSize.y, 0.0) : 0.0
-    )
-    self.axisLock = axisLock
-    self.virtualScrollBaseOffset =
-      virtualScrollBaseOffset.isFinite ? max(virtualScrollBaseOffset, 0.0) : 0.0
-    self.isVirtualScroll = isVirtualScroll
-    self.scrollShowsIndicators = scrollShowsIndicators
+    // A virtual list positions its slice and applies anchors in the same layout pass.
+    if !isVirtualScroll {
+      initialAnchor = node.scrollInitialAnchor
+      sizeAnchor = node.scrollSizeAnchor
+      let alignment = node.scrollAlignmentAnchor ?? .zero
+      let extraWidth = Float(max(viewportSize.x - width, 0))
+      let extraHeight = Float(max(viewportSize.y - height, 0))
+      contentOrigin = SIMD2(
+        contentInsets.leading + extraWidth * alignment.x,
+        contentInsets.top + extraHeight * alignment.y
+      )
+    }
   }
 }
 
