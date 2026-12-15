@@ -249,14 +249,17 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Select Xcode 27 toolchain
+      - &xcode
+        name: Select Xcode 27 toolchain
         run: |
           if [ -d "/Applications/Xcode_27.2.app/Contents/Developer" ]; then
             sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
           fi
           swift --version
           sw_vers
-          bash scripts/check-native-manifest.sh
+
+      - name: Check native downloads and link conditions
+        run: bash scripts/check-native-manifest.sh
 
       - name: Lint (swift format)
         run: |
@@ -293,6 +296,14 @@ jobs:
           "$bin/serena-lifecycle" --drivers
           "$bin/serena-lifecycle" --storage
           "$bin/serena-lifecycle"
+
+  macos-distribution:
+    name: macOS release benchmark, examples and signed apps
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - *xcode
 
       - name: Release benchmark & 0-alloc steady-frame gate (cumulative + net)
         run: |
