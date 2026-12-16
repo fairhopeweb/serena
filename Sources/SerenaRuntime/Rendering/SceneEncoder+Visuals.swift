@@ -320,7 +320,7 @@ extension SceneEncoder {
     let visual = payload.visual
     if !visual.selectionHighlightRects.isEmpty, rectPx.z > 0 && rectPx.w > 0 {
       emitTextRects(
-        visual.selectionHighlightRects, color: visual.selectionHighlightColor,
+        visual.selectionHighlightRects, role: .selection, color: visual.selectionHighlightColor,
         payload: payload, rect: rect, clipState: clipState, opacity: opacity, scale: scale
       )
     }
@@ -331,7 +331,7 @@ extension SceneEncoder {
     )
     if !visual.imeUnderlineRects.isEmpty {
       emitTextRects(
-        visual.imeUnderlineRects, color: visual.caretColor,
+        visual.imeUnderlineRects, role: .underline, color: visual.caretColor,
         payload: payload, rect: rect, clipState: clipState, opacity: opacity, scale: scale
       )
     }
@@ -340,14 +340,17 @@ extension SceneEncoder {
       hasCaret = true
       guard caretVisible else { return }
       emitTextRects(
-        visual.caretRects, color: visual.caretColor,
+        visual.caretRects, role: .caret, color: visual.caretColor,
         payload: payload, rect: rect, clipState: clipState, opacity: opacity, scale: scale
       )
     }
   }
 
+  private enum TextRectRole { case selection, caret, underline }
+
   private func emitTextRects(
-    _ rects: [LayoutRect], color: Color, payload: PresentedNodePayload, rect: LayoutRect,
+    _ rects: [LayoutRect], role: TextRectRole, color: Color, payload: PresentedNodePayload,
+    rect: LayoutRect,
     clipState: NodeClipState, opacity: Float, scale: Float
   ) {
     guard color.alpha > 0 else { return }
@@ -362,10 +365,17 @@ extension SceneEncoder {
       else {
         continue
       }
-      let selPx = SIMD4<Float>(
-        (originX + sel.x) * scale, (originY + sel.y) * scale,
-        sel.width * scale, sel.height * scale
-      )
+      // Snap shared line edges together. Round stroke thickness independently so the
+      // insertion point and marked text stay crisp as fractional glyph advances change.
+      let left = ((originX + sel.x) * scale).rounded()
+      let bottom = ((originY + (sel.y + sel.height)) * scale).rounded()
+      let top = ((originY + sel.y) * scale).rounded()
+      let right = ((originX + (sel.x + sel.width)) * scale).rounded()
+      let w = role == .caret ? (sel.width * scale).rounded() : right - left
+      let h = role == .underline ? (sel.height * scale).rounded() : bottom - top
+      guard left.isFinite, bottom.isFinite, w.isFinite, h.isFinite else { continue }
+      let height = max(1, h)
+      let selPx = SIMD4<Float>(left, bottom - height, max(1, w), height)
       instanceBuffer.append(
         GPUInstance(
           rect: selPx, radii: .zero, fill: fill, border: .zero,

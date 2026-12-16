@@ -35,15 +35,20 @@ struct CaretBlinkTests {
   }
 
   @RenderActor
-  private func scene() -> RenderPipeline {
+  private func scene(scale: Float = 1) -> RenderPipeline {
     let pipeline = RenderPipeline(
       width: 64, height: 64, preferNativeWebGPU: false
     )
     let rect = LayoutRect(x: 0, y: 0, width: 64, height: 64)
     var visual = NodeVisual(background: .black)
     visual.caretColor = .white
-    visual.caretRects = [LayoutRect(x: 20, y: 24, width: 2, height: 20)]
-    visual.imeUnderlineRects = [LayoutRect(x: 5, y: 42, width: 15, height: 1)]
+    visual.caretRects = [LayoutRect(x: 20.4, y: 24.1, width: 1.5, height: 19.7)]
+    visual.selectionHighlightColor = .white
+    visual.selectionHighlightRects = [
+      LayoutRect(x: 3.1, y: 4.4, width: 20.3, height: 9.8),
+      LayoutRect(x: 3.1, y: 14.2, width: 20.3, height: 9.6),
+    ]
+    visual.imeUnderlineRects = [LayoutRect(x: 5.2, y: 42.8, width: 15.2, height: 1)]
     let payload = PresentedNodePayload(
       nodeID: 1, parentID: nil, childIDs: [], key: nil, role: "text", label: nil,
       layoutRect: rect, contentInsetOrigin: .zero, visual: visual,
@@ -51,7 +56,8 @@ struct CaretBlinkTests {
     )
     pipeline.apply(
       SceneCommit(
-        commitID: 1, timestamp: 0, viewport: SIMD2(64, 64), animateInsertions: false,
+        commitID: 1, timestamp: 0, viewport: SIMD2(64, 64), scale: scale,
+        animateInsertions: false,
         targets: [
           SceneTargetNode(
             id: 1, rect: rect, fill: .black, transition: .identity, layoutCurve: .instant
@@ -60,6 +66,29 @@ struct CaretBlinkTests {
         nodes: [payload], atlasGlyphPages: []
       ))
     return pipeline
+  }
+
+  @Test("Insertion and composition strokes snap to device pixels with continuous selection")
+  @RenderActor
+  func pixelBoundaries() throws {
+    for scale: Float in [1, 1.25, 2] {
+      let pipeline = scene(scale: scale)
+      defer { pipeline.closeWindowResources() }
+      _ = try pipeline.renderFrame(at: 0)
+      let encoder = pipeline.encoder
+      let n = encoder.instanceBuffer.count
+      try #require(n >= 4)
+      let caret = encoder.instanceBuffer[n - 1].rect
+      let underline = encoder.instanceBuffer[n - 2].rect
+      let second = encoder.instanceBuffer[n - 3].rect
+      let first = encoder.instanceBuffer[n - 4].rect
+      #expect(first.y + first.w == second.y)
+      #expect(caret.z == (1.5 * scale).rounded())
+      #expect(underline.w == scale.rounded())
+      for rect in [first, second, caret, underline] {
+        #expect(rect == rect.rounded(.toNearestOrAwayFromZero))
+      }
+    }
   }
 
   @Test("Idle caret wakes at most twice a second and blinks independently of the IME underline")

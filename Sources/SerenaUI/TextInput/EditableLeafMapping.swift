@@ -153,7 +153,7 @@ extension LoweringSession {
         index += 1
         if node.descriptor.text?.0.isEmpty == true {
           node.descriptor.style.minWidth = .points(1.5)
-          node.descriptor.style.minHeight = .points(16)
+          node.descriptor.style.minHeight = .points(1)
         }
         if focused {
           let paint = selections.compactMap { $0.paint(for: leaf) }

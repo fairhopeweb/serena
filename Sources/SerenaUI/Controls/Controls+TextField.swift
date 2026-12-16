@@ -139,7 +139,6 @@ public struct TextField: PrimitiveView, ViewLowerable, DirectTextStyleControl {
     let textChild = makeTextChild(
       currentText: currentText,
       isMultiline: isMultiline,
-      theme: theme,
       patch: finalPatch,
       path: nodePath.child(0),
       session: session
@@ -207,22 +206,15 @@ public struct TextField: PrimitiveView, ViewLowerable, DirectTextStyleControl {
   private func makeTextChild(
     currentText: String,
     isMultiline: Bool,
-    theme: Theme,
     patch: StylePatch,
     path: StructuralPath,
     session: LoweringSession
   ) -> LoweredNode {
     let showingPlaceholder = currentText.isEmpty && !placeholder.isEmpty
     let displayString = showingPlaceholder ? placeholder : currentText
-    var textStyle = theme.typography.body
+    var textStyle = session.editableTextStyle(
+      patch: patch, showingPlaceholder: showingPlaceholder)
     textStyle.maxLines = isMultiline ? nil : 1
-    textStyle.color =
-      showingPlaceholder
-      ? theme.palette.foregroundSubtle
-      : (patch.foregroundStyle?.resolve(in: session.environment).primaryColor
-        ?? patch.textColor ?? theme.palette.foreground)
-    if let size = patch.fontSize { textStyle.fontSize = size }
-    if let weight = patch.fontWeight { textStyle.weight = weight }
     var childPatch = StylePatch(role: .text, label: displayString)
     if isMultiline { childPatch.layout.alignSelf = .stretch }
     return session.makeLeafNode(

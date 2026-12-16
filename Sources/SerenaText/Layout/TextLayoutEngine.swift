@@ -63,7 +63,10 @@ enum TextLayoutEngine {
       items, spans: shaped.paint.spans, width: constrainedWidth, style: style, face: face,
       faces: faces
     )
-    let paragraphs = Self.splitHardParagraphs(flat, requested: style.direction)
+    var paragraphs = Self.splitHardParagraphs(flat, requested: style.direction)
+    if paragraphs.isEmpty, style.editableLineHeight != nil {
+      paragraphs.append(.init(items: [], startByteOffset: 0, direction: shaped.baseDirection))
+    }
 
     let breakOffsets = Set(shaped.breakOpportunities.map(\.byteOffset))
     var rawLines: [RawLine] = []

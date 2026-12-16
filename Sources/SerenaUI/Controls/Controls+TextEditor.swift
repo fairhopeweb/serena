@@ -130,7 +130,7 @@ public struct TextEditor: PrimitiveView, ViewLowerable, DirectTextStyleControl {
         session: &session)
     } else {
       let child = makeTextChild(
-        currentText: currentText, textSpans: textSpans, theme: theme, patch: finalPatch,
+        currentText: currentText, textSpans: textSpans, patch: finalPatch,
         path: nodePath.child(0), session: session)
       children = [child]
       mappings = [.init(nodeID: child.descriptor.id, range: 0..<edit.utf8Count)]
@@ -200,25 +200,16 @@ public struct TextEditor: PrimitiveView, ViewLowerable, DirectTextStyleControl {
   private func makeTextChild(
     currentText: String,
     textSpans: [TextSpan],
-    theme: Theme,
     patch: StylePatch,
     path: StructuralPath,
     session: LoweringSession
   ) -> LoweredNode {
     let showingPlaceholder = currentText.isEmpty && !placeholder.isEmpty
     let displayText = showingPlaceholder ? placeholder : currentText
-    var textStyle = theme.typography.body
+    var textStyle = session.editableTextStyle(
+      patch: patch, showingPlaceholder: showingPlaceholder,
+      lineHeight: lineHeight)
     textStyle.maxLines = nil
-    textStyle.color =
-      showingPlaceholder
-      ? theme.palette.foregroundSubtle
-      : (patch.foregroundStyle?.resolve(in: session.environment).primaryColor
-        ?? patch.textColor ?? theme.palette.foreground)
-    if let size = patch.fontSize { textStyle.fontSize = size }
-    if let weight = patch.fontWeight { textStyle.weight = weight }
-    let effectiveFontSize = max(textStyle.fontSize, 1.0)
-    textStyle.lineHeightMultiple = max(lineHeight / effectiveFontSize, 1.0)
-
     var childPatch = StylePatch(role: .text, label: displayText)
     childPatch.layout.alignSelf = .stretch
     // The scroll container measures its extent from the full text leaf, not the viewport.

@@ -128,7 +128,6 @@ public struct SecureField: PrimitiveView, ViewLowerable, DirectTextStyleControl 
     let textChild = makeMaskedChild(
       maskedText: masked,
       isEmptySecret: secretText.isEmpty,
-      theme: theme,
       patch: finalPatch,
       path: nodePath.child(0),
       session: session
@@ -195,22 +194,15 @@ public struct SecureField: PrimitiveView, ViewLowerable, DirectTextStyleControl 
   private func makeMaskedChild(
     maskedText: String,
     isEmptySecret: Bool,
-    theme: Theme,
     patch: StylePatch,
     path: StructuralPath,
     session: LoweringSession
   ) -> LoweredNode {
     let showingPlaceholder = isEmptySecret && !placeholder.isEmpty
     let displayText = showingPlaceholder ? placeholder : maskedText
-    var textStyle = theme.typography.body
+    var textStyle = session.editableTextStyle(
+      patch: patch, showingPlaceholder: showingPlaceholder)
     textStyle.maxLines = 1
-    textStyle.color =
-      showingPlaceholder
-      ? theme.palette.foregroundSubtle
-      : (patch.foregroundStyle?.resolve(in: session.environment).primaryColor
-        ?? patch.textColor ?? theme.palette.foreground)
-    if let size = patch.fontSize { textStyle.fontSize = size }
-    if let weight = patch.fontWeight { textStyle.weight = weight }
     return session.makeLeafNode(
       path: path,
       patch: StylePatch(role: .text, label: displayText),

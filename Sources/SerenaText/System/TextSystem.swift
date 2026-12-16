@@ -68,6 +68,7 @@ package struct WrapCacheKey: Sendable, Equatable, Hashable {
   package var truncationMode: TruncationMode
   package var minimumScaleFactorBits: UInt32
   package var lineHeightMultipleBits: UInt32
+  package var editableLineHeightBits: UInt32?
   package var useKnuthPlass: Bool
 
   package init(shapeKey: ShapeCacheKey, maxWidth: Float?, style: TextStyle) {
@@ -83,6 +84,7 @@ package struct WrapCacheKey: Sendable, Equatable, Hashable {
     self.minimumScaleFactorBits =
       TextStyle.sanitizeMinimumScaleFactor(style.minimumScaleFactor).bitPattern
     self.lineHeightMultipleBits = style.lineHeightMultiple.bitPattern
+    self.editableLineHeightBits = style.editableLineHeight?.bitPattern
     self.useKnuthPlass = style.useKnuthPlass
   }
 }

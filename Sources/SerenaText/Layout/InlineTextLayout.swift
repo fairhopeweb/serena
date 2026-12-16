@@ -174,11 +174,12 @@ struct InlineTextLayout {
     var ascent: Float = 0
     var descent: Float = 0
     var height: Float = 0
+    if let minimum = style.editableLineHeight, minimum.isFinite { height = max(0, minimum) }
     if items.isEmpty {
-      return (
-        fallback.ascent(forFontSize: style.fontSize),
-        fallback.descent(forFontSize: style.fontSize),
-        fallback.lineHeight(forFontSize: style.fontSize, multiple: style.lineHeightMultiple)
+      ascent = fallback.ascent(forFontSize: style.fontSize)
+      descent = fallback.descent(forFontSize: style.fontSize)
+      height = max(
+        height, fallback.lineHeight(forFontSize: style.fontSize, multiple: style.lineHeightMultiple)
       )
     }
     for item in items {

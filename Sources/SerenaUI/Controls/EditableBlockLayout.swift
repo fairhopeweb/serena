@@ -143,18 +143,18 @@ extension TextEditor {
     childPatch.layout.flexShrink = 1
     childPatch.layout.minWidth = .points(1.5)
     childPatch.layout.alignSelf = .start
-    var style = block.style.codeBlockLanguage == nil ? theme.typography.body : theme.typography.mono
-    style.color =
-      patch.foregroundStyle?.resolve(in: session.environment).primaryColor
-      ?? patch.textColor ?? theme.palette.foreground
-    style.fontSize = patch.fontSize ?? style.fontSize
-    style.weight = patch.fontWeight ?? style.weight
+    var style = session.editableTextStyle(patch: patch, lineHeight: lineHeight)
+    if block.style.codeBlockLanguage != nil {
+      style.fontFamily = theme.typography.mono.fontFamily
+    }
     if let level = block.style.headingLevel {
       style.fontSize += Float(7 - min(6, level)) * 2
       style.weight = .bold
     }
-    style.lineHeightMultiple = max(1, lineHeight / max(1, style.fontSize))
-    style = block.textStyle ?? style
+    if let custom = block.textStyle {
+      style = custom
+      style.editableLineHeight = 0
+    }
     style.maxLines = nil
     var text = Text(bytes, spans: block.spans)
     for span in text.spans {

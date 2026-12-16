@@ -170,6 +170,9 @@ public struct TextStyle: Sendable, Equatable, Hashable {
   public var style: FontStyle
   public var color: Color
   public var lineHeightMultiple: Float
+  /// An editable line reserves its natural font extents even when there is no glyph to measure.
+  /// A requested minimum is in layout points, independent of each fallback face's em metrics.
+  package var editableLineHeight: Float?
   public var letterSpacing: Float
   public var alignment: TextAlignment
   public var direction: BaseDirection
