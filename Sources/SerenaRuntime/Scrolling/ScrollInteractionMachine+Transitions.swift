@@ -137,8 +137,8 @@ extension ScrollInteractionMachine {
       effects.append(.beginDrag)
     }
     effects.append(.drag(delta))
-    effects.append(.markScrollBarActive(timestamp: timestamp))
     if delta != .zero || hadAnim {
+      effects.append(.markScrollBarActive(timestamp: timestamp))
       effects.append(.markChanged)
     }
     return effects

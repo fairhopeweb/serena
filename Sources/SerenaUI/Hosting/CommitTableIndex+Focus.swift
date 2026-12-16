@@ -25,11 +25,7 @@ extension CommitTableIndex {
     subtreeCache: SubtreeCacheStore
   ) -> Bool {
     let tree = semanticTree(session: session, subtreeCache: subtreeCache)
-    guard tree.isInteractive(semanticID) else { return false }
-    guard let activeScope = focusState.activeScopeID else { return true }
-    return tree.isInSubtree(
-      semanticID, of: activeScope, skipHiddenSubtrees: true, skipDisabledSubtrees: true
-    )
+    return pointerRoutes(in: tree).allowsSemanticAction(semanticID)
   }
 
   internal func effectiveHits(
@@ -39,22 +35,7 @@ extension CommitTableIndex {
   ) -> [PickHit] {
     guard !hits.isEmpty else { return [] }
     let tree = semanticTree(session: session, subtreeCache: subtreeCache)
-    let activeModal = focusState.activeScopeID
-    var allowed: [PickHit] = []
-    allowed.reserveCapacity(hits.count)
-    for hit in hits {
-      let semID = SemanticNodeID(hit.nodeID.rawValue)
-      guard let semNode = tree.node(for: semID) else { continue }
-      if let activeModal,
-        !tree.isInSubtree(semID, of: activeModal, skipHiddenSubtrees: true)
-      {
-        break
-      }
-      if !tree.isInteractive(semID) { break }
-      allowed.append(hit)
-      if semNode.isModalScope { break }
-    }
-    return allowed
+    return pointerRoutes(in: tree).filter(hits, tree: tree)
   }
 
   internal func stepFocus(

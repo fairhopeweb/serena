@@ -18,7 +18,10 @@ internal struct CommitTableSummary {
 /// focus registrations, and lazy `SemanticTree` materialization for a `SerenaAppHost`.
 @AppActor
 internal final class CommitTableIndex {
-  internal var storedSemanticTree = SemanticTree(rootID: SemanticNodeID(1))
+  internal var pointerIndex: PointerHitIndex?
+  internal var storedSemanticTree = SemanticTree(rootID: SemanticNodeID(1)) {
+    didSet { pointerIndex = nil }
+  }
   internal var semanticTreeNeedsRebuild = false
   internal var pendingSemanticSnapshot: PendingSemanticSnapshot?
   internal var cachedLiveNodeIDs: Set<NodeID> = []

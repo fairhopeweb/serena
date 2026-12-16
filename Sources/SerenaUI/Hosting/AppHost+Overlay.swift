@@ -300,7 +300,7 @@ extension LoweringSession {
       record.key = updated.semantic.key ?? updated.descriptor.key
       let hasActiveBehavior =
         record.onPress != nil || record.onSelect != nil || record.multiTap != nil
-        || record.onHover != nil || record.onTextChange != nil || record.onPointer != nil
+        || record.hasHover || record.onTextChange != nil || record.onPointer != nil
         || record.onKeyDown != nil || record.onIncrement != nil || record.onDecrement != nil
         || record.scrollEnabled || record.textFieldBinding != nil
         || record.onVirtualScroll != nil || !record.gestures.isEmpty
@@ -318,7 +318,7 @@ extension LoweringSession {
     let isInteractive =
       updated.semantic.states.contains(.focusable) || !updated.focusRegistrations.isEmpty
       || action?.onPress != nil || action?.onSelect != nil || action?.multiTap != nil
-      || action?.onHover != nil || action?.onTextChange != nil || action?.onPointer != nil
+      || action?.hasHover == true || action?.onTextChange != nil || action?.onPointer != nil
       || action?.onKeyDown != nil || action?.onIncrement != nil || action?.onDecrement != nil
       || action?.textFieldBinding != nil || !(action?.gestures.isEmpty ?? true)
       || action?.keyboardShortcut != nil || action?.draggable != nil

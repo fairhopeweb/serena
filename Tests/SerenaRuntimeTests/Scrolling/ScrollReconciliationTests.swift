@@ -245,4 +245,84 @@ struct ScrollReconciliationTests {
     #expect(thumb.x == 220 && thumb.width == 8)
     #expect(thumb.y + thumb.height == 188)
   }
+
+  @Test("A scrollbar measures the unobscured content and stays between both overlays")
+  @AppActor
+  func insetThumb() async throws {
+    let session = await AppSession.start(width: 240, height: 200)
+    let pipeline = session.pipeline
+    var node = Self.scroller(content: 300)
+    node.scrollShowsIndicators = true
+    node.scrollContentInsets = EdgeInsets(top: 40, bottom: 60)
+    await session.commit(root: node, viewport: SIMD2(240, 200), at: 0)
+    await pipeline.setScrollOffset(for: 1, offset: SIMD2(0, 200))
+    _ = try await pipeline.renderFrame(at: 0.01)
+    _ = try await pipeline.renderFrame(at: 0.10)
+    let frame = await pipeline.framebuffer()
+    // The 92pt track ends at 136. A 100pt viewport shows one third of the 300pt document.
+    #expect(frame.pixel(x: 234, y: 99).r == 0)
+    #expect(frame.pixel(x: 234, y: 108).r > 0)
+    #expect(frame.pixel(x: 234, y: 132).r > 0)
+    #expect(frame.pixel(x: 234, y: 137).r == 0)
+  }
+
+  @Test("A short document's thumb compresses no faster than the rubber band stretches")
+  func compression() throws {
+    func thumb(_ offset: Double) throws -> LayoutRect {
+      try #require(
+        RenderPipeline.computeScrollBarThumb(
+          containerRect: LayoutRect(x: 0, y: 0, width: 240, height: 600),
+          contentSize: SIMD2(240, 670), offset: SIMD2(0, offset), axis: .vertical
+        )
+      )
+    }
+    let base = try thumb(0)
+    let top = try thumb(-20)
+    let bottom = try thumb(90)
+    #expect(top.y == base.y)
+    #expect(top.height < base.height && base.height - top.height <= 20)
+    #expect(top.height == bottom.height)
+    #expect(abs(bottom.y + bottom.height - 596) < 0.001)
+    let extreme = try thumb(.greatestFiniteMagnitude)
+    #expect(extreme.height == 12 && extreme.y == 584)
+  }
+
+  @Test("An active native contact uses neither idle GPU drains nor continuous frames")
+  @RenderActor
+  func nativeContact() throws {
+    let pipeline = RenderPipeline(preferNativeWebGPU: false)
+    var node = Self.scroller()
+    node.scrollShowsIndicators = true
+    Self.reconcile(node, in: pipeline)
+    pipeline.handleScrollGesture(
+      nodeID: 1, delta: .zero, phase: .began, isPrecise: true,
+      hasNativePhases: true, timestamp: 0
+    )
+    #expect(pipeline.scrollBarOverlayState(for: 1) == nil)
+    pipeline.handleScrollGesture(
+      nodeID: 1, delta: SIMD2(0, 10), phase: .changed, isPrecise: true,
+      hasNativePhases: true, timestamp: 0.01
+    )
+    _ = pipeline.scroll.step(dt: 0.1, now: 0.11)
+    #expect(pipeline.scrollBarOverlayState(for: 1)?.phase == .visible)
+    #expect(!pipeline.hasActiveAnimations)
+    #expect(!pipeline.trimGPUResources(hidden: false))
+    #expect(pipeline.trimGPUResources(hidden: true))
+    pipeline.handleScrollGesture(
+      nodeID: 1, delta: .zero, phase: .ended, isPrecise: true,
+      hasNativePhases: true, timestamp: 0.12
+    )
+    #expect(pipeline.trimGPUResources(hidden: false))
+  }
+
+  @Test("A compact scroll track still has room to show progress")
+  func compactThumb() throws {
+    let rect = LayoutRect(x: 0, y: 0, width: 240, height: 32)
+    let thumb = try #require(
+      RenderPipeline.computeScrollBarThumb(
+        containerRect: rect, contentSize: SIMD2(240, 320), offset: SIMD2(0, 288), axis: .vertical
+      )
+    )
+    #expect(thumb.height == 12 && thumb.y == 16)
+  }
 }

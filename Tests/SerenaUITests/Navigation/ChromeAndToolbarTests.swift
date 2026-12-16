@@ -408,7 +408,7 @@ struct ChromeAndToolbarTests {
     #expect(btnNode.description == "Synchronize workspace with remote")
     #expect(host.semanticTree.node(forKey: "help-btn.help") == nil)
 
-    // Hover enters -> tooltip opens above anchor and preserves user onHover.
+    // Ordinary hover is immediate, but a tooltip waits for the pointer to rest.
     let btnRect = try #require(host.layoutRect(forKey: "help-btn"))
     let insidePt = SIMD2<Float>(btnRect.x + 12, btnRect.y + btnRect.height * 0.5)
     try await host.dispatch(
@@ -417,6 +417,8 @@ struct ChromeAndToolbarTests {
     )
     _ = try await host.commitAndRender(at: 0.03)
     #expect(model.hoverEvents == [true])
+    #expect(host.semanticTree.node(forKey: "help-btn.help") == nil)
+    _ = try await host.renderFrame(at: 0.53)
     let tipRect = try #require(host.layoutRect(forKey: "help-btn.help"))
     #expect(tipRect.y + tipRect.height <= btnRect.y + 1.0)
 
@@ -425,21 +427,23 @@ struct ChromeAndToolbarTests {
     let pickAtTip = await host.pick(at: tipCenter)
     #expect(!pickAtTip.hits.map(\.key).contains("help-btn.help"))
 
-    // Anchor near top edge -> tooltip flips below anchor.
-    model.helpAnchorY = 4
-    _ = try await host.commitAndRender(at: 0.05)
-    let topBtnRect = try #require(host.layoutRect(forKey: "help-btn"))
-    let flippedTip = try #require(host.layoutRect(forKey: "help-btn.help"))
-    #expect(flippedTip.y >= topBtnRect.y + topBtnRect.height)
-
     // Hover exit hides tooltip cleanly.
     try await host.dispatch(
-      .pointer(PointerEvent(position: SIMD2<Float>(380, 220), phase: .moved, timestamp: 0.07)),
-      at: 0.07
+      .pointer(PointerEvent(position: SIMD2<Float>(380, 220), phase: .moved)), at: 0.6
     )
-    _ = try await host.commitAndRender(at: 0.08)
+    _ = try await host.commitAndRender(at: 0.61)
     #expect(model.hoverEvents == [true, false])
     #expect(host.semanticTree.node(forKey: "help-btn.help") == nil)
+
+    // Anchor near top edge -> tooltip flips below anchor.
+    model.helpAnchorY = 4
+    _ = try await host.commitAndRender(at: 0.7)
+    let topBtnRect = try #require(host.layoutRect(forKey: "help-btn"))
+    let topCenter = topBtnRect.origin + topBtnRect.size / 2
+    try await host.dispatch(.pointer(.init(position: topCenter, phase: .moved)), at: 0.71)
+    _ = try await host.commitAndRender(at: 1.22)
+    let flippedTip = try #require(host.layoutRect(forKey: "help-btn.help"))
+    #expect(flippedTip.y >= topBtnRect.y + topBtnRect.height)
   }
 
   @Test("Searchable and Toolbar work in NavigationStack and standalone without duplicates")

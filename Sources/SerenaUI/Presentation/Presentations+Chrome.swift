@@ -1,4 +1,3 @@
-private import Observation
 internal import SerenaA11y
 package import SerenaCore
 internal import SerenaHostSPI
@@ -281,12 +280,6 @@ package struct InspectorModifierView<
 
 // MARK: - Help Tooltip Modifier
 
-@AppActor
-@Observable
-internal final class HelpTooltipState {
-  internal var isHovered: Bool = false
-}
-
 /// Hover-triggered auto-anchored floating tooltip modifier that also sets `.accessibilityHint(_:)`
 /// and never intercepts pointer hit-testing.
 package struct HelpModifierView<Base: View>: PrimitiveView, ViewLowerable {
@@ -316,7 +309,6 @@ package struct HelpModifierView<Base: View>: PrimitiveView, ViewLowerable {
     let state = session.retainStateObject(at: path.child(tag: 0x57, value: 0)) {
       HelpTooltipState()
     }
-    let layer = session.environmentLayer
 
     for idx in baseNodes.indices {
       baseNodes[idx].semantic.description = text
@@ -328,32 +320,22 @@ package struct HelpModifierView<Base: View>: PrimitiveView, ViewLowerable {
           disabled: baseNodes[idx].semantic.states.contains(.disabled),
           scrollEnabled: baseNodes[idx].descriptor.scrollEnabled
         )
-      let prevHover = record.onHover
-      record.onHover = { isHovering in
-        layer.withCurrent {
-          state.isHovered = isHovering
-        }
-        prevHover?(isHovering)
-      }
+      record.helpTooltip = text.isEmpty ? nil : state
       baseNodes[idx].action = record
     }
 
-    guard state.isHovered && !text.isEmpty else {
-      return baseNodes
-    }
-
+    guard let anchorRect = state.anchor, !text.isEmpty else { return baseNodes }
     let anchorKey = PresentationPortalHelpers.anchorKey(for: baseNodes, overlayPatch: overlayPatch)
     let viewport = PresentationPortalHelpers.viewportRect(in: session)
-    let anchorRect =
-      PresentationPortalHelpers.anchorBounds(for: baseNodes, in: session)
-      ?? LayoutRect(x: 0, y: 0, width: 80, height: 28)
-    let tooltipNode = makeTooltipNode(
-      anchorRect: anchorRect,
-      anchorKey: anchorKey,
-      viewport: viewport,
-      path: path.child(tag: 0x57, value: 1),
-      in: &session
-    )
+    guard
+      let tooltipNode = makeTooltipNode(
+        anchorRect: anchorRect,
+        anchorKey: anchorKey,
+        viewport: viewport,
+        path: path.child(tag: 0x57, value: 1),
+        in: &session
+      )
+    else { return baseNodes }
     let entry = PresentationOverlayEntry(
       node: tooltipNode,
       escapeHandler: PresentationEscapeHandler()
@@ -369,23 +351,28 @@ package struct HelpModifierView<Base: View>: PrimitiveView, ViewLowerable {
     viewport: LayoutRect,
     path: StructuralPath,
     in session: inout LoweringSession
-  ) -> LoweredNode {
+  ) -> LoweredNode? {
     let theme = session.environment.theme
     let key = anchorKey.map { "\($0).help" } ?? "help.tooltip"
     let resolvedPath = session.resolvePath(path, key: key)
-    let maxW: Float = 240
-    let charCount = max(text.count, 1)
-    let estW = min(max(Float(charCount) * 7.2 + 20, 48), maxW)
-    let charsPerLine = max(Int((estW - 20) / 7.2), 1)
-    let lines = max((charCount + charsPerLine - 1) / charsPerLine, 1)
-    let estH = Float(lines) * 16 + 10
-    let measured = session.previousLayoutRect(for: resolvedPath.nodeID)
-    let size: SIMD2<Float> =
-      if let measured, measured.width > 0, measured.height > 0 {
-        SIMD2(measured.width, measured.height)
-      } else {
-        SIMD2(estW, estH)
-      }
+    var textStyle = theme.typography.caption
+    textStyle.fontSize = 12
+    let inset = SIMD2(theme.spacing.sm, theme.spacing.xs) * 2 + 2
+    let available = viewport.size - 16 - inset
+    let maxWidth = min(300 - inset.x, available.x).rounded(.down)
+    guard inset.x.isFinite, inset.y.isFinite, inset.x >= 2, inset.y >= 2,
+      maxWidth >= 12, available.y >= 12
+    else { return nil }
+    // Keep the full accessibility description even when a small window needs an ellipsis.
+    var lines = 6
+    var measured: SIMD2<Float>
+    repeat {
+      textStyle.maxLines = lines
+      measured = session.cache.measureLayoutText(text, style: textStyle, maxWidth: maxWidth)
+      lines -= 1
+    } while measured.y.rounded(.up) > available.y && lines > 0
+    guard measured.y.rounded(.up) <= available.y else { return nil }
+    let size = SIMD2(min(maxWidth, measured.x.rounded(.up)), measured.y.rounded(.up)) + inset
     let resolved = AnchorGeometry.resolve(
       anchor: anchorRect,
       contentSize: size,
@@ -398,6 +385,7 @@ package struct HelpModifierView<Base: View>: PrimitiveView, ViewLowerable {
       resolvedPath: resolvedPath,
       key: key,
       rect: resolved.rect,
+      style: textStyle,
       theme: theme,
       in: session
     )
@@ -408,6 +396,7 @@ package struct HelpModifierView<Base: View>: PrimitiveView, ViewLowerable {
     resolvedPath: StructuralPath,
     key: String,
     rect: LayoutRect,
+    style: TextStyle,
     theme: Theme,
     in session: LoweringSession
   ) -> LoweredNode {
@@ -416,8 +405,7 @@ package struct HelpModifierView<Base: View>: PrimitiveView, ViewLowerable {
     let fg = isDark ? theme.palette.foreground : Theme.dark.palette.foreground
     let border = isDark ? theme.palette.borderStrong : Theme.dark.palette.border
 
-    var textStyle = theme.typography.caption
-    textStyle.fontSize = 12
+    var textStyle = style
     textStyle.color = fg
     let labelChild = session.makeLeafNode(
       path: resolvedPath.child(0),
@@ -520,8 +508,8 @@ extension View {
     )
   }
 
-  /// Attaches an auto-anchored hover tooltip and `.accessibilityHint(_:)` to this view without
-  /// intercepting hit-testing.
+  /// Attaches an accessibility hint and a noninteractive tooltip. The hint is immediate.
+  /// The tooltip appears after a brief pause and dismisses on scroll, click or key input.
   public func help(
     _ text: String,
     fileID: StaticString = #fileID,

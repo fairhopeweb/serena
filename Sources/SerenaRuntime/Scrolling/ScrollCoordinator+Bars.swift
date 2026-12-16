@@ -8,8 +8,6 @@ extension ScrollCoordinator {
   private nonisolated static let scrollBarTrackPad: Double = 4.0
   private nonisolated static let scrollBarMinBaseThumb: Double = 28.0
   private nonisolated static let scrollBarMinScrunchedThumb: Double = 12.0
-  private nonisolated static let scrollBarScrunchViewportRatio: Double = 0.18
-  private nonisolated static let scrollBarScrunchMinReference: Double = 40.0
   private nonisolated static let scrollBarScrollableThreshold: Double = 0.5
 
   internal func markScrollBarActive(
@@ -183,7 +181,8 @@ extension ScrollCoordinator {
         let geometry = Self.barGeometry(
           containerRect: rect, contentSize: entry.physics.contentSize, offset: entry.physics.offset,
           axis: index == 0 ? .vertical : .horizontal, axisLock: entry.physics.axisLock,
-          thumbWidth: style.thumbWidth, insets: spec.indicatorInsets
+          thumbWidth: style.thumbWidth, insets: spec.indicatorInsets,
+          contentInsets: spec.contentInsets
         )
       else { continue }
       if !style.trackless {
@@ -244,7 +243,8 @@ extension ScrollCoordinator {
     axis: ScrollBarAxis,
     axisLock: ScrollAxisLock,
     thumbWidth: Float,
-    insets: EdgeInsets
+    insets: EdgeInsets,
+    contentInsets: EdgeInsets = .zero
   ) -> (thumb: LayoutRect, track: LayoutRect)? {
     guard rect.x.isFinite, rect.y.isFinite, rect.width.isFinite, rect.height.isFinite,
       rect.width > insets.horizontal, rect.height > insets.vertical, thumbWidth > 0
@@ -268,11 +268,13 @@ extension ScrollCoordinator {
     let start = (vertical ? y : x) + Self.scrollBarTrackPad
     let length = (vertical ? height : width) - 2 * Self.scrollBarTrackPad - clearance
     guard length > 0 else { return nil }
-    // Insets shorten the track. The actual viewport still determines the maximum offset.
+    // Exclude overlay chrome from both extents to measure the visible fraction without
+    // changing the scroll range. Indicator-only margins shorten just the track.
+    let covered = Double(vertical ? contentInsets.vertical : contentInsets.horizontal)
     let span = computeThumbSpan(
       origin: start, trackLength: length,
-      viewportExtent: Double(vertical ? rect.height : rect.width),
-      contentExtent: vertical ? contentSize.y : contentSize.x,
+      viewportExtent: Double(vertical ? rect.height : rect.width) - covered,
+      contentExtent: (vertical ? contentSize.y : contentSize.x) - covered,
       offset: vertical ? offset.y : offset.x
     )
     func segment(_ position: Double, _ extent: Double) -> LayoutRect {
@@ -292,10 +294,8 @@ extension ScrollCoordinator {
     offset: Double
   ) -> (position: Double, length: Double) {
     let maxScroll = max(contentExtent - viewportExtent, 1e-6)
-    let baseThumb = min(
-      max((viewportExtent / contentExtent) * trackLength, Self.scrollBarMinBaseThumb),
-      trackLength
-    )
+    let minimum = min(Self.scrollBarMinBaseThumb, trackLength / 2)
+    let baseThumb = max((viewportExtent / contentExtent) * trackLength, minimum)
     let safeOffset = offset.isFinite ? offset : 0.0
     let overshoot: Double
     if safeOffset < 0.0 {
@@ -305,13 +305,11 @@ extension ScrollCoordinator {
     } else {
       overshoot = 0.0
     }
-    let scrunchDenom = max(
-      viewportExtent * Self.scrollBarScrunchViewportRatio,
-      Self.scrollBarScrunchMinReference
-    )
-    let shrinkScale = 1.0 / (1.0 + overshoot / scrunchDenom)
-    let minScrunched = min(Self.scrollBarMinScrunchedThumb, baseThumb)
-    let thumbLength = max(minScrunched, baseThumb * shrinkScale)
+    // The offset is already rubber-banded. Compress by at most one point per visible
+    // point of stretch and ease into the minimum length, keeping the outer cap pinned.
+    let floor = min(Self.scrollBarMinScrunchedThumb, baseThumb)
+    let room = baseThumb - floor
+    let thumbLength = overshoot > 0 ? floor + room * (room / (room + overshoot)) : baseThumb
     let thumbPos: Double
     if safeOffset <= 0.0 {
       thumbPos = origin
@@ -338,7 +336,8 @@ extension RenderPipeline {
           containerRect: hit.rect, contentSize: entry.physics.contentSize,
           offset: entry.physics.offset,
           axis: index == 0 ? .vertical : .horizontal, axisLock: entry.physics.axisLock,
-          thumbWidth: spec.indicatorStyle.thumbWidth, insets: spec.indicatorInsets
+          thumbWidth: spec.indicatorStyle.thumbWidth, insets: spec.indicatorInsets,
+          contentInsets: spec.contentInsets
         )?.track
       else { continue }
       if local.x >= track.x && local.x < track.x + track.width,

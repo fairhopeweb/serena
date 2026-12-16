@@ -44,6 +44,13 @@ internal final class ScrollCoordinator {
 
   internal var isEmpty: Bool { containers.isEmpty }
 
+  internal var hasNativeContact: Bool {
+    containers.values.contains {
+      let state = $0.interaction.state
+      return state.hasNativePhases && state.isGestureActive && $0.physics.isCurrentlyDragging
+    }
+  }
+
   internal func contains(_ nodeID: NodeID) -> Bool {
     containers[nodeID] != nil
   }

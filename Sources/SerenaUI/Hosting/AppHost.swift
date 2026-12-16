@@ -254,6 +254,7 @@ extension SerenaAppHost {
     resyncRoot: inout LoweredNode?
   ) -> SceneCommit {
     let resolvedTime = resolveTimestamp(timestamp)
+    pointerArena.help.advance(to: resolvedTime)
     if session.syncRegisteredFonts() { subtreeCache.tracker.markRootDirty() }
     geometry.resetExternalRetriesIfNeeded(
       externalEpoch: subtreeCache.tracker.externalInvalidationEpoch
@@ -477,7 +478,10 @@ extension SerenaAppHost {
     readback: Bool = true
   ) async throws -> FrameStats {
     let resolvedTime = resolveTimestamp(timestamp)
-    await stepActiveKeyframesIfNeeded(at: resolvedTime)
+    let showHelp = pointerArena.help.advance(to: resolvedTime)
+    if !(await stepActiveKeyframesIfNeeded(at: resolvedTime)), showHelp {
+      _ = await commit(at: resolvedTime)
+    }
     needsPresent = false
     let stats = try await session.pipeline.renderFrame(
       at: resolvedTime, recordTrace: recordTrace, readback: readback

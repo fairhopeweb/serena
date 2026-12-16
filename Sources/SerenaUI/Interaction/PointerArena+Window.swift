@@ -185,14 +185,15 @@ extension PointerArena {
     markNeedsPresent: () -> Void
   ) async -> NodeID? {
     func isScrollable(_ id: NodeID) -> Bool {
-      guard isInteractive(SemanticNodeID(id.rawValue)),
-        let r = tables.actionsByNodeID[id], r.scrollEnabled, !r.disabled
+      guard let r = tables.actionsByNodeID[id], r.scrollEnabled, !r.disabled,
+        isInteractive(SemanticNodeID(id.rawValue))
       else { return false }
       return true
     }
     func resolveActive(_ position: SIMD2<Float>, _ clearCapture: Bool) async -> NodeID? {
       await self.resolveActiveOrHitScrollTarget(
-        at: position, clearCapture: clearCapture, timestamp: timestamp, session: session,
+        at: position, delta: scroll.delta, clearCapture: clearCapture,
+        timestamp: timestamp, session: session, tables: tables,
         isScrollable: isScrollable, effectiveHits: effectiveHits, markNeedsPresent: markNeedsPresent
       )
     }
@@ -201,14 +202,16 @@ extension PointerArena {
     case .mayBegin, .began, .discrete:
       let previousMomentum = scrollBucket.activeMomentumScrollNodeID
       scrollBucket.activeMomentumScrollNodeID = nil
-      let pickResult = await session.pipeline.pick(at: scroll.position)
-      var hitID = effectiveHits(pickResult.hits).first { isScrollable($0.nodeID) }?.nodeID
-      if scroll.phase == .mayBegin, hitID == nil, let previousMomentum,
+      var hit = await startScrollTarget(
+        for: scroll, session: session, tables: tables, isScrollable: isScrollable,
+        effectiveHits: effectiveHits)
+      if scroll.phase == .mayBegin, hit == nil, let previousMomentum,
         isScrollable(previousMomentum)
       {
-        hitID = previousMomentum
+        hit = ScrollTargets(previousMomentum)
       }
-      if let previous = activeScrollGestureNodeID, previous != hitID {
+      let hitID = hit?.primary
+      if let previous = activeScrollGesture?.primary, previous != hitID {
         await cancelScrollGesture(
           nodeID: previous, momentum: false, at: timestamp,
           session: session, markNeedsPresent: markNeedsPresent
@@ -220,7 +223,10 @@ extension PointerArena {
           session: session, markNeedsPresent: markNeedsPresent
         )
       }
-      activeScrollGestureNodeID = scroll.phase == .discrete ? nil : hitID
+      activeScrollGesture = hit.flatMap {
+        if scroll.phase == .discrete { return nil }
+        return scroll.phase == .mayBegin ? .tracking($0) : .dragging($0)
+      }
       return hitID
     case .ended, .cancelled:
       let previousMomentum = scrollBucket.activeMomentumScrollNodeID
@@ -290,24 +296,61 @@ extension PointerArena {
 
   private func resolveActiveOrHitScrollTarget(
     at position: SIMD2<Float>,
+    delta: SIMD2<Float>,
     clearCapture: Bool,
     timestamp: Double,
     session: AppSession,
+    tables: CommitTableIndex,
     isScrollable: (NodeID) -> Bool,
     effectiveHits: ([PickHit]) -> [PickHit],
     markNeedsPresent: () -> Void
   ) async -> NodeID? {
-    if let captured = activeScrollGestureNodeID {
-      if clearCapture { activeScrollGestureNodeID = nil }
-      if isScrollable(captured) { return captured }
-      activeScrollGestureNodeID = nil
-      await cancelScrollGesture(
-        nodeID: captured, momentum: false, at: timestamp,
-        session: session, markNeedsPresent: markNeedsPresent
-      )
+    if let capture = activeScrollGesture?.targets {
+      let target = clearCapture ? capture : capture.resolved(for: delta)
+      let valid = isScrollable(target.primary)
+      activeScrollGesture = clearCapture || !valid ? nil : .dragging(target)
+      if !valid || capture.primary != target.primary {
+        await cancelScrollGesture(
+          nodeID: capture.primary, momentum: false, at: timestamp,
+          session: session, markNeedsPresent: markNeedsPresent
+        )
+      }
+      if valid { return target.primary }
     }
+    return await pickScrollTarget(
+      at: position, delta: delta, session: session, tables: tables,
+      effectiveHits: effectiveHits
+    )?.primary
+  }
+
+  private func startScrollTarget(
+    for scroll: ScrollEvent, session: AppSession, tables: CommitTableIndex,
+    isScrollable: (NodeID) -> Bool, effectiveHits: ([PickHit]) -> [PickHit]
+  ) async -> ScrollTargets? {
+    if scroll.phase == .began, case .tracking(let pending) = activeScrollGesture {
+      let target = pending.resolved(for: scroll.delta)
+      if isScrollable(target.primary) { return target }
+    }
+    return await pickScrollTarget(
+      at: scroll.position, delta: scroll.delta, session: session, tables: tables,
+      effectiveHits: effectiveHits
+    )
+  }
+
+  private func pickScrollTarget(
+    at position: SIMD2<Float>, delta: SIMD2<Float>, session: AppSession,
+    tables: CommitTableIndex, effectiveHits: ([PickHit]) -> [PickHit]
+  ) async -> ScrollTargets? {
     let result = await session.pipeline.pick(at: position)
-    return effectiveHits(result.hits).first { isScrollable($0.nodeID) }?.nodeID
+    let hits = effectiveHits(result.hits).compactMap { hit -> NodeID? in
+      guard let action = tables.actionsByNodeID[hit.nodeID], action.scrollEnabled,
+        !action.disabled
+      else { return nil }
+      return hit.nodeID
+    }
+    guard let first = hits.first else { return nil }
+    guard hits.count > 1 else { return ScrollTargets(first) }
+    return await session.pipeline.nestedScrollTargets(first: first, hits: hits).resolved(for: delta)
   }
 
   private func cancelScrollGesture(
@@ -381,8 +424,8 @@ extension PointerArena {
         if scroll.phase == .began || scroll.phase == .mayBegin || scroll.phase == .changed {
           activeSwipeScrollNodeID = hit.nodeID
         }
-        if let pendingVertical = activeScrollGestureNodeID {
-          activeScrollGestureNodeID = nil
+        if let pendingVertical = activeScrollGesture?.primary {
+          activeScrollGesture = nil
           await cancelScrollGesture(pendingVertical, timestamp)
         }
         return true

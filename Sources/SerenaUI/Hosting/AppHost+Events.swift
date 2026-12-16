@@ -16,6 +16,7 @@ extension SerenaAppHost {
   public func dispatch(_ event: HostEvent, at timestamp: Double? = nil) async throws {
     let resolvedTime = resolveTimestamp(timestamp ?? Self.eventTimestamp(event))
     geometry.geometryReaderRetriesByNodeID.removeAll(keepingCapacity: true)
+    pointerArena.help.dismissIfNeeded(for: event)
     switch event {
     case .fileDrop(let drop):
       await routeFileDrag(.init(position: drop.position, kinds: drop.kinds), action: .deliver(drop))
@@ -46,6 +47,7 @@ extension SerenaAppHost {
         accentColor: environment.theme.palette.accent, session: session,
         subtreeCache: subtreeCache, markNeedsPresent: { needsPresent = true }
       )
+      updateHelp(pointer, at: resolvedTime)
       await syncIndicatorHover()
       if textSelection.readOnlySelection != initialSelection { await reportTextSelection() }
       notifyWakeNeeded()
@@ -137,6 +139,7 @@ extension SerenaAppHost {
 
   /// Controller-driven teardown can bypass the native close event.
   package func markWindowClosed() {
+    pointerArena.help.dismiss()
     lifecycle.drag.cancel()
     isCloseRequested = true
   }
@@ -238,6 +241,7 @@ extension SerenaAppHost {
   ) -> Bool {
     let semanticID = SemanticNodeID(nodeID.rawValue)
     guard semanticTree.node(for: semanticID) != nil else { return false }
+    pointerArena.help.dismiss()
     if action == .blur {
       guard tables.focusState.focusedNodeID == semanticID else { return false }
       tables.stepFocus(

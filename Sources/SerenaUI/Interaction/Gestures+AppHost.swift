@@ -69,6 +69,7 @@ package final class ActionInteractionExtras {
   package var cursorStyle: CursorStyle?
   internal var onScrollSwipe: (@AppActor (ScrollEvent, LayoutRect) -> Bool)?
   internal var onSwipePointer: (@AppActor (PointerEvent, LayoutRect) -> Bool)?
+  internal var helpTooltip: HelpTooltipState?
   internal var inputHandlers = InputHandlers()
   internal var onSelect: (@AppActor () -> Void)?
 
@@ -112,6 +113,7 @@ package final class ActionInteractionExtras {
       onScrollSwipe: onScrollSwipe,
       onSwipePointer: onSwipePointer
     )
+    clone.helpTooltip = helpTooltip
     clone.inputHandlers = inputHandlers
     clone.onSelect = onSelect
     return clone

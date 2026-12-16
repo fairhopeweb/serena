@@ -114,10 +114,15 @@ extension RenderPipeline {
   package var gpuResourceOwnerID: UInt64? { backend.gpuResourceOwnerID }
 
   /// Relinquishes transient layer resources at idle and all window targets when hidden.
-  package func trimGPUResources(hidden: Bool) {
+  @discardableResult
+  package func trimGPUResources(hidden: Bool) -> Bool {
+    // A native drag waits for the next input packet without scheduling idle frames.
+    // Draining GPU submissions here would make each sample wait for the preceding frame.
+    if !hidden && scroll.hasNativeContact { return false }
     if hidden { caretBlink.didEncode(hasCaret: false) }
     if hidden && hasAttachedSurface { surfaceResourcesHidden = true }
     backend.trimGPUResources(hidden: hidden)
+    return true
   }
 
   /// Whether a live OS swapchain surface is currently attached to this pipeline.

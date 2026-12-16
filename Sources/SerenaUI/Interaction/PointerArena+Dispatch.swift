@@ -409,13 +409,16 @@ extension PointerArena {
     for hit in hits {
       let semID = SemanticNodeID(hit.nodeID.rawValue)
       guard let semNode = tree.node(for: semID) else { continue }
-      if focusTarget == nil && semNode.isFocusable { focusTarget = hit.nodeID }
+      let exposed = tables.pointerRoutes(in: tree).allowsSemanticAction(semID)
+      if exposed && focusTarget == nil && semNode.isFocusable { focusTarget = hit.nodeID }
       if let record = tables.actionsByNodeID[hit.nodeID], !record.disabled {
         if pressTarget == nil && (record.onPress != nil || record.multiTap != nil) {
           if record.preservesFocusOnPress { return (nil, hit.nodeID, nil, true) }
           pressTarget = hit.nodeID
         }
-        if textEditTarget == nil && record.textEditBinding != nil { textEditTarget = hit.nodeID }
+        if exposed && textEditTarget == nil && record.textEditBinding != nil {
+          textEditTarget = hit.nodeID
+        }
       }
       if textEditTarget != nil || (focusTarget != nil && pressTarget != nil) { break }
     }
@@ -467,7 +470,7 @@ extension PointerArena {
         case .clicked(let nodeID, _, let clickedButton) = effect,
         clickedButton == .primary,
         activeHits.contains(where: { $0.nodeID == nodeID }),
-        tables.isEffectivelyInteractive(
+        tables.allowsPointer(
           SemanticNodeID(nodeID.rawValue), session: session, subtreeCache: subtreeCache
         ),
         let record = tables.actionsByNodeID[nodeID],

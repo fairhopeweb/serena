@@ -225,7 +225,7 @@ internal final class PointerArena {
     cancelCapture()
   }
 
-  internal var activeScrollGestureNodeID: NodeID?
+  internal var activeScrollGesture: ScrollContact?
   internal var activeSwipeScrollNodeID: NodeID?
   internal var lastPointerPosition: SIMD2<Float>?
   internal var lastPresentedCommit: UInt64 = 0
@@ -233,6 +233,7 @@ internal final class PointerArena {
   internal var lastHoverHitNodeIDs: [NodeID] = []
   internal var lastHoverHits: [PickHit] = []
   internal var continuousHover = ContinuousHoverState()
+  internal let help = HelpTooltipController()
   internal var inlineHover = InlineHoverState()
   internal var scrollLatch = ScrollLatchMachine.State()
 
@@ -473,6 +474,7 @@ internal final class PointerArena {
   ) {
     continuousHover.prune(actions: actions)
     inlineHover.prune(actions: actions)
+    help.prune(actions: actions)
     if let owner = scrollLatch.owner,
       !liveNodeIDs.contains(owner.id)
         || actions[owner.id]?.inputHandlers.scroll.indices.contains(owner.index) != true
@@ -484,11 +486,11 @@ internal final class PointerArena {
       liveNodeIDs.contains(id) && actions[id]?.onHover != nil && actions[id]?.disabled != true
     }
     lastHoverHitNodeIDs = lastHoverHitNodeIDs.filter { liveNodeIDs.contains($0) }
-    if let captured = activeScrollGestureNodeID,
+    if let captured = activeScrollGesture?.primary,
       !liveNodeIDs.contains(captured) || actions[captured]?.scrollEnabled != true
         || actions[captured]?.disabled == true
     {
-      activeScrollGestureNodeID = nil
+      activeScrollGesture = nil
     }
     if let captured = activeSwipeScrollNodeID,
       !liveNodeIDs.contains(captured) || actions[captured]?.onScrollSwipe == nil

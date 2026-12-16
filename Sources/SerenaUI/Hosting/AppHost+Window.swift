@@ -202,7 +202,7 @@ extension SerenaAppHost {
       textSelection: textSelection,
       session: session,
       isInteractive: {
-        tables.isEffectivelyInteractive($0, session: session, subtreeCache: subtreeCache)
+        tables.allowsPointer($0, session: session, subtreeCache: subtreeCache)
       }
     )
   }

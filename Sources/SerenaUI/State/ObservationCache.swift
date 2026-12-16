@@ -428,6 +428,13 @@ package struct ActionRecord {
     set { ensureExtras().onSwipePointer = newValue }
   }
 
+  internal var helpTooltip: HelpTooltipState? {
+    get { interactionExtras?.helpTooltip }
+    set { ensureExtras().helpTooltip = newValue }
+  }
+
+  internal var hasHover: Bool { onHover != nil || helpTooltip != nil }
+
   internal var inputHandlers: InputHandlers {
     get { interactionExtras?.inputHandlers ?? InputHandlers() }
     set { ensureExtras().inputHandlers = newValue }

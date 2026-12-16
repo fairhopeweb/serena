@@ -148,6 +148,7 @@ extension PointerArena {
         spaces: gestureHost.coordinateSpaceNodeIDs, presented: presented, stationary: stationary
       )
     }
+    if stationary { help.validate(hits: hits, actions: actions) }
     lastHoverHits = hits
     lastHoverHitNodeIDs = hits.map(\.nodeID)
     let nextHovered = Set(
@@ -166,6 +167,7 @@ extension PointerArena {
   }
 
   internal func clearHoverState(actions: [NodeID: ActionRecord]) -> Bool {
+    help.dismiss()
     continuousHover.clear()
     for exited in hoveredNodeIDs {
       actions[exited]?.onHover?(false)

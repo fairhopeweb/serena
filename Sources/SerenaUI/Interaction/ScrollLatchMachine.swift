@@ -65,6 +65,20 @@ internal enum ScrollLatchMachine: PureStateMachine {
 }
 
 extension PointerArena {
+  /// Track the touch-down separately so a following begin belongs to that same contact.
+  internal enum ScrollContact {
+    case tracking(ScrollTargets)
+    case dragging(ScrollTargets)
+
+    var targets: ScrollTargets {
+      switch self {
+      case .tracking(let targets), .dragging(let targets): targets
+      }
+    }
+
+    var primary: NodeID { targets.primary }
+  }
+
   internal func interceptScroll(
     _ scroll: ScrollEvent, at timestamp: Double, tables: CommitTableIndex,
     session: AppSession, subtreeCache: SubtreeCacheStore, markNeedsPresent: () -> Void
@@ -129,8 +143,8 @@ extension PointerArena {
     let scrollBucket = subtreeCache.scrollHost
     let previousMomentum = scrollBucket.activeMomentumScrollNodeID
     scrollBucket.activeMomentumScrollNodeID = nil
-    if let activeScroll = activeScrollGestureNodeID {
-      activeScrollGestureNodeID = nil
+    if let activeScroll = activeScrollGesture?.primary {
+      activeScrollGesture = nil
       await cancelCapturedScrollGesture(
         nodeID: activeScroll, at: resolvedTime, session: session, markNeedsPresent: markNeedsPresent
       )
