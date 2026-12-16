@@ -28,6 +28,8 @@
       self.window = window
       self.offset = offset
       for name in [
+        // AppKit can lay out the titlebar after key acquisition without resizing the window.
+        NSWindow.didUpdateNotification,
         NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification,
         NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification,
         NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
@@ -97,6 +99,8 @@
         let current = button.convert(button.bounds, to: nil)
         let dx = x + (spacing[buttonType] ?? 0) - current.minX
         let dy = height - y - current.maxY
+        // A settled window update must leave AppKit's layout and display state untouched.
+        guard dx != 0 || dy != 0 else { continue }
         var origin = button.frame.origin
         origin.x += dx
         origin.y += parent.isFlipped ? -dy : dy

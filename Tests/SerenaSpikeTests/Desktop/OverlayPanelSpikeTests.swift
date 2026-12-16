@@ -11,6 +11,51 @@
 
   @Suite("Cocoa overlay window and chrome", .serialized)
   struct OverlayPanelSpikeTests {
+    @Test
+    func titlebarLayoutDuringPresentation() async throws {
+      try await #require(processExitsWith: .exitCode(42)) {
+        _ = alarm(10)
+        try await MainActor.run { try Self.checkTitlebarUpdate() }
+        exit(42)
+      }
+    }
+
+    @MainActor
+    private static func checkTitlebarUpdate() throws {
+      _ = NSApplication.shared
+      let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 440, height: 280),
+        styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+        backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+      window.titlebarAppearsTransparent = true
+      window.titleVisibility = .hidden
+      var chrome = WindowChrome()
+      chrome.trafficLightOffset = SIMD2(16, 19)
+      let handle = MacThread0Trampoline.passUnretainedHandle(window)
+      let lights = try #require(MacTrafficLights.install(chrome, on: handle))
+      let close = try #require(window.standardWindowButton(.closeButton))
+      let zoom = try #require(window.standardWindowButton(.zoomButton))
+      let spacing =
+        zoom.convert(zoom.bounds, to: nil).minX - close.convert(close.bounds, to: nil).minX
+
+      // AppKit can lay out the titlebar after the window is already key, without a resize.
+      close.setFrameOrigin(.zero)
+      zoom.setFrameOrigin(.zero)
+      window.update()
+      let button = close.convert(close.bounds, to: nil)
+      try #require(abs(button.minX - 16) < 0.5)
+      try #require(abs(window.frame.height - button.maxY - 19) < 0.5)
+      try #require(abs(zoom.convert(zoom.bounds, to: nil).minX - button.minX - spacing) < 0.5)
+      window.update()
+      try #require(close.convert(close.bounds, to: nil) == button)
+      lights.invalidate()
+      close.setFrameOrigin(.zero)
+      window.update()
+      try #require(close.frame.origin == .zero)
+    }
+
     /// Cocoa's application, SDL event queue and the active video driver are process-wide.
     @Test(.enabled(if: SerenaConfiguration.environmentVariable("SERENA_OVERLAY_SPIKE") == "1"))
     func exerciseCocoa() async throws {
