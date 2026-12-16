@@ -213,7 +213,8 @@ extension ScrollInteractionMachine {
       )
       effects.append(.setOffset(proposed, clearVelocity: true))
       effects.append(.markScrollBarActive(timestamp: timestamp))
-      if filtered != .zero { effects.append(.markChanged) }
+      // A zero-delta first sample still needs a wake to start the momentum watchdog.
+      if filtered != .zero || prev.attempt == nil { effects.append(.markChanged) }
       return effects
     }
     var bouncedOffset = physics.offset

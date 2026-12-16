@@ -53,7 +53,7 @@ struct ScrollReconciliationTests {
     pipeline.handleScrollGesture(
       nodeID: 1, delta: .zero, phase: .ended, isPrecise: true, timestamp: 0.13)
     #expect(pipeline.hasPendingScrollUpdates)
-    let changes = pipeline.drainScrollPhaseChanges()
+    let changes = try #require(pipeline.takeScrollUpdates()).phases
     #expect(changes.map(\.from) == [.idle, .tracking, .interacting])
     #expect(changes.map(\.to) == [.tracking, .interacting, .decelerating])
     #expect(!pipeline.hasPendingScrollUpdates)
@@ -61,7 +61,7 @@ struct ScrollReconciliationTests {
       _ = pipeline.scroll.step(dt: 0.02, now: 0.15 + 0.02 * Double(i))
       if !pipeline.hasActiveAnimations { break }
     }
-    #expect(pipeline.drainScrollPhaseChanges().map(\.to) == [.idle])
+    #expect(pipeline.takeScrollUpdates()?.phases.map(\.to) == [.idle])
   }
 
   @Test("Fling survives zero-base content growth and coalesced adjustments, until explicit jump")
@@ -94,7 +94,7 @@ struct ScrollReconciliationTests {
     Self.reconcile(node, in: pipeline)
     #expect(pipeline.scrollOffset(for: 1) == .zero)
     #expect(!pipeline.hasActiveAnimations)
-    #expect(pipeline.drainScrollPhaseChanges().map(\.to) == [.decelerating, .idle])
+    #expect(pipeline.takeScrollUpdates()?.phases.map(\.to) == [.decelerating, .idle])
   }
 
   @Test("Relative edits shift both the current position and spring destination")
@@ -119,7 +119,7 @@ struct ScrollReconciliationTests {
       if !pipeline.hasActiveAnimations { break }
     }
     #expect(pipeline.scrollOffset(for: 1)?.y == 380)
-    #expect(pipeline.drainScrollPhaseChanges().map(\.to) == [.animating, .idle])
+    #expect(pipeline.takeScrollUpdates()?.phases.map(\.to) == [.animating, .idle])
   }
 
   @Test("Disabled input releases an active gesture and unmounted observers discard queued events")
@@ -137,16 +137,16 @@ struct ScrollReconciliationTests {
     #expect(!accepted)
     #expect(pipeline.scrollOffset(for: 1)?.y == 16)
     #expect(!pipeline.hasActiveAnimations)
-    #expect(pipeline.drainScrollPhaseChanges().map(\.to) == [.interacting, .idle])
+    #expect(pipeline.takeScrollUpdates()?.phases.map(\.to) == [.interacting, .idle])
     pipeline.setScrollOffset(for: 1, offset: SIMD2(0, 300), animated: true)
     #expect(pipeline.hasPendingScrollUpdates)
     pipeline.scroll.remove(for: 1)
     node.observesScrollGeometry = true
     Self.reconcile(node, in: pipeline)
-    #expect(pipeline.drainScrollPhaseChanges().isEmpty)
+    #expect(pipeline.takeScrollUpdates()?.phases.isEmpty == true)
     pipeline.setScrollOffset(for: 1, offset: SIMD2(0, 70))
     #expect(pipeline.hasPendingScrollUpdates)
-    #expect(pipeline.drainScrollPhaseChanges().isEmpty)
+    #expect(pipeline.takeScrollUpdates()?.phases.isEmpty == true)
     #expect(pipeline.childScrollOffsets()[1]?.y == 70)
     _ = pipeline.scroll.step(dt: 0.01, now: 3)
     #expect(!pipeline.hasPendingScrollUpdates)

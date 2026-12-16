@@ -72,6 +72,7 @@ package final class ActionInteractionExtras {
   internal var helpTooltip: HelpTooltipState?
   internal var inputHandlers = InputHandlers()
   internal var onSelect: (@AppActor () -> Void)?
+  internal var onMenuHighlight: (@AppActor (Bool) -> Void)?
 
   package init(
     gestures: [GestureAttachment] = [],
@@ -116,6 +117,7 @@ package final class ActionInteractionExtras {
     clone.helpTooltip = helpTooltip
     clone.inputHandlers = inputHandlers
     clone.onSelect = onSelect
+    clone.onMenuHighlight = onMenuHighlight
     return clone
   }
 }

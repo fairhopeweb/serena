@@ -14,6 +14,12 @@ extension SerenaAppHost {
   /// Routes a platform `HostEvent` to pointer hit-testing, `FocusStateMachine`, `TextEdit`, IME,
   /// scroll physics, or environment state.
   public func dispatch(_ event: HostEvent, at timestamp: Double? = nil) async throws {
+    try await dispatch(event, at: timestamp, inDesktopBatch: false)
+  }
+
+  package func dispatch(
+    _ event: HostEvent, at timestamp: Double?, inDesktopBatch: Bool
+  ) async throws {
     let resolvedTime = resolveTimestamp(timestamp ?? Self.eventTimestamp(event))
     geometry.geometryReaderRetriesByNodeID.removeAll(keepingCapacity: true)
     pointerArena.help.dismissIfNeeded(for: event)
@@ -36,9 +42,12 @@ extension SerenaAppHost {
     case .modifiersChanged(let flags):
       updateHeldModifiers(flags)
     case .pointer(let pointer):
-      if pointer.phase == .down, interceptsPointerDown(pointer) {
-        notifyWakeNeeded()
-        return
+      if pointer.phase == .down {
+        tables.setFocusRingVisible(false, subtreeCache: subtreeCache)
+        if interceptsPointerDown(pointer) {
+          notifyWakeNeeded()
+          return
+        }
       }
       let initialSelection = textSelection.readOnlySelection
       await routeOutboundDrag(pointer)
@@ -53,6 +62,7 @@ extension SerenaAppHost {
       notifyWakeNeeded()
     case .key(let key):
       if handleSettingsShortcut(key) { return }
+      if key.isDown { pointerArena.releaseMenuHover(actions: tables.actionsByNodeID) }
       await keyboardRouter.handleKey(
         key, at: resolvedTime, clipboard: clipboard,
         serialize: serializeSelection, writeClipboard: { clipboard.write($0) },
@@ -65,14 +75,7 @@ extension SerenaAppHost {
       await reportTextSelection()
       notifyWakeNeeded()
     case .scroll(let scroll):
-      try await pointerArena.handleScroll(
-        scroll, at: resolvedTime, tables: tables, session: session,
-        subtreeCache: subtreeCache, markNeedsPresent: { needsPresent = true },
-        refreshNativeSurfaces: { await refreshNativeSurfaceScrollPlacementsIfNeeded() }
-      )
-      // The headless input path submits its frame inline. Desktop workers present later.
-      await deliverScrollUpdates(presented: !(await session.hasAttachedSurface))
-      notifyWakeNeeded()
+      try await dispatchScroll(scroll, at: resolvedTime, inDesktopBatch: inDesktopBatch)
     case .ime(let ime):
       keyboardRouter.handleIME(ime, at: resolvedTime)
       notifyWakeNeeded()
@@ -89,6 +92,21 @@ extension SerenaAppHost {
     default:
       dispatchWindowOrEnvironmentEvent(event)
     }
+  }
+
+  private func dispatchScroll(
+    _ scroll: ScrollEvent, at resolvedTime: Double, inDesktopBatch: Bool
+  ) async throws {
+    let inline = inDesktopBatch ? false : !(await session.hasAttachedSurface)
+    try await pointerArena.handleScroll(
+      scroll, at: resolvedTime, renderInline: inline, tables: tables, session: session,
+      subtreeCache: subtreeCache, markNeedsPresent: { needsPresent = true },
+      refreshNativeSurfaces: { await refreshNativeSurfaceScrollPlacementsIfNeeded() }
+    )
+    // The desktop worker already owns the wake and drains changes after presentation.
+    // Silent phase transitions still need delivery when there is no frame to present.
+    if !inDesktopBatch || !needsPresent { await deliverScrollUpdates(presented: inline) }
+    if !inDesktopBatch { notifyWakeNeeded() }
   }
 
   private func handleWindowFocusLost(at time: Double) async {

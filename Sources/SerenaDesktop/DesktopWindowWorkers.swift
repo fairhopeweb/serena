@@ -145,6 +145,12 @@ internal struct DesktopWindowWorkers: Sendable {
     var scenePhaseChanged = false
     context.appState.syncRefreshRate(context.displayLinkPacer.maximumRefreshHz)
 
+    // Finish the presented frame before dispatching any coalesced input. Otherwise
+    // the preceding frame's wake can consume the next gesture's pending hover update.
+    if batch.virtualScrollSyncNeeded && !context.shellControls.geometrySnapshot().hasSurfacePaused {
+      await context.appState.syncVirtualScrollIfNeeded()
+    }
+
     if !batch.events.isEmpty {
       for case .scenePhaseChange(let phase) in batch.events {
         context.updateRenderVisibility(.appBackgroundedChanged(phase == .background))
@@ -172,13 +178,6 @@ internal struct DesktopWindowWorkers: Sendable {
       if !actions.isEmpty {
         let dispatched = await context.appState.dispatchAccessibilityActions(actions)
         context.statsStore.addA11yActionsDispatched(dispatched)
-      }
-    }
-
-    if batch.virtualScrollSyncNeeded {
-      let geom = context.shellControls.geometrySnapshot()
-      if !geom.hasSurfacePaused {
-        await context.appState.syncVirtualScrollIfNeeded()
       }
     }
 
@@ -263,7 +262,9 @@ internal struct DesktopWindowWorkers: Sendable {
     }
     return false
   }
+}
 
+extension DesktopWindowWorkers {
   private static let reconfigureRetryBaseMilliseconds: Int32 = 16
   private static let maxReconfigureRetryMilliseconds: Int32 = 64
 
@@ -315,11 +316,12 @@ internal struct DesktopWindowWorkers: Sendable {
         context.displayLinkPacer.stopImmediately()
         return
       }
-      let hasActiveWork =
-        pipeline.hasActiveAnimations || context.appState.hasActiveKeyframesSnapshot()
+      let demand = context.appState.hasActiveKeyframesSnapshot() ? .animation : pipeline.frameDemand
       let nowSec = context.elapsedSeconds()
-      context.displayLinkPacer.setDemand(hasActiveWork ? .interactive : .none, now: nowSec)
-      if !shouldPresentThisPass && !retryingReconfigure && !hasActiveWork {
+      let requested = shouldPresentThisPass || retryingReconfigure
+      let paced = demand.requiresTick || (demand == .nativeInput && requested)
+      context.displayLinkPacer.setDemand(paced ? .interactive : .none, now: nowSec)
+      if !requested && !demand.requiresTick {
         context.displayLinkPacer.pollCoasting(now: nowSec)
         if context.renderChannel.hasPendingWork {
           await Task.yield()
@@ -327,6 +329,11 @@ internal struct DesktopWindowWorkers: Sendable {
         }
         pipeline.trimGPUResources(hidden: false)
         return
+      }
+      if !requested, case .deadline(let due) = demand, nowSec < due {
+        // No drawable is submitted to pace this pass, even with a FIFO swapchain.
+        await context.displayLinkPacer.waitForNextFrame(after: frameStart)
+        continue
       }
       retryingReconfigure = false
 
@@ -348,7 +355,7 @@ internal struct DesktopWindowWorkers: Sendable {
         try? await Task.sleep(for: .milliseconds(Int(delay)))
         continue
       }
-      if !pipeline.hasActiveAnimations && !context.appState.hasActiveKeyframesSnapshot() {
+      if pipeline.frameDemand == .idle && !context.appState.hasActiveKeyframesSnapshot() {
         if context.renderChannel.hasPendingWork {
           // A live producer can refill the channel every frame. Let queued scene commits run.
           await Task.yield()

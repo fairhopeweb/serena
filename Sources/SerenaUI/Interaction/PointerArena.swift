@@ -116,6 +116,8 @@ internal enum PointerInteractionMachine: StateMachine {
         state.swipeOwnerNodeID = nil
         state.swipeCandidates.removeAll(keepingCapacity: true)
         state.phase = .idle
+      } else if case .down(_, let pressed, _) = state.phase, pressed == button {
+        state.phase = .idle
       }
     case .cancel:
       let priorSwipe = collectSwipeNodes(state: state, excluding: nil)
@@ -483,7 +485,8 @@ internal final class PointerArena {
       _ = ScrollLatchMachine.step(state: &scrollLatch, event: .reset)
     }
     hoveredNodeIDs = hoveredNodeIDs.filter { id in
-      liveNodeIDs.contains(id) && actions[id]?.onHover != nil && actions[id]?.disabled != true
+      liveNodeIDs.contains(id) && actions[id]?.hasHoverCallback == true
+        && actions[id]?.disabled != true
     }
     lastHoverHitNodeIDs = lastHoverHitNodeIDs.filter { liveNodeIDs.contains($0) }
     if let captured = activeScrollGesture?.primary,

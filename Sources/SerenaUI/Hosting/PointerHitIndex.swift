@@ -12,11 +12,26 @@ internal struct PointerHitIndex {
   }
 
   let scope: SemanticNodeID?
-  private var routes: [SemanticNodeID: Route] = [:]
+  let floatingScope: SemanticNodeID?
+  private let routes: [SemanticNodeID: Route]
+  private let focusRoutes: [SemanticNodeID: Route]
 
-  init(tree: SemanticTree, scope: SemanticNodeID?) {
+  init(tree: SemanticTree, scope: SemanticNodeID?, floatingScope: SemanticNodeID? = nil) {
     self.scope = scope
-    if let scope, !tree.isInteractive(scope) { return }
+    self.floatingScope = floatingScope
+    focusRoutes = Self.index(tree, from: scope)
+    if let floatingScope {
+      routes = Self.index(tree, from: floatingScope)
+    } else {
+      routes = focusRoutes
+    }
+  }
+
+  private static func index(
+    _ tree: SemanticTree, from scope: SemanticNodeID?
+  ) -> [SemanticNodeID: Route] {
+    if let scope, !tree.isInteractive(scope) { return [:] }
+    var routes: [SemanticNodeID: Route] = [:]
     if scope == nil { routes.reserveCapacity(tree.nodes.count) }
     var path: [SemanticNodeID] = []
     var hiddenDepth = Int.max
@@ -28,10 +43,11 @@ internal struct PointerHitIndex {
       routes[node.id] = Route(parent: path.last, hidden: hiddenDepth != Int.max)
       path.append(node.id)
     }
+    return routes
   }
 
   func allowsSemanticAction(_ id: SemanticNodeID) -> Bool {
-    routes[id]?.hidden == false
+    focusRoutes[id]?.hidden == false || (floatingScope != nil && routes[id]?.hidden == false)
   }
 
   func allowsPointer(_ id: SemanticNodeID) -> Bool {
@@ -51,7 +67,8 @@ internal struct PointerHitIndex {
       guard let route = routes[id] else { break }
       if route.hidden { decoration = id }
       result.append(hit)
-      if node.isModalScope { break }
+      // The panel and its backdrop are siblings. A hit inside the panel must not dismiss it.
+      if node.isModalScope || (floatingScope != nil && route.parent == floatingScope) { break }
     }
     return result
   }
@@ -67,11 +84,15 @@ internal struct PointerHitIndex {
 }
 
 extension CommitTableIndex {
-  /// One cycle-safe traversal per semantic snapshot and active modal scope, shared by all hits.
+  /// Share routes across hits until either the semantic snapshot or a scope changes.
   internal func pointerRoutes(in tree: SemanticTree) -> PointerHitIndex {
     let scope = focusState.activeScopeID
-    if let pointerIndex, pointerIndex.scope == scope { return pointerIndex }
-    let index = PointerHitIndex(tree: tree, scope: scope)
+    if let pointerIndex, pointerIndex.scope == scope,
+      pointerIndex.floatingScope == floatingPointerScope
+    {
+      return pointerIndex
+    }
+    let index = PointerHitIndex(tree: tree, scope: scope, floatingScope: floatingPointerScope)
     pointerIndex = index
     return index
   }

@@ -18,6 +18,8 @@ internal struct CommitTableSummary {
 /// focus registrations, and lazy `SemanticTree` materialization for a `SerenaAppHost`.
 @AppActor
 internal final class CommitTableIndex {
+  internal var floatingPointerScope: SemanticNodeID?
+  internal var menuDrag: MenuDragSource?
   internal var pointerIndex: PointerHitIndex?
   internal var storedSemanticTree = SemanticTree(rootID: SemanticNodeID(1)) {
     didSet { pointerIndex = nil }
@@ -41,12 +43,16 @@ internal final class CommitTableIndex {
   internal var orderedWindowInputNodeIDs: [NodeID] = []
   internal var hasHoverHandlers = false
   internal var hasScrollHandlers = false
+  internal var hasSwipeHandlers = false
+  internal var virtualScrollNodeIDs: [NodeID] = []
+  internal var dragRegions: (scope: SemanticNodeID?, viewport: SIMD2<Float>, rects: [LayoutRect])?
   internal var orderedSelectableTextNodeIDs: [NodeID] = []
   internal var orderedWindowDragRegionNodeIDs: [NodeID] = []
   internal var inlineLinkActionsBySemanticID: [SemanticNodeID: @AppActor () -> Void] = [:]
   internal var focusState = FocusMachineState()
   internal var focusSequence = AttemptSequence()
   internal var offscreenFocus: OffscreenFocusRecord?
+  internal var showsFocusRing = true
 
   internal var effectiveFocusedNodeID: SemanticNodeID? {
     focusState.focusedNodeID ?? offscreenFocus?.nodeID
@@ -150,6 +156,9 @@ internal final class CommitTableIndex {
     orderedWindowInputNodeIDs.removeAll(keepingCapacity: true)
     hasHoverHandlers = false
     hasScrollHandlers = false
+    hasSwipeHandlers = false
+    virtualScrollNodeIDs.removeAll(keepingCapacity: true)
+    dragRegions = nil
     orderedSelectableTextNodeIDs.removeAll(keepingCapacity: true)
     orderedWindowDragRegionNodeIDs.removeAll(keepingCapacity: true)
     lifecycle.resetForCommit()

@@ -74,7 +74,6 @@ public struct Button<Label: View>: PrimitiveView, ViewLowerable, DirectTextStyle
     return lowerCustomStyle(
       style: style,
       sizing: sizing,
-      theme: theme,
       disabled: effectiveDisabled,
       in: &session,
       path: path,
@@ -105,22 +104,15 @@ public struct Button<Label: View>: PrimitiveView, ViewLowerable, DirectTextStyle
     )
     if let overlayPatch { base.formMerge(with: overlayPatch) }
     let nodePath = session.resolvePath(path, key: base.id)
-    let isFocused = session.focusedNodeID == SemanticNodeID(nodePath.nodeID.rawValue)
     let isPressed = session.pressedNodeID == nodePath.nodeID
-    var finalPatch = base
-    if isPressed && !disabled && !finalPatch.assigned.contains(.opacity) {
-      finalPatch.visual.opacity = 0.85
-    }
-    if isFocused && !finalPatch.assigned.contains(.border) {
-      finalPatch.visual.borderColor = theme.palette.focusRing
-      finalPatch.visual.borderWidth = 2
-      finalPatch.layout.border = .all(2)
+    if isPressed && !disabled && !base.assigned.contains(.opacity) {
+      base.visual.opacity = 0.85
     }
 
     let defaultFG = defaultLabelColor(kind: kind, theme: theme, accent: accent, disabled: disabled)
     let resolvedFG =
-      finalPatch.foregroundStyle?.resolve(in: session.environment).primaryColor
-      ?? finalPatch.textColor ?? defaultFG
+      base.foregroundStyle?.resolve(in: session.environment).primaryColor
+      ?? base.textColor ?? defaultFG
     let children = lowerLabelChildren(
       nodePath: nodePath,
       resolvedFG: resolvedFG,
@@ -129,7 +121,7 @@ public struct Button<Label: View>: PrimitiveView, ViewLowerable, DirectTextStyle
     return [
       session.makeContainerNode(
         path: nodePath,
-        patch: finalPatch,
+        patch: base,
         provenance: provenance,
         children: children
       )
@@ -140,7 +132,6 @@ public struct Button<Label: View>: PrimitiveView, ViewLowerable, DirectTextStyle
   private func lowerCustomStyle(
     style: AnyButtonStyle,
     sizing: ButtonSizing,
-    theme: Theme,
     disabled: Bool,
     in session: inout LoweringSession,
     path: StructuralPath,
@@ -160,12 +151,6 @@ public struct Button<Label: View>: PrimitiveView, ViewLowerable, DirectTextStyle
     if let overlayPatch { base.formMerge(with: overlayPatch) }
     let nodePath = session.resolvePath(path, key: base.id)
     let isPressed = !disabled && session.pressedNodeID == nodePath.nodeID
-    let isFocused = session.focusedNodeID == SemanticNodeID(nodePath.nodeID.rawValue)
-    if isFocused && !base.assigned.contains(.border) {
-      base.visual.borderColor = theme.palette.focusRing
-      base.visual.borderWidth = 2
-      base.layout.border = .all(2)
-    }
     let config = ButtonStyleConfiguration(
       label: AnyView(labelView),
       role: role,

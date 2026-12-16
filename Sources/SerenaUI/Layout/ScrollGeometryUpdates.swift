@@ -84,6 +84,12 @@ extension SerenaAppHost {
     afterCommit: Bool = false, presented: Bool = false
   ) async {
     let observesHover = tables.hasHoverHandlers && pointerArena.lastPointerPosition != nil
+    let pipeline = session.pipeline
+    guard
+      let updates = await pipeline.takeScrollUpdates(
+        keepGeometryPending: observesHover && !presented
+      )
+    else { return }
     let relaidOut = presented && pointerArena.lastPresentedCommit != session.commitCount
     if relaidOut {
       pointerArena.lastPresentedCommit = session.commitCount
@@ -93,16 +99,12 @@ extension SerenaAppHost {
     let newCommit = lifecycle.selectionCommit != session.commitCount
     if checkSelection && newCommit { await reportTextSelection() }
     let bucket = subtreeCache.scrollHost
-    let pipeline = session.pipeline
     if !afterCommit || (bucket.scrollRegistrations.isEmpty && !geometry.hasScrollAncestors) {
-      guard await pipeline.hasPendingScrollUpdates else { return }
+      guard updates.changed else { return }
     }
-    let events = await pipeline.drainScrollPhaseChanges(
-      keepGeometryPending: observesHover && !presented
-    )
     if observesHover && presented && !relaidOut { await refreshStationaryHover() }
     if checkSelection && !newCommit { await reportTextSelection() }
-    for event in events {
+    for event in updates.phases {
       bucket.scrollRegistrations[event.nodeID]?.phaseChange?(event.from, event.to)
     }
     if geometry.hasScrollAncestors {

@@ -466,7 +466,14 @@ extension DesktopWindowLoop {
     case .mayBegin, .began, .ended, .cancelled:
       isIncremental = false
     }
-    return isIncremental && previous.position == next.position
+    // Direction determines which nested scroller owns the gesture. Reversals also
+    // need separate steps at the bounds, where rubber-banding is not additive.
+    let a = previous.delta
+    let b = next.delta
+    return isIncremental && (abs(a.x) > abs(a.y)) == (abs(b.x) > abs(b.y))
+      && (a.x == 0 || b.x == 0 || a.x.sign == b.x.sign)
+      && (a.y == 0 || b.y == 0 || a.y.sign == b.y.sign)
+      && previous.position == next.position
       && previous.modifiers == next.modifiers && previous.phase == next.phase
       && previous.momentumPhase == next.momentumPhase
       && previous.isPrecise == next.isPrecise

@@ -170,11 +170,10 @@ public struct Toggle<Label: View>: PrimitiveView, ViewLowerable {
     if let overlayPatch { base.formMerge(with: overlayPatch) }
 
     let nodePath = session.resolvePath(path, key: base.id)
-    let isFocused = session.focusedNodeID == SemanticNodeID(nodePath.nodeID.rawValue)
     let trackNode = makeTrackNode(
       isOn: currentOn, isInForm: isInForm, controlSize: controlSize,
       parentPath: nodePath, parentKey: base.id, theme: theme,
-      motionSpec: switchMotion, isFocused: isFocused, session: &session
+      motionSpec: switchMotion, session: &session
     )
     let fg = disabled ? theme.palette.foregroundSubtle : theme.palette.foreground
     let labelMotion = hasExplicitMotion ? switchMotion : nil
@@ -390,7 +389,6 @@ extension Toggle {
     parentKey: String?,
     theme: Theme,
     motionSpec switchMotion: MotionAnimationSpec,
-    isFocused: Bool,
     session: inout LoweringSession
   ) -> LoweredNode {
     let trackKey = parentKey.map { "\($0).track" }
@@ -430,10 +428,6 @@ extension Toggle {
     trackPatch.visual.background =
       currentOn ? theme.palette.controlTrackActive : theme.palette.controlTrack
     trackPatch.visual.cornerRadius = m.trackH * 0.5
-    if isFocused {
-      trackPatch.visual.borderColor = theme.palette.focusRing
-      trackPatch.visual.borderWidth = 2
-    }
     trackPatch.motionSpec = switchMotion
     trackPatch.role = .generic
     return session.makeContainerNode(

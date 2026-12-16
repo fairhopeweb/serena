@@ -28,6 +28,10 @@ extension PointerArena {
       if pointer.button == .secondary,
         showInlineMenu(at: pointer.position, hits: activeHits, tables: tables, session: session)
       {
+        gestureHost.cancelAll()
+        beginPointerDown(
+          pointer, hits: [], actions: tables.actionsByNodeID, session: session, timestamp: timestamp
+        )
         markNeedsPresent()
         return
       }
@@ -36,14 +40,9 @@ extension PointerArena {
         session: session
       )
       handlePointerDownTargets(
-        pointer,
-        hits: activeHits, presented: presented,
-        tables: tables,
-        textSelection: textSelection,
-        accentColor: accentColor,
-        session: session,
-        subtreeCache: subtreeCache,
-        markNeedsPresent: markNeedsPresent
+        pointer, hits: activeHits, presented: presented, tables: tables,
+        textSelection: textSelection, accentColor: accentColor, session: session,
+        subtreeCache: subtreeCache, markNeedsPresent: markNeedsPresent
       )
       beginPointerDown(
         pointer, hits: activeHits, actions: tables.actionsByNodeID,
@@ -127,6 +126,7 @@ extension PointerArena {
   internal func handleScroll(
     _ scroll: ScrollEvent,
     at timestamp: Double,
+    renderInline: Bool,
     tables: CommitTableIndex,
     session: AppSession,
     subtreeCache: SubtreeCacheStore,
@@ -194,6 +194,7 @@ extension PointerArena {
       momentumPhase: Self.mapMomentumPhase(scroll.momentumPhase),
       isPrecise: scroll.isPrecise,
       hasNativePhases: scroll.hasNativePhases,
+      deferUntilPresented: !renderInline,
       timestamp: timestamp
     )
     guard changed else { return }
@@ -202,6 +203,7 @@ extension PointerArena {
       targetNodeID: targetNodeID,
       scroll: scroll,
       at: timestamp,
+      renderInline: renderInline,
       tables: tables,
       session: session,
       subtreeCache: subtreeCache,
@@ -214,6 +216,7 @@ extension PointerArena {
     targetNodeID: NodeID,
     scroll: ScrollEvent,
     at timestamp: Double,
+    renderInline: Bool,
     tables: CommitTableIndex,
     session: AppSession,
     subtreeCache: SubtreeCacheStore,
@@ -229,7 +232,7 @@ extension PointerArena {
       markNeedsPresent: markNeedsPresent
     )
 
-    if !(await session.hasAttachedSurface) {
+    if renderInline {
       if tables.actionsByNodeID[targetNodeID]?.onVirtualScroll != nil {
         await subtreeCache.scrollHost.syncVirtualScrollNodeImmediate(
           nodeID: targetNodeID,
@@ -301,11 +304,7 @@ extension PointerArena {
     forwardCapturedPointer(
       pointer, hits: rawHits, releaseAfter: false, actions: tables.actionsByNodeID, session: session
     )
-    _ = DragMachine.step(
-      state: &dragState,
-      sequence: &dragSequence,
-      event: .pointerMove(position: pointer.position)
-    )
+    trackPressMovement(pointer, tables: tables)
     textSelection.handleEditablePointerMove(
       pointer, presented: presented,
       hits: activeHits,
@@ -442,6 +441,7 @@ extension PointerArena {
     let swiped = handleSwipePointerEnd(
       pointer, hits: rawHits, tables: tables, subtreeCache: subtreeCache, session: session
     )
+    finishMenuDrag(pointer, hits: activeHits, tables: tables)
     forwardCapturedPointer(
       pointer, hits: rawHits, releaseAfter: true, actions: tables.actionsByNodeID, session: session
     )

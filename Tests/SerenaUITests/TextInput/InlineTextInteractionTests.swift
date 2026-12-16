@@ -103,6 +103,32 @@ struct InlineTextInteractionTests {
     #expect(actions.events.last?.0 == false)
   }
 
+  @Test("An inline context menu accepts a secondary drag only during its opening press")
+  @AppActor
+  func secondaryMenuDrag() async throws {
+    let actions = Actions()
+    let host = await SerenaAppHost.start(
+      root: paragraph(actions, version: "shared"), width: 360, height: 180)
+    try await host.commitAndRender()
+    let glyph = try point(host, at: 6)
+    try await host.dispatch(.pointer(.init(position: glyph, button: .secondary, phase: .down)))
+    try await host.commitAndRender()
+    let row = try #require(host.layoutRect(forKey: "share"))
+    let target = row.origin + row.size / 2
+    try await host.dispatch(.pointer(.init(position: glyph, button: .secondary, phase: .up)))
+    try await host.dispatch(.pointer(.init(position: target, button: .secondary, phase: .up)))
+    #expect(actions.shared.isEmpty)
+    try await host.dispatch(.key(.init(code: .escape)))
+    try await host.commitAndRender()
+    try await host.dispatch(.pointer(.init(position: glyph, button: .secondary, phase: .down)))
+    try await host.commitAndRender()
+    try await host.dispatch(.pointer(.init(position: target, button: .secondary, phase: .moved)))
+    try await host.dispatch(.pointer(.init(position: target, button: .secondary, phase: .up)))
+    #expect(actions.shared == "shared")
+    try await host.commitAndRender()
+    #expect(host.layoutRect(forKey: "share") == nil)
+  }
+
   @Test("Partial atomic copy includes the semantic URI and excludes skipped segments")
   @AppActor
   func semanticCopy() async throws {

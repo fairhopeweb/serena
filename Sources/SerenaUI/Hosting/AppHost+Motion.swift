@@ -105,6 +105,7 @@ extension SerenaAppHost {
         environment: environment,
         scale: scale,
         focusedNodeID: tables.effectiveFocusedNodeID,
+        showsFocusRing: tables.showsFocusRing,
         pressedNodeID: pointerArena.activePressedNodeID,
         cache: subtreeCache,
         isCommit: commitMode,

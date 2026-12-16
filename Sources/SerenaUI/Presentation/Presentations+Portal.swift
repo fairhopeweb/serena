@@ -34,6 +34,7 @@ internal struct PresentationEscapeHandler {
 internal struct PresentationOverlayEntry {
   internal let node: LoweredNode
   internal let escapeHandler: PresentationEscapeHandler
+  internal var menuDrag: MenuDragSource? = nil
 }
 
 /// `@AppActor`-isolated box allowing non-`Sendable` `AnyView` payloads to be referenced safely by
@@ -415,6 +416,13 @@ extension SerenaAppHost {
 
   internal func reconcilePresentationsAfterCommit(from result: LoweredRootResult) {
     activePresentationEscapeHandlers = result.presentationEscapeHandlers
+    // A floating panel owns the pointer while its trigger can still own keyboard focus.
+    // A tooltip has no hit surface and must leave the underlying presentation in charge.
+    let top = result.presentationOverlays.last { $0.node.descriptor.visual.allowsHitTesting }
+    tables.menuDrag = top?.menuDrag
+    tables.floatingPointerScope = top.flatMap {
+      $0.node.semantic.states.contains(.modal) ? nil : $0.node.semantic.id
+    }
     guard !result.postCommitCallbacks.isEmpty else { return }
     for callback in result.postCommitCallbacks {
       callback()

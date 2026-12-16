@@ -65,12 +65,14 @@ extension RenderPipeline {
     scroll.geometryChanged || !scroll.phaseChanges.isEmpty
   }
 
-  /// Phase transitions can be consumed during input. A stationary pointer still needs a
-  /// new pick when the render actor has published the corresponding presentation geometry.
-  package func drainScrollPhaseChanges(
+  /// A wake from an earlier frame can arrive after the next gesture sample. Keep both its
+  /// geometry and its ordered transitions pending until the renderer presents that sample.
+  package func takeScrollUpdates(
     keepGeometryPending: Bool = false
-  ) -> [(nodeID: NodeID, from: ScrollPhase, to: ScrollPhase)] {
-    scroll.drainScrollPhaseChanges(keepGeometryPending: keepGeometryPending)
+  ) -> (changed: Bool, phases: [(nodeID: NodeID, from: ScrollPhase, to: ScrollPhase)])? {
+    guard !scroll.awaitingScrollPresentation else { return nil }
+    let changed = hasPendingScrollUpdates
+    return (changed, scroll.drainScrollPhaseChanges(keepGeometryPending: keepGeometryPending))
   }
 
   /// Child displacement subtracted at paint time, including virtual bases and content alignment.

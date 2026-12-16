@@ -231,7 +231,8 @@ extension LoweringSession {
   internal func applyDefaultFocusRing(to node: inout LoweredNode) {
     let isDisabled = node.semantic.states.contains(.disabled)
     let isFocusable = node.semantic.states.contains(.focusable)
-    let isFocused = focusedNodeID == node.semantic.id
+    let isField = node.semantic.role == .textField || node.semantic.role == .multilineTextField
+    let isFocused = focusedNodeID == node.semantic.id && (showsFocusRing || isField)
     let effectDisabled = node.focusEffectDisabledOverride ?? environment.isFocusEffectDisabled
     if isFocusable && !isDisabled && isFocused && !effectDisabled {
       if node.descriptor.visual.focusRingColor.alpha <= 0
@@ -241,7 +242,7 @@ extension LoweringSession {
         node.descriptor.visual.focusRingWidth = 2.5
         node.descriptor.visual.focusRingOutset = 2.0
       }
-    } else if effectDisabled || isDisabled || !isFocused || !isFocusable {
+    } else {
       node.descriptor.visual.focusRingColor = .clear
       node.descriptor.visual.focusRingWidth = 0
     }

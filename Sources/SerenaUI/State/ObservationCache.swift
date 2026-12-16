@@ -433,7 +433,13 @@ package struct ActionRecord {
     set { ensureExtras().helpTooltip = newValue }
   }
 
-  internal var hasHover: Bool { onHover != nil || helpTooltip != nil }
+  internal var onMenuHighlight: (@AppActor (Bool) -> Void)? {
+    get { interactionExtras?.onMenuHighlight }
+    set { ensureExtras().onMenuHighlight = newValue }
+  }
+
+  internal var hasHoverCallback: Bool { onHover != nil || onMenuHighlight != nil }
+  internal var hasHover: Bool { hasHoverCallback || helpTooltip != nil }
 
   internal var inputHandlers: InputHandlers {
     get { interactionExtras?.inputHandlers ?? InputHandlers() }

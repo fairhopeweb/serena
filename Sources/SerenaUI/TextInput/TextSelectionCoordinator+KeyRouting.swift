@@ -49,11 +49,7 @@ internal struct KeyboardRouter {
     {
       if key.code == .escape { cancelPreedit(in: field, id: target.id) }
       guard key.code == .v, key.isEditingShortcut else { return }
-    } else if dispatchWindowKey(key, priority: .intercept)
-      || dispatchShortcut(key, preempting: true)
-      || focusedTarget?.field?.callbacks?.handleKeyDown(key) == true
-      || dispatchToFocusedAncestors(key)
-    {
+    } else if interceptKeyDown(key) {
       gestureHost.consumesNextTextCommit = key.awaitsTextInput
       return
     }
@@ -113,6 +109,22 @@ internal struct KeyboardRouter {
     } else if dispatchWindowKey(key, priority: .fallback) {
       gestureHost.consumesNextTextCommit = key.awaitsTextInput
     }
+  }
+
+  private func interceptKeyDown(_ key: KeyEvent) -> Bool {
+    // A control may consume navigation before the host moves focus.
+    switch key.code {
+    case .tab, .arrowUp, .arrowDown, .arrowLeft, .arrowRight, .home, .end, .pageUp, .pageDown,
+      .space, .enter, .numpadEnter, .escape:
+      tables.setFocusRingVisible(true, subtreeCache: subtreeCache)
+    case .f10 where key.modifiers.contains(.shift):
+      tables.setFocusRingVisible(true, subtreeCache: subtreeCache)
+    default: break
+    }
+    return dispatchWindowKey(key, priority: .intercept)
+      || dispatchShortcut(key, preempting: true)
+      || focusedTarget?.field?.callbacks?.handleKeyDown(key) == true
+      || dispatchToFocusedAncestors(key)
   }
 
   private func cancelPreedit(in field: TextFieldBinding, id: SemanticNodeID) {

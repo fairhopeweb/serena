@@ -41,6 +41,7 @@ internal final class ScrollCoordinator {
     )
   >()
   internal var geometryChanged = false
+  internal var awaitingScrollPresentation = false
 
   internal var isEmpty: Bool { containers.isEmpty }
 
@@ -71,17 +72,27 @@ internal final class ScrollCoordinator {
     containers[nodeID]?.bar.state.overlayState
   }
 
-  internal var hasActiveAnimations: Bool {
+  internal var frameDemand: RenderFrameDemand {
+    var demand = RenderFrameDemand.idle
     for entry in containers.values {
       let st = entry.interaction.state
-      if st.springTarget != nil || entry.bar.state.needsAnimationTick
-        || st.needsGestureFrameTick(isPhysicsDragging: entry.physics.isCurrentlyDragging)
-        || entry.physics.isAnimating
-      {
-        return true
+      let dragging = entry.physics.isCurrentlyDragging
+      if st.springTarget != nil || entry.physics.isAnimating { return .animation }
+      switch entry.bar.state.mode {
+      case .fadingIn, .fadingOut: return .animation
+      case .holding(let start):
+        demand.wake(by: start + ScrollBarOverlayState.holdDuration)
+      case .hidden, .visible: break
+      }
+      if case .osMomentum(let last, _, _, _) = st.phase {
+        demand.wake(by: last + ScrollInteractionMachine.osMomentumIdleTimeout)
+      } else if st.needsGestureFrameTick(isPhysicsDragging: dragging) {
+        return .animation
+      } else if demand == .idle && dragging && st.hasNativePhases && st.isGestureActive {
+        demand = .nativeInput
       }
     }
-    return false
+    return demand
   }
 
   internal func scrollGeometry(for nodeID: NodeID) -> ScrollGeometry? {

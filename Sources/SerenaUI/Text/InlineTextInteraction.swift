@@ -64,7 +64,7 @@ extension Text {
         state.inlineRange = range
         state.inlineID = id
         state.anchorPoint = point
-        state.highlightedIndex = nil
+        state.highlightedItem = nil
         state.isOpen = true
       }
     }

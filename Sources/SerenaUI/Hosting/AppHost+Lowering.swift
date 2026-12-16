@@ -11,6 +11,7 @@ internal struct LoweringSession {
   internal var environmentLayer: EnvironmentScopeLayer
   internal let scale: Float
   internal let focusedNodeID: SemanticNodeID?
+  internal let showsFocusRing: Bool
   internal let pressedNodeID: NodeID?
   internal let cache: SubtreeCacheStore
   internal let isCommit: Bool
@@ -66,6 +67,7 @@ internal struct LoweringSession {
     environment: EnvironmentValues,
     scale: Float = 1.0,
     focusedNodeID: SemanticNodeID?,
+    showsFocusRing: Bool = true,
     pressedNodeID: NodeID? = nil,
     cache: SubtreeCacheStore,
     isCommit: Bool = true,
@@ -78,6 +80,7 @@ internal struct LoweringSession {
     self.environmentLayer = EnvironmentScopeLayer(snapshot: environment)
     self.scale = (scale.isFinite && scale > 0) ? scale : 1.0
     self.focusedNodeID = focusedNodeID
+    self.showsFocusRing = showsFocusRing
     self.pressedNodeID = pressedNodeID
     self.cache = cache
     self.isCommit = isCommit

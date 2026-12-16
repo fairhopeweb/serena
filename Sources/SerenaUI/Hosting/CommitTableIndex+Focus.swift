@@ -38,6 +38,15 @@ extension CommitTableIndex {
     return pointerRoutes(in: tree).filter(hits, tree: tree)
   }
 
+  /// Focus can stay on the same control when switching between pointer and keyboard.
+  internal func setFocusRingVisible(_ visible: Bool, subtreeCache: SubtreeCacheStore) {
+    guard showsFocusRing != visible else { return }
+    showsFocusRing = visible
+    if let focused = effectiveFocusedNodeID {
+      subtreeCache.markSubtreesContaining(NodeID(focused.rawValue))
+    }
+  }
+
   internal func stepFocus(
     _ event: FocusEvent,
     session: AppSession,
@@ -114,7 +123,10 @@ extension CommitTableIndex {
         textSelection: textSelection
       )
       let focused = focusState.focusedNodeID == semanticID
-      if focused { notifyWake() }
+      if focused {
+        setFocusRingVisible(true, subtreeCache: subtreeCache)
+        notifyWake()
+      }
       return focused
     case .setValue:
       let tree = semanticTree(session: session, subtreeCache: subtreeCache)

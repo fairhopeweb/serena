@@ -7,6 +7,20 @@ internal import SerenaRuntime
 // MARK: - Gesture, Drag-Drop, & Reorder Routing on PointerArena
 
 extension PointerArena {
+  internal func trackPressMovement(_ pointer: PointerEvent, tables: CommitTableIndex) {
+    // Pointer capture can be passive. Buttons stay armed until release, even when the pointer
+    // leaves and returns. A gesture that takes ownership explicitly suppresses the press.
+    if case .armed(let id, _, .primary) = dragState,
+      let role = tables.storedSemanticTree.node(for: SemanticNodeID(id.rawValue))?.role,
+      role == .button || role == .menuItem, tables.actionsByNodeID[id]?.multiTap == nil
+    {
+      return
+    }
+    _ = DragMachine.step(
+      state: &dragState, sequence: &dragSequence, event: .pointerMove(position: pointer.position)
+    )
+  }
+
   internal func advanceGestures(at resolvedTime: Double, session: AppSession) {
     guard !gestureHost.activeRecognizers.isEmpty else { return }
     let pos = gestureHost.lastPointerPosition
@@ -98,10 +112,18 @@ extension PointerArena {
     for entry in gestureHost.activeRecognizers where !entry.recognizer.isTerminal {
       let rect = session.lastLayoutRect(for: entry.nodeID) ?? .zero
       let isHit = hits.contains(where: { $0.nodeID == entry.nodeID })
-      _ = entry.recognizer.handle(
+      let transition = entry.recognizer.handle(
         .pointer(event, nodeRect: rect, hitNode: isHit),
         spaceOrigin: lookup
       )
+      if entry.priority == .normal {
+        // The release can be the first sample past a drag's minimum distance.
+        switch transition {
+        case .changed, .ended(is DragGesture.Value):
+          gestureHost.suppressChildPress = true
+        default: break
+        }
+      }
       claimHighPriorityGestureIfRecognized(entry)
     }
   }
@@ -188,7 +210,11 @@ extension PointerArena {
     }
   }
 
-  // MARK: - Drag & Drop
+}
+
+// MARK: - Drag & Drop
+
+extension PointerArena {
 
   private func handleDragDropPointerDown(
     _ pointer: PointerEvent,
@@ -220,6 +246,7 @@ extension PointerArena {
         gestureHost.dragDropSession = .idle
         return
       }
+      gestureHost.suppressChildPress = true
       let payload = draggable.produce()
       let targeted = updateDropTargets(
         payload: payload, previous: [:], hits: hits, actions: actions

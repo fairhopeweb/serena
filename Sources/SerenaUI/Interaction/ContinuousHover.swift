@@ -1,3 +1,4 @@
+private import SerenaA11y
 internal import SerenaCore
 internal import SerenaHostSPI
 private import SerenaLayout
@@ -152,24 +153,51 @@ extension PointerArena {
     lastHoverHits = hits
     lastHoverHitNodeIDs = hits.map(\.nodeID)
     let nextHovered = Set(
-      hits.map(\.nodeID).filter { id in
-        actions[id]?.onHover != nil && actions[id]?.disabled != true
+      hits.compactMap { hit -> NodeID? in
+        let id = hit.nodeID
+        guard let action = actions[id], action.hasHoverCallback, !action.disabled else {
+          return nil
+        }
+        // Opening a menu from the keyboard may put a row under a parked pointer.
+        // Wait for pointer input before taking selection away from the keyboard.
+        if stationary, !hoveredNodeIDs.contains(id),
+          action.onMenuHighlight != nil || hit.role == SemanticRole.menuItem.jsonName
+        {
+          return nil
+        }
+        return id
       }
     )
     for exited in hoveredNodeIDs where !nextHovered.contains(exited) {
+      actions[exited]?.onMenuHighlight?(false)
       actions[exited]?.onHover?(false)
     }
     for entered in nextHovered where !hoveredNodeIDs.contains(entered) {
+      actions[entered]?.onMenuHighlight?(true)
       actions[entered]?.onHover?(true)
     }
     hoveredNodeIDs = nextHovered
     return changed
   }
 
+  /// Let keys navigate from the current highlight, even if layout later moves the row
+  /// away from the pointer. Real movement within the same row can then enter it again.
+  internal func releaseMenuHover(actions: [NodeID: ActionRecord]) {
+    guard !hoveredNodeIDs.isEmpty else { return }
+    for hit in lastHoverHits {
+      guard let action = actions[hit.nodeID],
+        action.onMenuHighlight != nil || hit.role == SemanticRole.menuItem.jsonName,
+        hoveredNodeIDs.remove(hit.nodeID) != nil
+      else { continue }
+      action.onHover?(false)
+    }
+  }
+
   internal func clearHoverState(actions: [NodeID: ActionRecord]) -> Bool {
     help.dismiss()
     continuousHover.clear()
     for exited in hoveredNodeIDs {
+      actions[exited]?.onMenuHighlight?(false)
       actions[exited]?.onHover?(false)
     }
     hoveredNodeIDs.removeAll(keepingCapacity: true)

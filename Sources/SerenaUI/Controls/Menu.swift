@@ -7,10 +7,10 @@ internal import SerenaRuntime
 
 @AppActor
 @Observable
-internal final class MenuPresentationState {
+internal final class MenuPresentationState: MenuInteraction {
   internal var isOpen: Bool = false
-  internal var highlightedIndex: Int? = nil
-  @ObservationIgnored internal var latestItemActions: [@AppActor () -> Void] = []
+  internal var highlightedItem: NodeID? = nil
+  @ObservationIgnored internal var latestItemActions: [MenuItemAction] = []
 }
 
 /// Interactive dropdown menu opening a portal-rendered floating panel positioned via
@@ -102,11 +102,11 @@ public struct Menu<Label: View, Content: View>: PrimitiveView, ViewLowerable {
         isModalBarrier: false,
         onEscape: {
           guard state.isOpen else { return false }
-          state.isOpen = false
-          state.highlightedIndex = nil
+          state.close()
           return true
         }
-      )
+      ),
+      menuDrag: triggerNodes.first.map { .trigger($0.descriptor.id) }
     )
     session.collectedPresentationOverlays.insert(entry, at: insertIndex)
     return triggerNodes
@@ -153,8 +153,14 @@ public struct Menu<Label: View, Content: View>: PrimitiveView, ViewLowerable {
       disabled
       ? nil
       : { @AppActor in
-        state.isOpen.toggle()
-        state.highlightedIndex = nil
+        // A fast press and release can both arrive before the open panel commits.
+        guard state.isOpen == isOpen else { return }
+        if isOpen {
+          state.close()
+        } else {
+          state.isOpen = true
+          state.highlightedItem = nil
+        }
       }
     return HStack(alignment: .center, spacing: 6) {
       labelView.foregroundStyle(fg)
@@ -163,7 +169,7 @@ public struct Menu<Label: View, Content: View>: PrimitiveView, ViewLowerable {
     }
     .padding(horizontal: 10, vertical: 6)
     .background(disabled ? theme.palette.surfaceSubtle : theme.palette.surface)
-    .border(isOpen ? theme.palette.focusRing : theme.palette.border, width: isOpen ? 2 : 1)
+    .border(isOpen ? theme.palette.borderStrong : theme.palette.border, width: 1)
     .cornerRadius(theme.radii.sm)
     .controlSemantics(
       role: .button,
@@ -173,9 +179,12 @@ public struct Menu<Label: View, Content: View>: PrimitiveView, ViewLowerable {
       focusable: !disabled,
       onPress: triggerPress
     )
-    .onKeyDown { key in
-      guard !disabled && state.isOpen else { return false }
-      return Self.handleMenuKey(key, state: state, itemActions: state.latestItemActions)
+    .onPointerEvent { event, _ in
+      guard !disabled, (event.button ?? .primary) == .primary else { return }
+      if event.phase == .down && !isOpen {
+        triggerPress?()
+      }
     }
+    .onKeyDown { key in !disabled && state.handleKey(key) }
   }
 }

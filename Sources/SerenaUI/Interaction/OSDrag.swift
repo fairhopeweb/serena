@@ -187,10 +187,8 @@ internal final class OSDragCoordinator {
     _ = OSDragSourceMachine.step(state: &source, event: .press(node, point, payload))
   }
 
-  func move(to point: SIMD2<Float>, bridge: any NativeDropBridge) {
-    OSDragSourceMachine.step(state: &source, event: .move(point)).forEachEffect {
-      bridge.beginDrag($0)
-    }
+  func move(to point: SIMD2<Float>, beginDrag: (OSDragPayload) -> Void) {
+    OSDragSourceMachine.step(state: &source, event: .move(point)).forEachEffect(beginDrag)
   }
 }
 
@@ -322,7 +320,10 @@ extension SerenaAppHost {
       else { return }
       coordinator.arm(node, payload: payload, at: pointer.position)
     case .moved:
-      coordinator.move(to: pointer.position, bridge: bridge)
+      coordinator.move(to: pointer.position) { payload in
+        pointerArena.gestureHost.suppressChildPress = true
+        bridge.beginDrag(payload)
+      }
     case .up, .cancelled:
       coordinator.cancelSource()
     case .entered, .exited:

@@ -52,6 +52,14 @@ internal final class PickerMenuInteractionState {
     initialState: .idle
   )
 
+  func hover(_ inside: Bool, index: Int) {
+    if inside {
+      highlightedIndex = index
+    } else if highlightedIndex == index {
+      highlightedIndex = nil
+    }
+  }
+
   func reset() {
     highlightedIndex = nil
     typeahead.send(.reset)

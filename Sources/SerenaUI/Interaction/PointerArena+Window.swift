@@ -14,6 +14,12 @@ extension CommitTableIndex {
     isWithinActiveModalScope: (SemanticNodeID) -> Bool
   ) -> [LayoutRect] {
     guard !orderedWindowDragRegionNodeIDs.isEmpty else { return [] }
+    // Input and presentation signals can request shell controls several times per frame.
+    // Drag cutouts belong to the committed layout and change with scope or viewport.
+    let scope = focusState.activeScopeID
+    if let dragRegions, dragRegions.scope == scope, dragRegions.viewport == viewport {
+      return dragRegions.rects
+    }
     var parentByID: [SemanticNodeID: SemanticNodeID] = [:]
     var cutouts: [(semID: SemanticNodeID, rect: LayoutRect)] = []
     semanticTree.traversePreOrder(skipHiddenSubtrees: true) { semNode, _ in
@@ -44,6 +50,7 @@ extension CommitTableIndex {
       let applicable = cutouts.compactMap { excluded.contains($0.semID) ? nil : $0.rect }
       rects.append(contentsOf: WindowDragRegionMath.subtract(applicable, from: baseRect))
     }
+    dragRegions = (scope, viewport, rects)
     return rects
   }
 
@@ -78,12 +85,9 @@ extension ScrollHostBucket {
     tables: CommitTableIndex,
     session: AppSession
   ) async {
-    var virtualNodeIDs: [NodeID] = []
-    for (nodeID, record) in tables.actionsByNodeID where record.onVirtualScroll != nil {
-      virtualNodeIDs.append(nodeID)
-    }
-    guard !virtualNodeIDs.isEmpty else { return }
-    let snapshots = await session.pipeline.virtualScrollSyncSnapshot(for: virtualNodeIDs)
+    guard !tables.virtualScrollNodeIDs.isEmpty else { return }
+    let snapshots = await session.pipeline.virtualScrollSyncSnapshot(
+      for: tables.virtualScrollNodeIDs)
     for entry in snapshots {
       guard let record = tables.actionsByNodeID[entry.nodeID],
         let virtualScroll = record.onVirtualScroll
@@ -412,7 +416,9 @@ extension PointerArena {
       activeSwipeScrollNodeID = nil
       return cancelSwipeScroll(captured, at: timestamp, tables: tables, session: session)
     }
-    guard scroll.phase != .momentum, abs(scroll.delta.x) > abs(scroll.delta.y) else {
+    guard tables.hasSwipeHandlers, scroll.phase != .momentum,
+      abs(scroll.delta.x) > abs(scroll.delta.y)
+    else {
       return false
     }
     let result = await session.pipeline.pick(at: scroll.position)

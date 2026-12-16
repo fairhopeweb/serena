@@ -320,8 +320,8 @@ extension RenderPipeline {
     delta: SIMD2<Double>,
     phase: ScrollGesturePhase,
     momentumPhase: ScrollGestureMomentumPhase = .none,
-    isPrecise: Bool,
-    hasNativePhases: Bool = false,
+    isPrecise: Bool, hasNativePhases: Bool = false,
+    deferUntilPresented: Bool = false,
     timestamp: Double
   ) -> Bool {
     let changed = scroll.handleScrollGesture(
@@ -330,6 +330,7 @@ extension RenderPipeline {
       hasAttachedSurface: hasAttachedSurface, timestamp: timestamp,
       fallbackTimestamp: lastTimestamp ?? 0.0
     )
+    if changed && deferUntilPresented { scroll.awaitingScrollPresentation = true }
     if changed { backend.invalidateDamage() }
     return changed
   }

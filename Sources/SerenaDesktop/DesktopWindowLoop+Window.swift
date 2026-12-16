@@ -151,7 +151,7 @@ internal final class DesktopWindowAppState {
         continue
       }
       caretBlink.observe(event)
-      try await appHost.dispatch(event, at: elapsedSeconds())
+      try await appHost.dispatch(event, at: elapsedSeconds(), inDesktopBatch: true)
       switch event {
       case .focusChange(let focused):
         windowBridge.focusChanged(focused)

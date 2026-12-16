@@ -318,19 +318,16 @@ package struct PopoverModifierView<
     patch.focusable = false
     patch.onPointer = { _, _ in }
     patch.onPress = {}
-    let reduced = session.environment.reducedMotion
-    let popCurve: MotionCurve =
-      reduced ? .easeInOut(duration: 0.12) : .spring(Spring(duration: 0.22, bounce: 0.0))
-    patch.transition = Transition(
-      opacity: 0.0,
-      scale: reduced ? 1.0 : 0.96,
-      enterCurve: popCurve,
-      exitCurve: popCurve
-    )
+    if !session.environment.reducedMotion {
+      patch.transition = Transition(
+        opacity: 0.72, enterCurve: .easeOut(duration: 0.09), exitCurve: .easeOut(duration: 0.07)
+      )
+      patch.assigned.insert(.transition)
+    }
     patch.assigned.formUnion([
       .display, .direction, .alignItems, .position, .insets, .padding, .borderLayout, .minWidth,
       .maxWidth, .maxHeight, .flexShrink, .background, .border, .cornerRadii, .shadow,
-      .layerIsolation, .id, .role, .label, .focusable, .onPointer, .onPress, .transition,
+      .layerIsolation, .id, .role, .label, .focusable, .onPointer, .onPress,
     ])
     return session.makeContainerNode(
       path: path,

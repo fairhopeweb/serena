@@ -6,6 +6,7 @@ internal import SerenaRuntime
 extension CommitTableIndex {
   internal func registerInput(_ action: ActionRecord, id: NodeID) {
     actionsByNodeID[id] = action
+    if action.onVirtualScroll != nil { virtualScrollNodeIDs.append(id) }
     guard !action.disabled else { return }
     if action.hasHover
       || action.textLinkRanges.contains(where: {
@@ -14,6 +15,7 @@ extension CommitTableIndex {
     {
       hasHoverHandlers = true
     }
+    if action.onScrollSwipe != nil { hasSwipeHandlers = true }
     guard let handlers = action.interactionExtras?.inputHandlers else { return }
     if handlers.hasWindowHandlers { orderedWindowInputNodeIDs.append(id) }
     if handlers.hasHover { hasHoverHandlers = true }
@@ -37,7 +39,7 @@ extension CommitTableIndex {
 }
 
 extension SerenaAppHost {
-  package var interceptsScrollEvents: Bool { tables.hasScrollHandlers }
+  package var interceptsScrollEvents: Bool { tables.hasScrollHandlers || tables.hasSwipeHandlers }
 
   internal func updateHeldModifiers(_ flags: KeyModifiers) {
     guard environment.heldModifiers != flags else { return }

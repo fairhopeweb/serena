@@ -137,7 +137,10 @@ extension SerenaAppHost {
 
   package var virtualScrollSyncThresholds: [NodeID: Double] {
     var thresholds: [NodeID: Double] = [:]
-    for (nodeID, record) in tables.actionsByNodeID where record.onVirtualScroll != nil {
+    for nodeID in tables.virtualScrollNodeIDs {
+      guard let record = tables.actionsByNodeID[nodeID], record.onVirtualScroll != nil else {
+        continue
+      }
       thresholds[nodeID] = max(record.virtualScrollRowHeight, 16.0)
     }
     return thresholds

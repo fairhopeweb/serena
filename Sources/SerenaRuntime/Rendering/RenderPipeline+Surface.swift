@@ -148,10 +148,16 @@ extension RenderPipeline {
   /// Active hardware GPU adapter metadata, or `nil` when running on the software fallback.
   package var activeAdapterInfo: WebGPUAdapterInfo? { backend.activeAdapterInfo }
 
-  /// Whether `MotionScene`, `ScrollCoordinator`, or animated effects require continuous pacing.
-  package var hasActiveAnimations: Bool {
-    motionScene.store.activeTrackCount > 0 || motionScene.exitingCount > 0
-      || motionScene.hasActiveLoops || encoder.hasAnimatedEffects || scroll.hasActiveAnimations
+  /// Whether motion or a gesture deadline requires clock advancement without new input.
+  package var hasActiveAnimations: Bool { frameDemand.requiresTick }
+
+  package var frameDemand: RenderFrameDemand {
+    if motionScene.store.activeTrackCount > 0 || motionScene.exitingCount > 0
+      || motionScene.hasActiveLoops || encoder.hasAnimatedEffects
+    {
+      return .animation
+    }
+    return scroll.frameDemand
   }
 
   /// Reset the caret to solid on input. Only a focused desktop editor installs a wake.
@@ -261,6 +267,7 @@ extension RenderPipeline {
   ) throws(SerenaGPUError) -> (stats: FrameStats, status: SurfaceFrameStatus) {
     guard var surface = surfaceTarget.take() else {
       let stats = try renderFrame(at: timestamp, recordTrace: recordTrace)
+      scroll.awaitingScrollPresentation = false
       return (stats, .presented)
     }
     encoder.chrome.presenting = true
@@ -297,6 +304,9 @@ extension RenderPipeline {
           width: size.x, height: size.y, mode: surface.presentMode
         )
         if front != .presented { status = front }
+      }
+      if status == .presented || status == .suboptimalPresented {
+        scroll.awaitingScrollPresentation = false
       }
       surfaceTarget = consume surface
       let stats = finishRenderFrame(prepared, recordTrace: recordTrace)

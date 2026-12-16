@@ -10,7 +10,8 @@ extension Picker {
   internal func optionListContent(
     options: [ResolvedPickerOption<SelectionValue>],
     disabled: Bool,
-    highlightedIndex: Int? = nil,
+    interaction: PickerMenuInteractionState? = nil,
+    expansion: Binding<Bool>? = nil,
     onSelect: (@AppActor () -> Void)?,
     onEscape: (@AppActor () -> Void)?,
     customKeyHandler: (@AppActor (KeyEvent) -> Bool)? = nil,
@@ -18,12 +19,13 @@ extension Picker {
   ) -> some View {
     let current = selection.wrappedValue
     let sel = selection
+    let highlightedIndex = interaction?.highlightedIndex
     let navOpts = Self.navigationOptions(from: options)
     return ForEach(Array(options.enumerated()), id: \.offset) { pair in
       let opt = pair.element
       let off = disabled || opt.isDisabled
       let on = opt.value == current
-      let isHighlighted = highlightedIndex == pair.offset
+      let isHighlighted = !off && highlightedIndex == pair.offset
       let c = off ? theme.palette.foregroundSubtle : theme.palette.accent
       let checkPrims: [CanvasPrimitive] =
         on
@@ -33,7 +35,7 @@ extension Picker {
         ] : []
       let rowBG: Color =
         if isHighlighted {
-          theme.palette.surfaceInteractive
+          MenuPanel.highlight(theme)
         } else if on {
           theme.palette.accentSubtle
         } else {
@@ -43,41 +45,46 @@ extension Picker {
         optionLabelView(
           opt,
           foreground: off ? theme.palette.foregroundSubtle : theme.palette.foreground,
-          weight: nil,
-          font: nil
+          weight: nil, font: interaction.map { _ in MenuPanel.labelFont(theme) }
         )
         Box().frame(width: 14, height: 14).flexShrink(0).canvasPrimitives(checkPrims)
       }
       .fillCrossAxis()
-      .padding(horizontal: 10, vertical: 6)
-      .frame(minHeight: 30)
+      .padding(
+        horizontal: interaction == nil ? 10 : MenuPanel.horizontalPadding,
+        vertical: interaction == nil ? 6 : MenuPanel.verticalPadding
+      )
+      .frame(minHeight: interaction == nil ? 30 : MenuPanel.rowHeight)
       .flexShrink(0)
       .background(rowBG)
       .cornerRadius(theme.radii.sm)
+      .updatingStyle { patch in
+        if isHighlighted {
+          patch.accessibilityTraits.insert(.isSelected)
+          patch.assigned.insert(.accessibilityTraits)
+        }
+      }
       .optionSemantics(
         role: .menuItem,
         label: opt.textLabel,
-        selected: on || isHighlighted,
+        selected: on,
         disabled: off,
         index: pair.offset,
         count: options.count,
         onPress: {
+          // Escape can dismiss the menu before the next frame retires these rows.
+          if let expansion, !expansion.wrappedValue { return }
           sel.wrappedValue = opt.value
           onSelect?()
         },
         onKeyDown: { k in
-          if let customKeyHandler {
-            return customKeyHandler(k)
-          }
+          if let customKeyHandler { return customKeyHandler(k) }
           if k.code == .escape, let onEscape {
             onEscape()
             return true
           }
           return RadioGroup<SelectionValue>.handleNavigationKey(
-            k,
-            fallbackIndex: pair.offset,
-            options: navOpts,
-            selection: sel
+            k, fallbackIndex: pair.offset, options: navOpts, selection: sel
           )
         }
       )
@@ -104,6 +111,13 @@ extension Picker {
     let interaction = retainInteractionState(at: path.child(tag: 0x24, value: 9), in: &session)
     let (isCollapsed, isVisuallyHidden) = Self.menuVisibilityFlags(for: overlayPatch)
     let isOpen = !disabled && !isCollapsed && !isVisuallyHidden && expansion.wrappedValue
+    if session.isCommit, let index = interaction.highlightedIndex,
+      !isOpen || !options.indices.contains(index) || options[index].isDisabled
+    {
+      session.collectedPostCommitCallbacks.append {
+        if interaction.highlightedIndex == index { interaction.reset() }
+      }
+    }
     let closeMenu: @AppActor () -> Void = {
       expansion.wrappedValue = false
       interaction.reset()
@@ -176,7 +190,8 @@ extension Picker {
     let insertIndex = session.collectedPresentationOverlays.count
     let overlayNode = lowerMenuPortalOverlay(
       options: options, triggerRect: triggerRect, viewport: viewport, anchorKey: anchorKey,
-      interaction: interaction, onClose: onClose, onKeyDown: onKeyDown, path: path,
+      expansion: expansion, interaction: interaction, onClose: onClose, onKeyDown: onKeyDown,
+      path: path,
       theme: theme, in: &session
     )
     let entry = PresentationOverlayEntry(
@@ -188,7 +203,8 @@ extension Picker {
           onClose()
           return true
         }
-      )
+      ),
+      menuDrag: .trigger(triggerNodeID)
     )
     session.collectedPresentationOverlays.insert(entry, at: insertIndex)
   }
@@ -199,6 +215,7 @@ extension Picker {
     triggerRect: LayoutRect,
     viewport: LayoutRect,
     anchorKey: String?,
+    expansion: Binding<Bool>,
     interaction: PickerMenuInteractionState,
     onClose: @escaping @AppActor () -> Void,
     onKeyDown: @escaping @AppActor (KeyEvent) -> Bool,
@@ -209,10 +226,7 @@ extension Picker {
     let panelKey = anchorKey.map { "\($0).menu" }
     let panelPath = session.resolvePath(path.child(tag: 0x25, value: 1), key: panelKey)
     let estimatedWidth = max(triggerRect.width, 140)
-    let estimatedHeight = max(
-      Float(options.count) * 36 + Float(max(options.count - 1, 0)) * 2 + 12,
-      42
-    )
+    let estimatedHeight = Float(max(1, options.count)) * MenuPanel.rowHeight + 10
     let measured = session.previousLayoutRect(for: panelPath.nodeID)
     let panelSize = SIMD2<Float>(
       measured.map { max($0.width, estimatedWidth) } ?? estimatedWidth,
@@ -232,17 +246,23 @@ extension Picker {
         PositionInsets(top: resolved.rect.y, left: resolved.rect.x)
       }
 
-    let itemNodes = session.withContainerDepth { s in
+    var itemNodes = session.withContainerDepth { s in
       s.withParentStackAxis(.vertical) { inner in
         inner.lowerView(
           optionListContent(
-            options: options, disabled: false, highlightedIndex: interaction.highlightedIndex,
+            options: options, disabled: false, interaction: interaction, expansion: expansion,
             onSelect: onClose, onEscape: onClose, customKeyHandler: onKeyDown, theme: theme
           ),
           path: path.child(tag: 0x25, value: 2),
           overlayPatch: nil
         )
       }
+    }
+    for index in itemNodes.indices {
+      guard let option = itemNodes[index].semantic.setIndex,
+        itemNodes[index].action?.disabled == false
+      else { continue }
+      itemNodes[index].action?.onMenuHighlight = { interaction.hover($0, index: option) }
     }
     let backdropNode = PresentationPortalHelpers.makeBackdropNode(
       path: path.child(tag: 0x25, value: 3),
@@ -256,9 +276,9 @@ extension Picker {
     )
     let panelNode = session.makeContainerNode(
       path: panelPath,
-      patch: makeMenuPanelPatch(
-        insets: panelInsets, minWidth: estimatedWidth,
-        panelKey: panelKey, onKeyDown: onKeyDown, theme: theme
+      patch: MenuPanel.makePatch(
+        insets: panelInsets, minWidth: estimatedWidth, key: panelKey,
+        label: title ?? "Options", theme: theme, onKeyDown: onKeyDown
       ),
       provenance: provenance,
       children: itemNodes
@@ -271,46 +291,6 @@ extension Picker {
       provenance: provenance,
       in: session
     )
-  }
-
-  @AppActor
-  private func makeMenuPanelPatch(
-    insets: PositionInsets,
-    minWidth: Float,
-    panelKey: String?,
-    onKeyDown: @escaping @AppActor (KeyEvent) -> Bool,
-    theme: Theme
-  ) -> StylePatch {
-    var patch = StylePatch(role: .menu, label: title ?? "Options")
-    patch.layout.display = .flex
-    patch.layout.direction = .column
-    patch.layout.alignItems = .stretch
-    patch.layout.position = .absolute
-    patch.layout.insets = insets
-    patch.layout.padding = .all(4)
-    patch.layout.border = .all(1)
-    patch.layout.rowGap = 2
-    patch.layout.minWidth = .points(minWidth)
-    patch.layout.flexShrink = 0
-    patch.visual = NodeVisual(
-      background: theme.palette.surfaceElevated,
-      borderColor: theme.palette.border,
-      borderWidth: 1,
-      cornerRadii: SIMD4(repeating: theme.radii.md),
-      shadow: .init(
-        color: theme.elevation.md.color,
-        sigma: theme.elevation.md.sigma,
-        offset: theme.elevation.md.offset
-      )
-    )
-    patch.onPointer = { _, _ in }
-    patch.onKeyDown = onKeyDown
-    patch.assigned.formUnion([.position, .insets, .onPointer, .onKeyDown])
-    if let panelKey {
-      patch.id = panelKey
-      patch.assigned.insert(.id)
-    }
-    return patch
   }
 
   @AppActor
@@ -413,7 +393,8 @@ extension Picker {
       disabled
       ? nil
       : { @AppActor in
-        expansion.wrappedValue.toggle()
+        guard expansion.wrappedValue == isOpen else { return }
+        expansion.wrappedValue = !isOpen
         interaction.reset()
       }
     let y0: Float = isOpen ? 8 : 4
@@ -441,7 +422,7 @@ extension Picker {
     )
     .frame(minWidth: isFormPopup ? 110 : 140)
     .background(disabled ? theme.palette.surfaceSubtle : theme.palette.surface)
-    .border(isOpen ? theme.palette.focusRing : theme.palette.border, width: isOpen ? 2 : 1)
+    .border(isOpen ? theme.palette.borderStrong : theme.palette.border, width: 1)
     .cornerRadius(theme.radii.sm)
     .controlSemantics(
       role: .button,
@@ -451,12 +432,12 @@ extension Picker {
       focusable: !disabled,
       onPress: pressAction
     )
-    .updatingStyle { patch in
-      guard !disabled else { return }
-      patch.onKeyDown = { key in
-        guard expansion.wrappedValue else { return false }
-        return onOpenMenuKey(key)
+    .onPointerEvent { event, _ in
+      guard !disabled, (event.button ?? .primary) == .primary else { return }
+      if event.phase == .down && !isOpen {
+        pressAction?()
       }
     }
+    .onKeyDown { key in !disabled && expansion.wrappedValue && onOpenMenuKey(key) }
   }
 }
