@@ -126,7 +126,7 @@ struct SoftwareUpdateSubPane: View {
     Form {
       Section("Available Update") {
         LabeledContent("Serena Desktop Runtime", value: "v0.3.0-dev")
-        LabeledContent("Swift Toolchain", value: "Swift 6.4.3")
+        LabeledContent("Swift Toolchain", value: "Swift 6.4.4")
         Toggle("Automatically keep my Mac up to date", isOn: $model.autoInstallUpdates)
           .frame(minHeight: 24)
       }

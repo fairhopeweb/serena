@@ -11,7 +11,8 @@ internal import SerenaPerf
 struct SerenaRootCommand: AsyncParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "serena",
-    abstract: "Build, develop, inspect, and package Swift 6.4+ Serena applications.",
+    abstract:
+      "Build, inspect, and package Serena apps with Swift \(SerenaCLIInfo.minimumSwiftVersion)+.",
     version: SerenaCLIInfo.version,
     subcommands: [
       PackageCommand.self,
@@ -125,11 +126,11 @@ struct PackageCommand: AsyncParsableCommand {
   }
 }
 
-/// Scaffolds a new Swift 6.4+ Serena desktop application project.
+/// Scaffolds a new Serena desktop application project.
 struct InitCommand: AsyncParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "init",
-    abstract: "Scaffold a new Swift 6.4+ Serena application project."
+    abstract: "Scaffold a Serena application with Swift \(SerenaCLIInfo.minimumSwiftVersion)+."
   )
 
   @OptionGroup

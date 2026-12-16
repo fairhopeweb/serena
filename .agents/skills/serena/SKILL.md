@@ -1,11 +1,11 @@
 ---
 name: serena
-description: Build, style, test, visually verify, and package native cross-platform Swift 6.4+ desktop applications with the Serena GPU UI framework, HeadlessSession, and Serena MCP v2 tools.
+description: Build, style, test, visually verify, and package native cross-platform Swift 6.4.4+ desktop applications with the Serena GPU UI framework, HeadlessSession, and Serena MCP v2 tools.
 ---
 
 # Serena Coding-Agent Skill
 
-Use this skill whenever creating, modifying, debugging, visually auditing, testing, or packaging a **Serena** Swift 6.4+ desktop UI application (`import Serena`, `ToolingApp`, `HeadlessSession`, `serena init`, `serena dev`, `serena mcp`, `serena package`, or `serena.json`).
+Use this skill whenever creating, modifying, debugging, visually auditing, testing, or packaging a **Serena** Swift 6.4.4+ desktop UI application (`import Serena`, `ToolingApp`, `HeadlessSession`, `serena init`, `serena dev`, `serena mcp`, `serena package`, or `serena.json`).
 
 The [DocC catalog](../../../Sources/Serena/Serena.docc/Serena.md) is the authoritative guide to
 products and workflows. `import Serena` re-exports only `SerenaCore`, `SerenaUI`, and
@@ -27,7 +27,7 @@ products and workflows. `import Serena` re-exports only `SerenaCore`, `SerenaUI`
 5. **Choose `ToolingApp` vs. slim `App` intentionally:**
    - **`ToolingApp`** (`Serena` + `SerenaAppTooling`): Default for active development and agent workflows — unlocks `--snap`, `--tree`, `--script`, `--trace`, `--strip`, `--inspector-sock`, `--hot-tokens`, `--scene`, `--list-scenes`, and `serena dev`.
    - **Slim `App`** (`Serena` only via `serena init --slim`): Keeps capture and inspection out of the executable. Add `SerenaTesting` for `HeadlessSession` and `SerenaRender` for `PixelDiff` to the test target.
-6. **Strict Swift 6.4+ hygiene:** Build with `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`. Format and lint with `swift format lint --strict`. Write all tests with **Swift Testing** (`import Testing`, `@Suite`, `@Test`, `#expect`) — never `XCTest`.
+6. **Strict Swift 6.4.4+ hygiene:** Build with `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`. Format and lint with `swift format lint --strict`. Write all tests with **Swift Testing** (`import Testing`, `@Suite`, `@Test`, `#expect`) — never `XCTest`.
 7. **Verified symbols only:** Pass only canonical Lucide 1.89.0 names or SF Symbol aliases present in `SerenaStarterSymbolPack.shared` to `Image(systemName:)`, and pin pre-1.0 SwiftPM dependencies to `branch: "main"` (or `--serena-path` locally).
 
 ## Autonomous Build & Visual Verification Workflow

@@ -16,10 +16,10 @@ struct WindowsSwiftRuntimeTests {
     defer { PackagingTestSupport.removeTree(temp) }
     let root = PackageFileSystem.joinPath(temp, "Programs/Swift")
     let sdk = PackageFileSystem.joinPath(
-      root, "Platforms/6.4.3/Windows.platform/Developer/SDKs/Windows.sdk"
+      root, "Platforms/6.4.4/Windows.platform/Developer/SDKs/Windows.sdk"
     )
     try PackageFileSystem.createDirectory(at: sdk)
-    let runtime = PackageFileSystem.joinPath(root, "Runtimes/6.4.3/usr/bin")
+    let runtime = PackageFileSystem.joinPath(root, "Runtimes/6.4.4/usr/bin")
     let other = PackageFileSystem.joinPath(root, "Runtimes/6.4.2/usr/bin")
     let expected = [
       "BlocksRuntime.dll", "FoundationEssentials.dll", "swiftCore.dll", "swiftCRT.dll",
@@ -58,7 +58,7 @@ struct WindowsSwiftRuntimeTests {
   @Test func mainLoopRequiresItsInstalledDispatchRuntime() async throws {
     let temp = try PackagingTestSupport.makeTempDir(prefix: "windows-no-tools")
     defer { PackagingTestSupport.removeTree(temp) }
-    let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.3/usr/bin")
+    let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.4/usr/bin")
     try makeRuntime(runtime, files: ["swiftCore.dll", "swiftDispatch.dll"])
     let env = ["PATH": runtime, "LOCALAPPDATA": temp]
     let environment: (String) -> String? = { env[$0] }
@@ -78,7 +78,7 @@ struct WindowsSwiftRuntimeTests {
   func verifiesDispatchOnlyThroughTheStagedSwiftOverlay(_ changed: String) async throws {
     let temp = try PackagingTestSupport.makeTempDir(prefix: "windows-imports")
     defer { PackagingTestSupport.removeTree(temp) }
-    let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.3/usr/bin")
+    let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.4/usr/bin")
     let stage = PackageFileSystem.joinPath(temp, "stage")
     try PackageFileSystem.createDirectory(at: stage)
     let expected = [
@@ -146,7 +146,7 @@ struct WindowsSwiftRuntimeTests {
   func rejectsDirectDispatchWithoutAnOverlayEdge(_ imports: [String]) async throws {
     let temp = try PackagingTestSupport.makeTempDir(prefix: "windows-unpaired")
     defer { PackagingTestSupport.removeTree(temp) }
-    let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.3/usr/bin")
+    let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.4/usr/bin")
     try makeRuntime(
       runtime,
       files: [
@@ -172,7 +172,7 @@ struct WindowsSwiftRuntimeTests {
     let temp = try PackagingTestSupport.makeTempDir(prefix: "windows-installations")
     defer { PackagingTestSupport.removeTree(temp) }
     let root = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes")
-    let runtime = PackageFileSystem.joinPath(root, "6.4.3/usr/bin")
+    let runtime = PackageFileSystem.joinPath(root, "6.4.4/usr/bin")
     let other = PackageFileSystem.joinPath(root, "6.4.2/usr/bin")
     try makeRuntime(runtime, files: ["swiftCore.dll", "swiftDispatch.dll"])
     try makeRuntime(other, files: ["swiftCore.dll", "dispatch.dll"])
@@ -210,7 +210,7 @@ struct WindowsSwiftRuntimeTests {
   func rejectsUnresolvedRuntimeImports(_ dependency: String) async throws {
     let temp = try PackagingTestSupport.makeTempDir(prefix: "windows-unresolved")
     defer { PackagingTestSupport.removeTree(temp) }
-    let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.3/usr/bin")
+    let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.4/usr/bin")
     try makeRuntime(
       runtime, files: ["swiftCore.dll", "swiftExtra.dll", "Foundation.dll", "dispatch.dll"])
     let env = ["PATH": runtime, "LOCALAPPDATA": temp]
@@ -236,7 +236,7 @@ struct WindowsSwiftRuntimeTests {
   func verificationRequiresCOFFToolForEveryImage(_ unavailable: String) async throws {
     let temp = try PackagingTestSupport.makeTempDir(prefix: "windows-tools")
     defer { PackagingTestSupport.removeTree(temp) }
-    let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.3/usr/bin")
+    let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.4/usr/bin")
     try makeRuntime(runtime, files: ["swiftCore.dll"])
     let env = ["PATH": runtime, "LOCALAPPDATA": temp]
     let environment: (String) -> String? = { env[$0] }
@@ -255,7 +255,7 @@ struct WindowsSwiftRuntimeTests {
   @Test func inspectsDispatchImportedByTheConcurrencyExecutor() async throws {
     let temp = try PackagingTestSupport.makeTempDir(prefix: "windows-concurrency")
     defer { PackagingTestSupport.removeTree(temp) }
-    let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.3/usr/bin")
+    let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.4/usr/bin")
     try makeRuntime(runtime, files: ["swiftCore.dll", "swift_Concurrency.dll", "dispatch.dll"])
     let env = ["PATH": runtime, "LOCALAPPDATA": temp]
     let environment: (String) -> String? = { env[$0] }
@@ -280,9 +280,9 @@ struct WindowsSwiftRuntimeTests {
   @Test func pathFallbackRequiresAnInstalledRuntimeWithSwiftCore() async throws {
     let temp = try PackagingTestSupport.makeTempDir(prefix: "windows-path")
     defer { PackagingTestSupport.removeTree(temp) }
-    let runtime = PackageFileSystem.joinPath(temp, "Program Files/Swift/Runtimes/6.4.3/usr/bin")
+    let runtime = PackageFileSystem.joinPath(temp, "Program Files/Swift/Runtimes/6.4.4/usr/bin")
     let partial = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.2/usr/bin")
-    let foreign = PackageFileSystem.joinPath(temp, "Other/Swift/Runtimes/6.4.3/usr/bin")
+    let foreign = PackageFileSystem.joinPath(temp, "Other/Swift/Runtimes/6.4.4/usr/bin")
     try makeRuntime(runtime, files: ["swiftCore.dll", "dispatch.dll", "unknown.dll"])
     try makeRuntime(partial, files: ["swiftWinSDK.dll"])
     try makeRuntime(foreign, files: ["swiftCore.dll", "swiftObservation.dll"])
@@ -291,7 +291,7 @@ struct WindowsSwiftRuntimeTests {
     var env = [
       "LOCALAPPDATA": temp,
       "ProgramFiles": PackageFileSystem.joinPath(temp, "Program Files"),
-      "PATH": ";.;Runtimes/6.4.3/usr/bin;\(foreign);\(partial)",
+      "PATH": ";.;Runtimes/6.4.4/usr/bin;\(foreign);\(partial)",
     ]
     let inspect: (String, [String]) async throws(PackageError) -> DynamicDependencyAuditReport? = {
       path, _ in

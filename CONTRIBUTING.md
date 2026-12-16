@@ -7,9 +7,9 @@ API change, describe the use case and show how you'd call the API before startin
 ## Make a change
 
 1. Fork the repository, clone your fork, and create a branch from `main`.
-2. Use Swift 6.4 or later. The macOS deployment target is 27.0. If you use `swiftly`, run
-   `swift --version` from the repository root to check the toolchain selected by
-   [`.swift-version`](.swift-version).
+2. Use Swift 6.4.4. With Swiftly, run `swiftly install 6.4.4`, then `swift --version` from
+   the repository root to check the [toolchain pin](.swift-version). Xcode 27.3 includes
+   Swift 6.4.4. The macOS deployment target is 27.0.
 3. Find the relevant module in the [architecture map](ARCHITECTURE.md). Follow the
    [engineering guidelines](AGENTS.md) for platform boundaries, actor isolation, and memory safety.
 4. Add a Swift Testing case for behavior changes. For a bug fix, verify that the test fails without
@@ -46,7 +46,7 @@ Choose additional checks based on what changed:
 
 Edit the [homepage](docs/home/index.html) and [stylesheet](docs/home/style.css) in a Git
 checkout. The build fills in the DocC base path and pins source links to the current commit.
-To preview the complete site locally with Swift 6.4 and Python 3, run
+To preview the complete site locally with Swift 6.4.4 and Python 3, run
 
 ```sh
 bash scripts/build-docs.sh --strict --vercel-prebuilt

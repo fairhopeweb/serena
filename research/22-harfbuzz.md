@@ -6,7 +6,7 @@ Intel macOS remains unverified.
 
 ## Reproduce the proof
 
-From the repository root, use Bash, tar with xz support, `sha256sum` or `shasum`, and Swift 6.4
+From the repository root, use Bash, tar with xz support, `sha256sum` or `shasum`, and Swift 6.4.4
 with `clang++` and `llvm-ar` (or Apple's `libtool` on macOS). Native builds use `otool` on macOS
 and `readelf` on Linux. Only the fetch step needs authenticated `gh` and OpenSSL. In Actions,
 give that step `GH_TOKEN`.
@@ -23,7 +23,7 @@ run checks [the input hashes](../scripts/harfbuzz/inputs.sha256) before extracti
 cache fails even with `--fetch`. Use a fresh output directory for each build. The script refuses
 to overwrite `CHarfBuzzBin.artifactbundle` and only installs it after the proof passes.
 
-To test Linux from another host, use a local `swift:6.4` image and a separate output directory:
+To test Linux from another host, use a local `swift:6.4.4` image and a separate output directory:
 
 ```bash
 bash scripts/harfbuzz/stage.sh --docker "$cache" "$cache/linux"
@@ -32,12 +32,12 @@ bash scripts/harfbuzz/stage.sh --docker "$cache" "$cache/linux"
 
 The host verifies and extracts the inputs. Docker runs the compiler, SwiftPM, and the executable
 with `--network none --pull never --cpus=2`. It mounts only a temporary build directory. The
-image used here had digest
+recorded measurements below used image digest
 `sha256:10df901a5bd38aaffcf9e321bf7370b7cba12dc1d7c4e878bc79f3b074b79ca7`.
 
 The manual [shaping workflow](../.github/workflows/shaping.yml) shares the checked inputs as a
 job artifact. To reproduce its Windows check, start an x64 Visual Studio developer shell with
-Swift 6.4, `clang++`, `llvm-ar`, `dumpbin`, and Git for Windows on `PATH`. Download the input
+Swift 6.4.4, `clang++`, `llvm-ar`, `dumpbin`, and Git for Windows on `PATH`. Download the input
 artifact to `hb-cache` under `RUNNER_TEMP`. In PowerShell, run:
 
 ```powershell

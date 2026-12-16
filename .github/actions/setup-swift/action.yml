@@ -1,0 +1,55 @@
+name: Set up Serena's Swift toolchain
+description: Select and verify the compiler pinned by .swift-version.
+
+runs:
+  using: composite
+  steps:
+    - name: Read the Swift release
+      id: swift
+      shell: bash
+      run: |
+        version=$(tr -d '\r' < .swift-version)
+        [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+
+    - name: Select the Xcode SDK
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        for app in /Applications/Xcode_27.3.app /Applications/Xcode_27.2.app /Applications/Xcode.app; do
+          if [[ -d "$app/Contents/Developer" ]]; then
+            echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
+            break
+          fi
+        done
+
+    # Reuse a matching Xcode or Linux image toolchain. Swiftly installs the exact release otherwise.
+    - name: Set up Swift with Swiftly
+      if: runner.os != 'Windows'
+      uses: swift-actions/setup-swift@364295d9c23900ce04d4e5cc708387921b4e50f9 # v3.0.0-beta.1
+      with:
+        swift-version: ${{ steps.swift.outputs.version }}
+
+    # Swiftly does not support Windows. The desktop main loop also requires the matching x64 runtime.
+    - name: Set up Visual Studio
+      if: runner.os == 'Windows'
+      uses: compnerd/gha-setup-vsdevenv@452f99effa381b81c025ccfbdccaca509bff1b29 # v7
+
+    - name: Install Swift for Windows
+      if: runner.os == 'Windows'
+      uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f # v0.5.1
+      with:
+        swift-version: swift-${{ steps.swift.outputs.version }}-release
+        swift-build: ${{ steps.swift.outputs.version }}-RELEASE
+
+    - name: Verify active compiler
+      shell: bash
+      env:
+        EXPECTED_SWIFT: ${{ steps.swift.outputs.version }}
+      run: |
+        compiler=$(swift --version)
+        echo "$compiler"
+        if [[ "$compiler" != *"Swift version $EXPECTED_SWIFT ("* ]]; then
+          echo "::error::Expected Swift $EXPECTED_SWIFT from .swift-version"
+          exit 1
+        fi

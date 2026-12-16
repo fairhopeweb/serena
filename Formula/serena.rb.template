@@ -1,5 +1,5 @@
 class Serena < Formula
-  desc "Developer CLI for building, inspecting, and packaging Swift 6.4+ Serena desktop apps"
+  desc "Developer CLI for building, inspecting, and packaging Swift 6.4.4+ Serena desktop apps"
   homepage "https://github.com/vercel-labs/serena"
   version "{{VERSION}}"
   license "Apache-2.0"

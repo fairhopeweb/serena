@@ -7,7 +7,7 @@ private import SerenaCore
 #endif
 
 extension WindowsPackager {
-  internal static let mainLoopSwiftVersion = "6.4.3"
+  internal static let mainLoopSwiftVersion = "6.4.4"
 
   /// Check every executable and runtime image against the package target before COFF inspection.
   /// PE stores the file offset of its signature as a little-endian DWORD at DOS offset 0x3c.
@@ -61,5 +61,5 @@ extension WindowsPackager {
   }
 
   private static let mainLoopDispatchDigest =
-    "4d530b5de15c80696e3ea94c8358c669ab71090f26da313695f9e6567e8cedd9"
+    "f8b39fd71546eccfcf2cb440940e5ef70b9e37a71b3e8cd73bdfccaacd9a3b15"
 }

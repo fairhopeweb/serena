@@ -15,15 +15,15 @@ permissions:
 jobs:
   linux:
     if: inputs.platform != 'windows'
-    name: AT-SPI on X11 (Swift 6.4)
+    name: AT-SPI on X11 (Swift 6.4.4)
     runs-on: ubuntu-latest
-    container: swift:6.4
+    container: swift:6.4.4
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-swift
       - name: Build Mail with bundled SDL and AccessKit
         run: |
-          swift --version
           swift build --package-path Examples -debug-info-format none --product serena-mail
       - name: Install isolated desktop dependencies
         run: |
@@ -45,19 +45,14 @@ jobs:
 
   windows:
     if: inputs.platform != 'linux'
-    name: Windows UI Automation (Swift 6.4.3)
+    name: Windows UI Automation (Swift 6.4.4)
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
-      - uses: compnerd/gha-setup-vsdevenv@v7
-      - uses: compnerd/gha-setup-swift@v0.5.1
-        with:
-          swift-version: swift-6.4.3-release
-          swift-build: 6.4.3-RELEASE
+      - uses: ./.github/actions/setup-swift
       - name: Build Mail with bundled SDL and AccessKit
         run: |
-          swift --version
           swift build --package-path Examples --jobs 4 --product serena-mail
       - name: Inspect the Mail child process and invoke its provider
         shell: powershell

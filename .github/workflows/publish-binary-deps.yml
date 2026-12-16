@@ -108,7 +108,7 @@ jobs:
           python3 -B scripts/deps/sources.py inputs
       - name: Package all twelve bundles and audit the Linux libraries
         run: |
-          docker run --rm -v "$PWD:/work" -w /work -e DEBIAN_FRONTEND=noninteractive swift:6.4@sha256:10df901a5bd38aaffcf9e321bf7370b7cba12dc1d7c4e878bc79f3b074b79ca7 bash -ec '
+          docker run --rm -v "$PWD:/work" -w /work -e DEBIAN_FRONTEND=noninteractive swift:6.4.4@sha256:59c13ac6d7906b5e6ce9a8c2173c561ff8e21b9a0da3273a4953d880b3c89b1e bash -ec '
             apt-get update -qq
             apt-get install -y --no-install-recommends python3 llvm-22 unzip
             export PATH="/usr/lib/llvm-22/bin:$PATH"

@@ -40,21 +40,8 @@ jobs:
         with:
           name: harfbuzz-inputs
           path: hb-cache
-      - name: Select Xcode 27
-        if: runner.os == 'macOS'
-        run: |
-          if [ -d /Applications/Xcode_27.2.app/Contents/Developer ]; then
-            sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
-          fi
-      - name: Prepare Windows developer environment
-        if: runner.os == 'Windows'
-        uses: compnerd/gha-setup-vsdevenv@v7
-      - name: Install Windows Swift toolchain
-        if: runner.os == 'Windows'
-        uses: compnerd/gha-setup-swift@v0.5.1
-        with:
-          swift-version: swift-6.4.3-release
-          swift-build: 6.4.3-RELEASE
+      - uses: ./.github/actions/setup-swift
+        if: runner.os != 'Linux'
       - name: Build static library and run C proof on Windows
         if: runner.os == 'Windows'
         shell: pwsh
@@ -65,7 +52,7 @@ jobs:
       - name: Build static library and run C proof on Linux
         if: runner.os == 'Linux'
         run: |
-          docker pull swift:6.4
+          docker pull swift:6.4.4
           bash scripts/harfbuzz/stage.sh --docker hb-cache .serena-native
       - name: Exercise the linked Swift adapter without other bundled libraries
         shell: bash
@@ -75,7 +62,7 @@ jobs:
           run() {
             if [[ "$RUNNER_OS" == Linux ]]; then
               docker run --rm -v "$PWD:/work" -w /work -e SERENA_BUNDLED_HARFBUZZ \
-                -e SERENA_HARFBUZZ_FONTS=/work/hb-cache swift:6.4 swift "$@"
+                -e SERENA_HARFBUZZ_FONTS=/work/hb-cache swift:6.4.4 swift "$@"
             else
               swift "$@"
             fi

@@ -1,9 +1,10 @@
 # Serena
 
-> Serena is a pre-1.0 desktop UI framework for Swift 6.4+. APIs and tooling can change between commits. The [DocC catalog](https://github.com/vercel-labs/serena/blob/main/Sources/Serena/Serena.docc/Serena.md) is the authoritative product and API guide.
+> Serena is a pre-1.0 desktop UI framework for Swift 6.4.4+. APIs and tooling can change between commits. The [DocC catalog](https://github.com/vercel-labs/serena/blob/main/Sources/Serena/Serena.docc/Serena.md) is the authoritative product and API guide.
 
 ## Start from a checkout
 
+- The checkout and generated projects pin Swift 6.4.4. With Swiftly, run `swiftly install 6.4.4` and verify `swift --version` in the project directory. Windows requires the Swift 6.4.4 x64 runtime.
 - From the checkout root, run `swift run serena-cli init HelloSerena --template counter --serena-path "$PWD" --output ../HelloSerena` with an unused output directory. Run `swift test` and `swift run HelloSerena --headless --settle --snap counter.png --tree counter.json` in `../HelloSerena`.
 - SwiftPM verifies native archives from [Serena releases](https://github.com/vercel-labs/serena/releases). Use the default traits for ordinary desktop builds. For WebGPU tests on macOS, set `SERENA_BUNDLED_WGPU=1` and enable `BundledWGPU`.
 - Automatic CI runs tests on macOS 27+ (Metal and WebGPU) and Linux x86_64 (Vulkan via Lavapipe). Linux arm64 lacks bundled AccessKit. Manual Windows x86_64 CI covers the CLI, rendering, packaging, benchmarks, and named-pipe handoff tests. It compiles selected Swift test targets, not the full suite. Windows arm64 packaging names don't imply desktop support.
@@ -34,7 +35,7 @@ From the Serena checkout root, use `swift run serena-cli dev --package-path ../H
 `swift run serena-cli package --package-path ../HelloSerena --dry-run` for the counter app.
 The commands below assume `serena` is on `PATH`.
 
-- `serena init <Name> --template counter|workspace|settings|three-pane|spotlight-hud [--slim]`: Scaffold an agent-ready Swift 6.4+ project (`Package.swift`, `serena.json`, `tokens.json`, `.mcp.json`, `AGENTS.md`, `Tests/`).
+- `serena init <Name> --template counter|workspace|settings|three-pane|spotlight-hud [--slim]`: Scaffold an agent-ready Swift 6.4.4+ project (`Package.swift`, `serena.json`, `tokens.json`, `.mcp.json`, `AGENTS.md`, `Tests/`).
 - `serena doctor --json`: Check the toolchain, project, runtime settings, and packaging prerequisites. Errors exit with status `1`. Run the app separately to verify the display and GPU.
 - `serena dev`: With `ToolingApp`, watch `Sources/` and `tokens.json`, rebuild/restart on Swift edits, hot-reload tokens, and expose `.serena/dev-session.json` + inspector socket.
 - `serena mcp`: Stdio Model Context Protocol v2 server bridging live apps and `serena dev` sessions.

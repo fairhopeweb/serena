@@ -2,7 +2,7 @@
 
 import PackageDescription
 
-/// Shared Swift 6.4+ compiler settings enforced across every Serena module.
+/// Shared Swift 6.4.4+ compiler settings enforced across every Serena module.
 let coreSwiftSettings: [SwiftSetting] = [
   .treatAllWarnings(as: .error),
   .strictMemorySafety(),

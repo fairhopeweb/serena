@@ -3,7 +3,7 @@
 import CompilerPluginSupport
 import PackageDescription
 
-/// Shared Swift 6.4+ compiler settings matching the root Serena package.
+/// Shared Swift 6.4.4+ compiler settings matching the root Serena package.
 let macroSwiftSettings: [SwiftSetting] = [
   .treatAllWarnings(as: .error),
   .strictMemorySafety(),

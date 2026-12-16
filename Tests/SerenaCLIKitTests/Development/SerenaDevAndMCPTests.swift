@@ -97,7 +97,7 @@ struct SerenaInitAndDevTests {
     #expect(manifest.contains("name: \"CounterApp\""))
 
     let swiftVersion = try POSIXFileIO.readUTF8(at: "\(counterDir)/.swift-version")
-    #expect(swiftVersion.trimmingPrefix(" ") == "6.4\n")
+    #expect(swiftVersion == "6.4.4\n")
 
     #expect(!POSIXFileIO.fileExists(at: "\(counterDir)/Sources/CounterApp/main.swift"))
     let counterApp = try POSIXFileIO.readUTF8(

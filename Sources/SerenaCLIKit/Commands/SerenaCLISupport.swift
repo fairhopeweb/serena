@@ -6,7 +6,9 @@ internal import UnixSignals
 /// Shared metadata for the `serena` CLI executable.
 package enum SerenaCLIInfo: Sendable {
   internal static let semanticVersion = "0.2.0"
-  package static let version = "serena \(semanticVersion) (Swift 6.4+)"
+  internal static let minimumSwift = [6, 4, 4]
+  package static let minimumSwiftVersion = minimumSwift.map(String.init).joined(separator: ".")
+  package static let version = "serena \(semanticVersion) (Swift \(minimumSwiftVersion)+)"
 }
 
 /// Global CLI options accepted by `serena` and its subcommands.

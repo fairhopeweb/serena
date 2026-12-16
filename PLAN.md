@@ -37,7 +37,7 @@ without adding them to every build:
 
 ## Integration checks
 
-Run from the repository root with Swift 6.4 or later. Review failing or skipped suites and record
+Run from the repository root with Swift 6.4.4. Review failing or skipped suites and record
 which OS, traits, and adapter each run used.
 
 ```sh

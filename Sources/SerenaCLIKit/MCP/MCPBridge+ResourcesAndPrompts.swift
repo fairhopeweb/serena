@@ -29,7 +29,7 @@ internal enum MCPResourcesAndPrompts {
       "uri": .string("serena://docs/llms"),
       "name": .string("Serena LLMs Quick Reference"),
       "description": .string(
-        "Workspace llms.txt or built-in concise Serena Swift 6.4+ and MCP reference."
+        "Workspace llms.txt or built-in Swift \(SerenaCLIInfo.minimumSwiftVersion)+ and MCP guide."
       ),
       "mimeType": .string("text/markdown"),
     ]),

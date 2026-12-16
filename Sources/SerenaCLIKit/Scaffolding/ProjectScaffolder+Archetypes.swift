@@ -203,7 +203,7 @@ extension ProjectScaffolder {
           id: "msg-2",
           folderID: "inbox",
           sender: "Build Bot",
-          subject: "Swift 6.4 strict safety green",
+          subject: "Swift \(SerenaCLIInfo.minimumSwiftVersion) strict safety green",
           body: "All targets compiled cleanly under .strictMemorySafety() and warnings-as-errors.",
           isStarred: false
         ),

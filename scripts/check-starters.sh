@@ -18,6 +18,7 @@ check_starter() {
   echo "Checking $name: $template${1:+ $1}"
   "$bin/serena-cli" init "$name" --template "$template" --serena-path "$root" \
     --output "$app" "$@" >/dev/null
+  cmp "$root/.swift-version" "$app/.swift-version"
 
   # The generated test target depends on the executable, so this builds both.
   swift test "${flags[@]}" --package-path "$app"

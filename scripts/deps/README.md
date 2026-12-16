@@ -51,7 +51,7 @@ The workflow builds SDL3 on the native runners using [build-sdl3.sh](build-sdl3.
 gh run download "$RUN_ID" --repo vercel-labs/serena --dir "$work/dist" \
   --pattern 'macos-*' --pattern 'windows-*' --pattern 'linux-*'
 python3 -B scripts/deps/package.py "$work/inputs" "$work/dist" "$work/release"
-# Run the SwiftPM ABI audit inside a Swift 6.4 Linux environment with unzip.
+# Run the SwiftPM ABI audit inside a Swift 6.4.4 Linux environment with unzip.
 bash scripts/deps/audit.sh "$work/release"
 ```
 

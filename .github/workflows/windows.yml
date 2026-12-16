@@ -17,46 +17,13 @@ concurrency:
 
 jobs:
   windows:
-    name: Windows (Swift 6.4.3 + Bundled SE-0482 Deps)
+    name: Windows (Swift 6.4.4 + Bundled SE-0482 Deps)
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
 
-      - &developer
-        name: Visual Studio developer environment
-        uses: compnerd/gha-setup-vsdevenv@v7
-
-      - &toolchain
-        name: Install Swift 6.4.3
-        uses: compnerd/gha-setup-swift@v0.5.1
-        with:
-          swift-version: swift-6.4.3-release
-          swift-build: 6.4.3-RELEASE
-
-      - &verify
-        name: Ensure swift.exe on PATH and verify toolchain
-        shell: pwsh
-        run: |
-          if (-not (Get-Command swift -ErrorAction SilentlyContinue)) {
-            $candidates = @(
-              "$env:LOCALAPPDATA\Programs\Swift\Toolchains",
-              "C:\Program Files\Swift\Toolchains",
-              "C:\Library\Developer\Toolchains"
-            )
-            foreach ($root in $candidates) {
-              if (Test-Path $root) {
-                $exe = Get-ChildItem -Path $root -Filter swift.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-                if ($exe) {
-                  $dir = $exe.Directory.FullName
-                  Write-Output $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-                  $env:PATH = "$dir;$env:PATH"
-                  break
-                }
-              }
-            }
-          }
-          swift --version
+      - uses: ./.github/actions/setup-swift
 
       - name: Check native downloads and link conditions
         shell: bash
@@ -72,7 +39,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           $dispatch = @(where.exe dispatch.dll)[0]
           $digest = (Get-FileHash $dispatch -Algorithm SHA256).Hash
-          if ($digest -ne '4D530B5DE15C80696E3EA94C8358C669AB71090F26DA313695F9E6567E8CEDD9') {
+          if ($digest -ne 'F8B39FD71546ECCFCF2CB440940E5EF70B9E37A71B3E8CD73BDFCCAACD9A3B15') {
             throw "Unqualified Swift dispatch.dll $dispatch ($digest)"
           }
           $exports = dumpbin /exports $dispatch | Out-String
@@ -280,14 +247,12 @@ jobs:
           }
 
   windows-bench:
-    name: Windows Release Benchmark (Swift 6.4.3)
+    name: Windows Release Benchmark (Swift 6.4.4)
     runs-on: windows-latest
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v6
-      - *developer
-      - *toolchain
-      - *verify
+      - uses: ./.github/actions/setup-swift
 
       - name: Release benchmark (timings only)
         shell: pwsh
@@ -298,21 +263,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   windows-tests:
-    name: Windows Test Targets (Swift 6.4.3 Strict Compile)
+    name: Windows Test Targets (Swift 6.4.4 Strict Compile)
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
-      - *developer
-      - *toolchain
-      - *verify
+      - uses: ./.github/actions/setup-swift
 
-      # Swift 6.4.3 on Windows has a `swift-frontend.exe` hang specifically inside
-      # `SerenaRuntimeTests` (observed under both `swiftbuild` and native `llbuild`), which blocks
-      # monolithic `swift test` from completing on CI. Compile the selected Swift Testing
-      # targets via native `llbuild` to enforce Windows strict-memory-safety and warnings-as-errors
-      # parity across `Tests/`, while `windows` runs live Windows binaries (`serena-cli`,
-      # `serena-studio`, `serena-bench`, and `portable-win`).
+      # Compile selected targets separately to keep the Windows check bounded.
+      # The windows job exercises the live executables and packaged runtime.
       - name: Compile Windows Swift Testing targets
         shell: pwsh
         run: |

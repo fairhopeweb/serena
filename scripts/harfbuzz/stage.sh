@@ -73,7 +73,7 @@ cp "$scripts/"{build.sh,package.sh,Package.swift,expected.txt} .
 if $docker; then
   docker run --rm --pull never --network none --cpus=2 \
     --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$work:/proof" -w /proof \
-    swift:6.4 bash build.sh "$version"
+    swift:6.4.4 bash build.sh "$version"
 else
   bash build.sh "$version"
 fi

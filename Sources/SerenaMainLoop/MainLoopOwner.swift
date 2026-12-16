@@ -107,7 +107,7 @@
         guard status == 0 else {
           throw .modeUnavailable(
             platform: platformName, detail: "Cannot open the Swift main queue (code \(status))",
-            remedy: "Use the matching Swift 6.4.3 x64 dispatch.dll on the initial thread")
+            remedy: "Use the matching Swift 6.4.4 x64 dispatch.dll on the initial thread")
         }
         // The Dispatch callback refuses to recurse. A marker must run in this snapshot, or
         // someone is already draining the queue. Never publish an unusable session.

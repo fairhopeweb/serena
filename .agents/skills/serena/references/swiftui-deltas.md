@@ -1,6 +1,6 @@
 # SwiftUI-to-Serena Parity & Deltas
 
-Serena uses a SwiftUI-aligned declarative DSL, but its threading, modifier representation, state storage, font/image loading, and desktop daemon primitives are designed for portable Swift 6.4+ GPU rendering. Use this cheat sheet to avoid SwiftUI habits that do not match Serena.
+Serena uses a SwiftUI-aligned declarative DSL, but its threading, modifier representation, state storage, font/image loading, and desktop daemon primitives are designed for portable Swift 6.4.4+ GPU rendering. Use this cheat sheet to avoid SwiftUI habits that do not match Serena.
 
 ## 1. Concurrency: `@AppActor` Instead of `@MainActor`
 

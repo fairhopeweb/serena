@@ -1,12 +1,14 @@
 # Serena — Full Coding-Agent Reference
 
-Serena is a pre-1.0 desktop UI framework for Swift 6.4+. APIs and tooling can change between commits. The
+Serena is a pre-1.0 desktop UI framework for Swift 6.4.4+. APIs and tooling can change between commits. The
 [DocC catalog](https://github.com/vercel-labs/serena/blob/main/Sources/Serena/Serena.docc/Serena.md)
 is the authoritative reference for the product map and workflows. This guide collects common
 agent tasks and runnable examples.
 
 ## Start from a checkout
 
+The checkout and generated projects pin Swift 6.4.4. With Swiftly, run `swiftly install 6.4.4`
+and verify `swift --version` from the checkout root. Xcode 27.3 includes Swift 6.4.4.
 SwiftPM resolves source dependencies and verifies native libraries against the SHA-256
 checksums pinned in Serena's `Package.swift`. From the checkout root, choose an unused
 sibling directory `HelloSerena` and run:
@@ -27,7 +29,8 @@ and a semantic tree for a fresh counter. Run `swift run HelloSerena --window` to
   Native Wayland needs a Wayland-enabled SDL3 selected with `SERENA_SDL3_LIB`.
   Automatic CI uses Mesa Lavapipe. Linux arm64 has SDL3 and WebGPU binaries but no bundled
   AccessKit, so the default desktop dependency set is incomplete.
-- Windows x86_64 uses the Windows SDK, Visual Studio C++ tools, and WebGPU via D3D12 or Vulkan.
+- Windows x86_64 uses the Swift 6.4.4 x64 runtime, the Windows SDK, Visual Studio C++ tools,
+  and WebGPU via D3D12 or Vulkan.
   Manual CI covers the CLI, headless rendering, `portable-win`, benchmarks, and named-pipe
   handoff tests. It compiles selected test targets, not the full suite. Windows arm64 names don't imply
   bundled SDL3 or WebGPU support.
@@ -43,7 +46,7 @@ selects multi-platform archives. Configure the destination traits and Swift SDK 
 
 ## 1. Non-Negotiable Engineering Invariants
 
-1. **Swift 6.4+ strict safety:** Every target compiles with `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`. Isolate any C FFI or pointer code behind small leaf types marked `@safe`.
+1. **Swift 6.4.4+ strict safety:** Every target compiles with `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`. Isolate any C FFI or pointer code behind small leaf types marked `@safe`.
 2. **Portable app code:** Never import `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `ObjectiveC`, or bare unguarded `Foundation` in portable views or models. The framework isolates native integration in platform-specific leaf targets. Use Swift tasks in app code. Keep Dispatch inside audited infrastructure boundaries.
 3. **Guarded `FoundationEssentials`:** When foundation types are required, write:
    ```swift

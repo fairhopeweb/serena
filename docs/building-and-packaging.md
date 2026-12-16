@@ -261,7 +261,7 @@ Additional Windows formats include `--format msix` (stages `AppxManifest.xml`, s
   by `SDKROOT`. A missing SDK-matched runtime fails staging. If `SDKROOT` is unset, the packager
   searches `PATH` for an installed runtime under `%LOCALAPPDATA%\Programs\Swift` or
   `%ProgramFiles%\Swift`. Desktop apps using the main queue integration require the pinned
-  Swift 6.4.3 x64 runtime. The packager checks the staged `dispatch.dll` SHA-256 via
+  Swift 6.4.4 x64 runtime. The packager checks the staged `dispatch.dll` SHA-256 via
   `certutil.exe`.
 - **COFF import checks** run during staging for every Windows bundle format. Install
   `llvm-readobj` or `dumpbin`. The packager checks each PE image's architecture and follows

@@ -114,7 +114,7 @@ struct Docs {
 func resolveDocC() throws -> String {
   var tools = ["docc"]
   #if os(macOS)
-    for app in ["Xcode", "Xcode_27.2"] {
+    for app in ["Xcode_27.3", "Xcode", "Xcode_27.2"] {
       let developer = "/Applications/\(app).app/Contents/Developer"
       tools.append("\(developer)/Toolchains/XcodeDefault.xctoolchain/usr/bin/docc")
     }

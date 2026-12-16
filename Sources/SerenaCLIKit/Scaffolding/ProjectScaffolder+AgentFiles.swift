@@ -94,6 +94,7 @@ extension ProjectScaffolder {
   }
 
   internal static func renderAgentsGuide(_ options: InitOptions) -> String {
+    let swiftVersion = SerenaCLIInfo.minimumSwiftVersion
     let inspection =
       options.slim
       ? "2. Run `swift run` to check the desktop window. Live inspection requires `ToolingApp`."
@@ -122,7 +123,7 @@ extension ProjectScaffolder {
 
       ## Serena Invariants
 
-      - Swift 6.4+ with `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`.
+      - Swift \(swiftVersion)+ with `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`.
       - Keep Apple UI frameworks out of portable code. Use `FoundationEssentials` where
         available and guard the `Foundation` fallback.
       - Use structured concurrency for app tasks. Keep Dispatch queues out of views and models.
@@ -261,6 +262,7 @@ extension ProjectScaffolder {
   }
 
   internal static func renderReadme(_ options: InitOptions) -> String {
+    let swiftVersion = SerenaCLIInfo.minimumSwiftVersion
     let inspection =
       options.slim
       ? "Live inspection requires `ToolingApp` from `SerenaAppTooling`."
@@ -279,7 +281,7 @@ extension ProjectScaffolder {
     return """
       # \(options.name)
 
-      A Serena desktop app (`\(options.template.rawValue)`) in Swift 6.4+.
+      A Serena desktop app (`\(options.template.rawValue)`) in Swift \(swiftVersion)+.
 
       \(Self.describeAppMode(slim: options.slim))
 

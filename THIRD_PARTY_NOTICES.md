@@ -80,7 +80,7 @@ for the macro plugin need not be part of an app's runtime.
 | `swift-subprocess` | [Apache-2.0](LICENSE) in the package's root `LICENSE` | In 1.0.2, source file headers also cite the [Runtime Library Exception](docs/licenses/SWIFT-LICENSE.txt), which the root `LICENSE` doesn't include. |
 | `swift-argument-parser`, `swift-async-algorithms`, `swift-atomics`, `swift-collections`, `swift-syntax`, `swift-system` | [Apache-2.0 with Runtime Library Exception](docs/licenses/SWIFT-LICENSE.txt) | |
 
-For Swift 6.4.3, see the [Swift license and Runtime Library Exception](docs/licenses/SWIFT-LICENSE.txt)
+For Swift 6.4.4, see the [Swift license and Runtime Library Exception](docs/licenses/SWIFT-LICENSE.txt)
 for the Swift runtime, Swift Foundation, and Swift Corelibs Dispatch (including BlocksRuntime).
 See also the [Swift Foundation notices](docs/licenses/SWIFT-FOUNDATION-NOTICE.txt). Check the
 licenses and notices in the toolchain you use for any runtime code you package, whether

@@ -1,6 +1,6 @@
 # ``Serena``
 
-Build GPU-rendered desktop apps for macOS, Linux, and Windows with Swift 6.4 or later.
+Build GPU-rendered desktop apps for macOS, Linux, and Windows with Swift 6.4.4 or later.
 
 ## Overview
 

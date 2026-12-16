@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-Serena is a pre-1.0 desktop framework for Swift 6.4 or later. APIs can change between
+Serena is a pre-1.0 desktop framework for Swift 6.4.4 or later. APIs can change between
 revisions. See [Getting started](Sources/Serena/Serena.docc/GettingStarted.md) for platform
 requirements and instructions for running an app from a checkout.
 

@@ -18,6 +18,8 @@ on:
       - "scripts/build-docs.sh"
       - "Tools/Docs/**"
       - ".github/workflows/docs.yml"
+      - ".github/actions/setup-swift/action.yml"
+      - ".swift-version"
   pull_request:
     paths:
       - "Package.swift"
@@ -34,6 +36,8 @@ on:
       - "scripts/build-docs.sh"
       - "Tools/Docs/**"
       - ".github/workflows/docs.yml"
+      - ".github/actions/setup-swift/action.yml"
+      - ".swift-version"
   workflow_dispatch:
 
 permissions:
@@ -48,20 +52,18 @@ env:
 
 jobs:
   build-and-verify:
-    name: Build and verify the homepage and DocC (Swift 6.4)
+    name: Build and verify the homepage and DocC (Swift 6.4.4)
     outputs:
       archive_sha256: ${{ steps.archive.outputs.sha256 }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container:
-      image: swift:6.4
+      image: swift:6.4.4
     steps:
       - uses: actions/checkout@v6
 
-      - name: Verify toolchain
-        run: |
-          swift --version
-          command -v docc
+      - uses: ./.github/actions/setup-swift
+      - run: command -v docc
 
       - name: Run pure-Swift documentation & link verification tests
         run: |

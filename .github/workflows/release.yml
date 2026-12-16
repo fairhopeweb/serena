@@ -72,13 +72,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Select Xcode 27 toolchain
-        run: |
-          set -euo pipefail
-          if [ -d "/Applications/Xcode_27.2.app/Contents/Developer" ]; then
-            sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
-          fi
-          swift --version
+      - uses: ./.github/actions/setup-swift
 
       - name: Build release serena-cli (arm64)
         env:
@@ -120,12 +114,11 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     container:
-      image: swift:6.4
+      image: swift:6.4.4
     steps:
       - uses: actions/checkout@v6
 
-      - name: Verify Swift toolchain
-        run: swift --version
+      - uses: ./.github/actions/setup-swift
 
       - name: Build release serena-cli (${{ matrix.arch }})
         shell: bash
@@ -162,37 +155,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Visual Studio developer environment
-        uses: compnerd/gha-setup-vsdevenv@v7
-
-      - name: Install Swift 6.4.3
-        uses: compnerd/gha-setup-swift@v0.5.1
-        with:
-          swift-version: swift-6.4.3-release
-          swift-build: 6.4.3-RELEASE
-
-      - name: Ensure swift.exe on PATH and verify toolchain
-        shell: pwsh
-        run: |
-          if (-not (Get-Command swift -ErrorAction SilentlyContinue)) {
-            $candidates = @(
-              "$env:LOCALAPPDATA\Programs\Swift\Toolchains",
-              "C:\Program Files\Swift\Toolchains",
-              "C:\Library\Developer\Toolchains"
-            )
-            foreach ($root in $candidates) {
-              if (Test-Path $root) {
-                $exe = Get-ChildItem -Path $root -Filter swift.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-                if ($exe) {
-                  $dir = $exe.Directory.FullName
-                  Write-Output $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-                  $env:PATH = "$dir;$env:PATH"
-                  break
-                }
-              }
-            }
-          }
-          swift --version
+      - uses: ./.github/actions/setup-swift
 
       - name: Build release serena-cli (windows-x86_64)
         env:

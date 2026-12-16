@@ -281,6 +281,7 @@ extension ScaffolderAndAgentAssetsTests {
     try Self.verifyPackageAndAppSources(in: dir, name: name, template: template, slim: slim)
     for file in ["AGENTS.md", "README.md"] {
       let guide = try POSIXFileIO.readUTF8(at: PackageFileSystem.joinPath(dir, file))
+      #expect(guide.contains("Swift 6.4.4+"))
       for marker in ["swift test", "serena package", "SerenaTesting", "SerenaRender"] {
         #expect(guide.contains(marker))
       }
@@ -331,7 +332,7 @@ extension ScaffolderAndAgentAssetsTests {
     slim: Bool
   ) throws {
     let pkgSwift = try POSIXFileIO.readUTF8(at: PackageFileSystem.joinPath(dir, "Package.swift"))
-    #expect(pkgSwift.contains("// swift-tools-version: 6.4"))
+    #expect(pkgSwift.hasPrefix("// swift-tools-version: 6.4\n"))
     #expect(pkgSwift.contains(".strictMemorySafety()"))
     #expect(pkgSwift.contains(".treatAllWarnings(as: .error)"))
     #expect(pkgSwift.contains("branch: \"main\""))

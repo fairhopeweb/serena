@@ -9,11 +9,16 @@ struct DoctorTests {
   @Test("The Swift minimum is compared numerically, including Apple, Linux and future versions")
   func toolchains() {
     for (version, expected) in [
-      ("Apple Swift version 6.4 (swiftlang)", true),
-      ("Swift version 6.4.1 (swift-6.4.1-RELEASE)", true),
+      ("Apple Swift version 6.4 (swiftlang)", false),
+      ("Apple Swift version 6.4.3 (swiftlang)", false),
+      ("Apple Swift version 6.4.4 (swiftlang)", true),
+      ("Swift version 6.4.4 (swift-6.4.4-RELEASE)", true),
+      ("Swift version 6.4.10", true),
+      ("Swift version 6.5", true),
       ("Swift version 6.10.0", true),
       ("Swift version 7.0", true),
       ("Swift version 6.3.99", false),
+      ("Swift version 6.4..4", false),
       ("Swift version 5.10", false),
       ("Swift version ?", false),
     ] {
@@ -21,7 +26,7 @@ struct DoctorTests {
         #"{"compilerVersion":"\#(version)","target":{"triple":"x86_64-unknown-linux-gnu"}}"#
       )
       #expect((result.status == .pass) == expected)
-      if !expected { #expect(result.remedy?.contains("Swift 6.4+") == true) }
+      if !expected { #expect(result.remedy?.contains("Swift 6.4.4+") == true) }
     }
     #expect(Doctor.toolchainCheck(nil).status == .error)
     #expect(Doctor.toolchainCheck("not a target").status == .error)

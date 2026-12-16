@@ -274,7 +274,7 @@ package struct ScaffoldResult: Sendable, Equatable {
   }
 }
 
-/// Generates clean Swift 6.4+ agent-ready Serena starter projects with manifest, tests, and MCP
+/// Generates Serena starter projects with a pinned Swift toolchain, manifest, tests, and MCP
 /// configuration.
 package struct ProjectScaffolder: Sendable {
   package static let defaultSerenaRepositoryURL: String =
@@ -304,7 +304,7 @@ package struct ProjectScaffolder: Sendable {
 
     let files: [(relativePath: String, content: String)] = [
       ("Package.swift", Self.renderPackageManifest(options)),
-      (".swift-version", "6.4\n"),
+      (".swift-version", "\(SerenaCLIInfo.minimumSwiftVersion)\n"),
       (".swift-format", Self.renderSwiftFormat()),
       (".gitignore", Self.renderGitIgnore()),
       ("serena.json", Self.renderAppManifest(options)),

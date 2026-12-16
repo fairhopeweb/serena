@@ -121,7 +121,8 @@ package enum Doctor {
   }
 
   static func toolchainCheck(_ output: String?) -> DoctorCheck {
-    let fix = "Install Swift 6.4+ on PATH and verify swift --version in the package directory."
+    let requirement = "Swift \(SerenaCLIInfo.minimumSwiftVersion)+"
+    let fix = "Install \(requirement) on PATH and verify swift --version in the package directory."
     guard let output, let info = try? JSONValue.parse(output),
       let compiler = info["compilerVersion"]?.stringValue,
       let triple = info["target"]?["triple"]?.stringValue,
@@ -132,11 +133,13 @@ package enum Doctor {
     }
     let parts = version.prefix { $0.isNumber || $0 == "." }
       .split(separator: ".", omittingEmptySubsequences: false)
+    let components = parts.compactMap { Int($0) }
     let description = "Swift \(version) (\(triple))"
-    guard parts.count >= 2, let major = Int(parts[0]), let minor = Int(parts[1]),
-      major > 6 || (major == 6 && minor >= 4)
+    guard components.count >= 2, components.count == parts.count,
+      !components.lexicographicallyPrecedes(SerenaCLIInfo.minimumSwift)
     else {
-      return .init("toolchain", .error, "\(description); Swift 6.4+ required.", remedy: fix)
+      return .init(
+        "toolchain", .error, "Found \(description). Serena requires \(requirement).", remedy: fix)
     }
     return .init("toolchain", .pass, description)
   }

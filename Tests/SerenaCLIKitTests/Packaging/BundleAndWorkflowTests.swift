@@ -128,7 +128,7 @@ struct BundleAndWorkflowTests {
     let parsedVersion = try TestVersionRootCLI.parseAsRoot(["--log-level", "debug", "version"])
     let versionSub = try #require(parsedVersion as? TestVersionSub)
     #expect(versionSub.global.logLevel == .debug)
-    #expect(SerenaCLIInfo.version == "serena \(SerenaCLIInfo.semanticVersion) (Swift 6.4+)")
+    #expect(SerenaCLIInfo.version == "serena \(SerenaCLIInfo.semanticVersion) (Swift 6.4.4+)")
   }
 
   @Test(

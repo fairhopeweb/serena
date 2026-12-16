@@ -1,6 +1,6 @@
 # Coming from SwiftUI
 
-Map SwiftUI habits to Serena's Swift 6.4+ runtime, threading model, modifier barriers, reactive state wrappers, and desktop scene types.
+Map SwiftUI habits to Serena's Swift 6.4.4+ runtime, threading model, modifier barriers, reactive state wrappers, and desktop scene types.
 
 ## Concurrency and actor isolation
 

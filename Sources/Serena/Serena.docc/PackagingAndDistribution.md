@@ -278,7 +278,7 @@ Release packaging strips local symbols by default (`--strip`) and verifies outpu
   stages the executable's recursive imports from the matching installed Swift runtime.
   Full Foundation and ICU imports are rejected. The Swift overlay and concurrency runtime
   may import `dispatch.dll`. Direct executable imports require a matching overlay import.
-  The desktop main queue uses Swift 6.4.3 x64 and requires the pinned SHA-256 digest of
+  The desktop main queue uses Swift 6.4.4 x64 and requires the pinned SHA-256 digest of
   `dispatch.dll`, checked with `certutil.exe`. Verification checks the executable after
   signing and compares each staged DLL with the exact installed file.
 

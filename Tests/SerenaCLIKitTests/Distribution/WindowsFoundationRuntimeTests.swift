@@ -23,7 +23,7 @@ extension WindowsSwiftRuntimeTests {
   func rejectsDirectFoundationImports(_ dependency: String) async throws {
     let temp = try PackagingTestSupport.makeTempDir(prefix: "windows-no-foundation")
     defer { PackagingTestSupport.removeTree(temp) }
-    let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.3/usr/bin")
+    let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.4/usr/bin")
     try makeRuntime(runtime, files: ["swiftCore.dll", dependency])
     let env = ["PATH": runtime, "LOCALAPPDATA": temp]
     let environment: (String) -> String? = { env[$0] }
@@ -44,7 +44,7 @@ extension WindowsSwiftRuntimeTests {
     defer { PackagingTestSupport.removeTree(temp) }
     let root = PackageFileSystem.joinPath(temp, "Programs/Swift")
     let sdk = PackageFileSystem.joinPath(
-      root, "Platforms/6.4.3/Windows.platform/Developer/SDKs/Windows.sdk")
+      root, "Platforms/6.4.4/Windows.platform/Developer/SDKs/Windows.sdk")
     let other = PackageFileSystem.joinPath(root, "Runtimes/6.4.2/usr/bin")
     try makeRuntime(other, files: ["swiftCore.dll", "swiftDispatch.dll", "dispatch.dll"])
     let env = ["PATH": other, "LOCALAPPDATA": temp, "SDKROOT": sdk]
@@ -81,11 +81,12 @@ extension WindowsSwiftRuntimeTests {
   }
 
   @Test func validatesWindowsMainLoopDispatchDigest() {
-    let digest = "4D530B5DE15C80696E3EA94C8358C669AB71090F26DA313695F9E6567E8CEDD9"
+    let digest = "F8B39FD71546ECCFCF2CB440940E5EF70B9E37A71B3E8CD73BDFCCAACD9A3B15"
     #expect(WindowsPackager.matchesMainLoopDispatchDigest("SHA256\r\n\(digest)\r\nOK"))
     #expect(!WindowsPackager.matchesMainLoopDispatchDigest("SHA256 \(digest)"))
     #expect(!WindowsPackager.matchesMainLoopDispatchDigest(String(digest.dropFirst())))
-    #expect(!WindowsPackager.matchesMainLoopDispatchDigest(digest.replacing("4D", with: "0D")))
+    let changed = String(digest.dropLast()) + (digest.last == "0" ? "1" : "0")
+    #expect(!WindowsPackager.matchesMainLoopDispatchDigest(changed))
   }
 
   @Test func validatesImageArchitectureAndDetectsDynamicImports() throws {
@@ -145,7 +146,7 @@ extension WindowsSwiftRuntimeTests {
   @Test func rejectsPureReportExecutableMismatchAndTamperedCoreDLL() async throws {
     let temp = try PackagingTestSupport.makeTempDir(prefix: "windows-pure-verify")
     defer { PackagingTestSupport.removeTree(temp) }
-    let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.3/usr/bin")
+    let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.4/usr/bin")
     let stage = PackageFileSystem.joinPath(temp, "stage")
     try PackageFileSystem.createDirectory(at: stage)
     try makeRuntime(runtime, files: ["swiftCore.dll"])
@@ -189,7 +190,7 @@ extension WindowsSwiftRuntimeTests {
   @Test func rejectsPostStagingImportDrift() async throws {
     let temp = try PackagingTestSupport.makeTempDir(prefix: "windows-drift")
     defer { PackagingTestSupport.removeTree(temp) }
-    let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.3/usr/bin")
+    let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.4/usr/bin")
     let stage = PackageFileSystem.joinPath(temp, "stage")
     try PackageFileSystem.createDirectory(at: stage)
     try makeRuntime(

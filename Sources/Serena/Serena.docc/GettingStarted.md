@@ -4,17 +4,19 @@ Create a desktop app from a local Serena checkout, test it, and capture its firs
 
 ## Requirements and platform support
 
-Use Swift Package Manager with Swift 6.4 or later. Check `swift --version` and make sure
-SwiftPM can fetch the package dependencies and native binary artifacts from
+Use Swift Package Manager with Swift 6.4.4 or later. With Swiftly, run `swiftly install 6.4.4`
+and check `swift --version` from the repository root. Xcode 27.3 includes Swift 6.4.4.
+
+SwiftPM needs access to the package dependencies and native binary artifacts from
 [Serena releases](https://github.com/vercel-labs/serena/releases). Serena is pre-1.0.
 Build the CLI and app from the same checkout to keep their APIs in sync.
 
 | Desktop target | Requirements and defaults | Verification |
 | --- | --- | --- |
-| macOS 27.0+ | macOS 27 SDK and Metal | Automatic builds and tests with Xcode 27, including WebGPU parity tests |
+| macOS 27.0+ | macOS 27 SDK and Metal | Automatic builds and tests with Swift 6.4.4 on Xcode 27, including WebGPU parity tests |
 | Linux x86_64 (glibc) | WebGPU via Vulkan (`libvulkan.so.1`), X11 or XWayland with bundled SDL3 | Automatic builds and tests with Mesa Lavapipe |
 | Linux arm64 (`aarch64`) | SDL3 and WebGPU binaries, but no bundled AccessKit | The default desktop dependency set is incomplete |
-| Windows x86_64 | Visual Studio C++ tools, Windows SDK, WebGPU via D3D12 or Vulkan | Manual CLI, rendering, portable bundle, benchmark, and named-pipe handoff checks. CI compiles selected test targets, not the full suite |
+| Windows x86_64 | Swift 6.4.4 x64 runtime, Visual Studio C++ tools, Windows SDK, WebGPU via D3D12 or Vulkan | Manual CLI, rendering, portable bundle, benchmark, and named-pipe handoff checks. CI compiles selected test targets, not the full suite |
 | Windows arm64 | No bundled SDL3 or WebGPU | Packaging recognizes arm64, but CI doesn't build or run desktop apps for it |
 
 Native Wayland requires a Wayland-enabled SDL3. Set `SERENA_SDL3_LIB` to the shared library's
@@ -105,7 +107,7 @@ Each generated project includes:
 - `tokens.json` live theme token overrides for `serena dev`.
 - `.mcp.json` for Model Context Protocol clients. It expects `serena` on `PATH`.
 - `AGENTS.md` project invariants and verification checklist for coding agents.
-- `.swift-format` and `.swift-version` (`6.4`).
+- `.swift-format` and `.swift-version` (`6.4.4`).
 - `Tests/<Name>Tests/` with a ready-to-run `Swift Testing` suite using ``/SerenaTesting/HeadlessSession`` and `SerenaRender.PixelDiff`.
 
 ## Configure Package.swift manually

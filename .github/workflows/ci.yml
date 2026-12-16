@@ -23,11 +23,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     container:
-      image: swift:6.4
+      image: swift:6.4.4
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+      - uses: ./.github/actions/setup-swift
       - name: Check the public source tree
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
@@ -62,26 +63,25 @@ jobs:
           swift run --skip-build --package-path Tools/Structure check-structure "${args[@]}"
 
   starters:
-    name: Generated starter consumers (Linux Swift 6.4)
+    name: Generated starter consumers (Linux Swift 6.4.4)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container:
-      image: swift:6.4
+      image: swift:6.4.4
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-swift
       - run: bash scripts/check-starters.sh
 
   linux:
-    name: Linux (Swift 6.4 + Bundled SE-0482 Deps + Lavapipe Vulkan)
+    name: Linux (Swift 6.4.4 + Bundled SE-0482 Deps + Lavapipe Vulkan)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     container:
-      image: swift:6.4
+      image: swift:6.4.4
     steps:
       - uses: actions/checkout@v6
-
-      - name: Verify toolchain
-        run: swift --version
+      - uses: ./.github/actions/setup-swift
 
       - name: Lint (swift format)
         run: |
@@ -138,13 +138,14 @@ jobs:
           /tmp/serena-unpacked/*/AppRun --help
 
   linux-examples:
-    name: Desktop examples and Hub workspace (Linux Swift 6.4)
+    name: Desktop examples and Hub workspace (Linux Swift 6.4.4)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     container:
-      image: swift:6.4
+      image: swift:6.4.4
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-swift
 
       - name: Build and test the desktop examples as external consumers
         run: |
@@ -162,9 +163,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     container:
-      image: swift:6.4
+      image: swift:6.4.4
     steps:
       - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup-swift
 
       - name: Verify the headless build without native downloads
         env:
@@ -243,20 +245,12 @@ jobs:
           rm -rf /tmp/serena-macros-test
 
   macos:
-    name: macOS (Xcode 27 / Swift 6.4 + SerenaMetal + BundledWGPU)
+    name: macOS (Xcode 27 / Swift 6.4.4 + SerenaMetal + BundledWGPU)
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
-
-      - &xcode
-        name: Select Xcode 27 toolchain
-        run: |
-          if [ -d "/Applications/Xcode_27.2.app/Contents/Developer" ]; then
-            sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
-          fi
-          swift --version
-          sw_vers
+      - uses: ./.github/actions/setup-swift
 
       - name: Check native downloads and link conditions
         run: bash scripts/check-native-manifest.sh
@@ -303,7 +297,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
-      - *xcode
+      - uses: ./.github/actions/setup-swift
 
       - name: Release benchmark & 0-alloc steady-frame gate (cumulative + net)
         run: |

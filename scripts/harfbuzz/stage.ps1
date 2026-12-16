@@ -1,4 +1,4 @@
-# Run from an x64 Visual Studio developer shell with Swift 6.4 and Git for Windows on PATH.
+# Run from an x64 Visual Studio developer shell with Swift 6.4.4 and Git for Windows on PATH.
 param(
   [Parameter(Mandatory)][string]$Cache,
   [Parameter(Mandatory)][string]$Output,

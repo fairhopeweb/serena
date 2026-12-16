@@ -8,7 +8,7 @@ Serena uses a strict **Orchestrator -> Implementer -> Independent Reviewer** mod
 - Plans phases, target boundaries, public contracts, and research specs (`PLAN.md`, `ARCHITECTURE.md`, `research/`).
 - Owns shared wiring files (`Package.swift`, `Sources/Serena/Serena.swift`, `.github/workflows/ci.yml`) so parallel subagents never collide.
 - Delegates all substantive feature implementation and independent code review to subagents rather than implementing large subsystems directly on main.
-- Performs final cross-module integration verification (full-package lint, build, and test; end-to-end sample app / hardware smoke runs), commits and pushes at logical milestones, and confirms green **Linux `swift:6.4` CI** before marking a phase complete.
+- Performs final cross-module integration verification (full-package lint, build, and test; end-to-end sample app / hardware smoke runs), commits and pushes at logical milestones, and confirms green **Linux `swift:6.4.4` CI** before marking a phase complete.
 
 ### 2. Subagent Implementers
 - Assigned strictly isolated, non-overlapping directory scopes (typically `Sources/<Module>/` and `Tests/<Module>Tests/`).
@@ -24,7 +24,7 @@ Serena uses a strict **Orchestrator -> Implementer -> Independent Reviewer** mod
 ### 4. Fix, Verify, Close, & Ship Loop
 - Feed all reviewer **Blockers** back to the owning implementer (requiring regression tests for every blocker).
 - Close finished implementers and reviewers cleanly once their scope is verified.
-- Clean up `/tmp/serena-build-*`, run full-package lint, build, and test, commit and push at the phase boundary, and watch GitHub Actions Linux `swift:6.4` CI to green.
+- Clean up `/tmp/serena-build-*`, run full-package lint, build, and test, commit and push at the phase boundary, and watch GitHub Actions Linux `swift:6.4.4` CI to green.
 
 ---
 
@@ -43,7 +43,8 @@ Serena is pre-1.0 and has no compatibility obligations. Prefer clean architectur
 
 ## Toolchain & Verification
 
-- Toolchain: **Swift 6.4+** pinned via `.swift-version` (`6.4`) and managed by `swiftly`.
+- `.swift-version` pins **Swift 6.4.4**. Run `swiftly install 6.4.4` and verify the selected
+  toolchain with `swift --version` from the repository root.
 - SwiftPM fetches checksum-pinned native libraries from this repository's releases.
   The default macOS build uses Metal. To test macOS WebGPU parity, run
   `SERENA_BUNDLED_WGPU=1 swift test --traits SerenaMetal,BundledWGPU,BundledSDL3,BundledAccessKit`.
@@ -62,7 +63,7 @@ Serena is pre-1.0 and has no compatibility obligations. Prefer clean architectur
   - `swift run -c release serena-bench --samples 3 --check-alloc` checks steady frames.
 - Linting uses only the toolchain's built-in `swift format` with the repo `.swift-format` config. Do not add SwiftLint or other third-party linters.
 - Use **Swift Testing** (`import Testing`, `@Suite`, `@Test`, `#expect`) exclusively — do not add `XCTest` targets or `XCTest`-dependent test helpers.
-- **CI matrix**: Automatic CI (`.github/workflows/ci.yml`) runs **Linux (`swift:6.4`)** and **macOS (`Xcode 27`)** on `push`/`pull_request`. **Windows CI** is disabled on automatic runs to save CI latency and runner cost; run it on demand via `.github/workflows/windows.yml` (`gh workflow run windows.yml`) before releases or after Windows-specific changes.
+- **CI matrix**: Automatic CI (`.github/workflows/ci.yml`) runs **Linux (`swift:6.4.4`)** and **macOS (Xcode 27 with Swift 6.4.4)** on `push`/`pull_request`. **Windows CI** is disabled on automatic runs to save CI latency and runner cost; run it on demand via `.github/workflows/windows.yml` (`gh workflow run windows.yml`) before releases or after Windows-specific changes.
 
 ## Architectural Invariants
 
@@ -71,7 +72,7 @@ Serena is pre-1.0 and has no compatibility obligations. Prefer clean architectur
    `#if canImport(FoundationEssentials)` with `Foundation` only in the fallback branch, except in
    the Linux guard in `SerenaMainLoop/MainLoopOwner.swift`, where a private Foundation import
    drives `RunLoop.main`. Keep signal handling in `CSerenaMainLoopSignals` and Win32 queue access
-   in `CSerenaWindowsMainLoop`. The latter uses the pinned Swift 6.4.3 x64 Dispatch event and
+   in `CSerenaWindowsMainLoop`. The latter uses the pinned Swift 6.4.4 x64 Dispatch event and
    callback. Requalify its ABI, DLL digest, packaging and live message probe together before
    changing the supported Windows runtime. Restrict
    `FoundationInternationalization` to opt-in `SerenaI18n`. Keep Dispatch out of app and view code.

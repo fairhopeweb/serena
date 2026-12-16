@@ -11,18 +11,21 @@ and GPU submission on a dedicated render thread. APIs and tooling can change bet
 
 ## Requirements and platform support
 
-Use Swift 6.4 or later with Swift Package Manager. Check `swift --version` and make sure
-SwiftPM can fetch package dependencies and the [prebuilt native libraries](https://github.com/vercel-labs/serena/releases/tag/deps-2026.12.3)
+Use Swift 6.4.4 or later with Swift Package Manager. The checkout pins Swift 6.4.4.
+With Swiftly, run `swiftly install 6.4.4`, then check `swift --version` from the repository
+root. Xcode 27.3 includes Swift 6.4.4.
+
+Make sure SwiftPM can fetch package dependencies and the [prebuilt native libraries](https://github.com/vercel-labs/serena/releases/tag/deps-2026.12.3)
 on the first build. The default build fetches SDL3 and AccessKit on macOS and adds
 `wgpu-native` on Linux and Windows. See the [packaging guide](Sources/Serena/Serena.docc/PackagingAndDistribution.md)
 for macOS WebGPU tests, cross-compilation and headless builds without native downloads.
 
 | Desktop target | Default renderer and window requirements | CI coverage and limits |
 | --- | --- | --- |
-| macOS 27.0+ | Metal, macOS 27 SDK | Automatic builds and tests with Xcode 27, including Metal and WebGPU tests |
+| macOS 27.0+ | Metal, macOS 27 SDK | Automatic builds and tests with Swift 6.4.4 on Xcode 27, including Metal and WebGPU tests |
 | Linux x86_64 (glibc) | WebGPU via Vulkan, X11 or XWayland with bundled SDL3 | Automatic builds and tests using Mesa Lavapipe for Vulkan |
 | Linux arm64 (`aarch64`) | WebGPU and SDL3 binaries available | No bundled AccessKit for Linux arm64, so the default desktop dependency set is incomplete |
-| Windows x86_64 | WebGPU via D3D12 or Vulkan, Visual Studio C++ tools, and Windows SDK | Manual CI covers smoke checks, named-pipe handoff tests, and compilation of selected test targets |
+| Windows x86_64 | Swift 6.4.4 x64 runtime, WebGPU via D3D12 or Vulkan, Visual Studio C++ tools, and Windows SDK | Manual CI covers smoke checks, named-pipe handoff tests, and compilation of selected test targets |
 | Windows arm64 | No bundled SDL3 or WebGPU for this target | Packaging recognizes arm64, but CI doesn't build or run desktop apps for it |
 
 [Windows CI](.github/workflows/windows.yml) runs the CLI, captures a headless Studio scene,
