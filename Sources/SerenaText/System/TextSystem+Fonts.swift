@@ -1,5 +1,20 @@
 private import SerenaCore
 
+/// Only explicit registration may override a face that already covers a glyph.
+/// Discovery extends the tail in lookup order to keep measured advances stable.
+struct FallbackFonts: Sendable {
+  var preferred: [SFNTFontFace] = []
+  var registered: [SFNTFontFace] = []
+  var discovered: [SFNTFontFace] = []
+
+  @discardableResult
+  mutating func discover(_ face: SFNTFontFace) -> Bool {
+    guard !discovered.contains(where: { $0.faceID == face.faceID }) else { return false }
+    discovered.append(face)
+    return true
+  }
+}
+
 /// Font resolution, family-alias matching, and per-run fallback construction for `TextSystem`.
 extension TextSystem {
   internal mutating func cacheTransientFaceIfNeeded(_ face: SFNTFontFace) {
@@ -149,9 +164,7 @@ extension TextSystem {
   static func fallbackChain(
     weight: FontWeight,
     primary: SFNTFontFace,
-    fallbackFonts: [SFNTFontFace],
-    fonts: [SFNTFontFace],
-    userFontStartIndex: Int
+    fallbackFonts: FallbackFonts
   ) -> [SFNTFontFace] {
     var chain: [SFNTFontFace] = []
     var seen: Set<UInt64> = [primary.faceID]
@@ -161,13 +174,11 @@ extension TextSystem {
       }
     }
 
-    for fb in fallbackFonts {
-      appendUnique(fb)
+    for face in fallbackFonts.preferred {
+      appendUnique(face)
     }
-    if userFontStartIndex < fonts.count {
-      for idx in stride(from: fonts.count - 1, through: userFontStartIndex, by: -1) {
-        appendUnique(fonts[idx])
-      }
+    for face in fallbackFonts.registered.reversed() {
+      appendUnique(face)
     }
     let wantBold = weight >= .semiBold
     let complementaryMono = !primary.metrics.isMonospace
@@ -180,6 +191,9 @@ extension TextSystem {
     }
     for bundled in BundledFonts.allFaces {
       appendUnique(bundled)
+    }
+    for face in fallbackFonts.discovered {
+      appendUnique(face)
     }
     return chain
   }

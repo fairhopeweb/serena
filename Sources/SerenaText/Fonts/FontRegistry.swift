@@ -95,6 +95,9 @@ extension TextSystem {
       let original = Self.normalizedFamily(face.familyName)
       if original != registration.family { applicationFonts[original, default: []].append(face) }
       if registeredFaceIDs.insert(face.faceID).inserted { fonts.append(face) }
+      if !fallbackFonts.registered.contains(where: { $0.faceID == face.faceID }) {
+        fallbackFonts.registered.append(face)
+      }
       facesByID[face.faceID] = face
       hasVariableFonts = hasVariableFonts || !face.variationAxes.isEmpty
     }

@@ -265,7 +265,7 @@ extension TextSystem {
     _ face: SFNTFontFace,
     forNormalizedFamily normalized: String
   ) -> Bool {
-    var changed = false
+    var changed = fallbackFonts.discover(face)
     if facesByID[face.faceID] == nil || !fonts.contains(where: { $0.faceID == face.faceID }) {
       fonts.append(face)
       changed = true
@@ -293,11 +293,7 @@ extension TextSystem {
 
   @discardableResult
   internal mutating func registerResolvedFallbackFace(_ face: SFNTFontFace) -> Bool {
-    var changed = false
-    if !fallbackFonts.contains(where: { $0.faceID == face.faceID }) {
-      fallbackFonts.append(face)
-      changed = true
-    }
+    var changed = fallbackFonts.discover(face)
     if facesByID[face.faceID] == nil {
       changed = true
     }

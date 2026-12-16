@@ -205,7 +205,7 @@ package struct TextSystem: ~Copyable, Sendable {
   internal var fonts: [SFNTFontFace]
   internal let userFontStartIndex: Int
   internal var hasVariableFonts = false
-  internal var fallbackFonts: [SFNTFontFace] = []
+  var fallbackFonts = FallbackFonts()
   internal var facesByID: [UInt64: SFNTFontFace] = [:]
   internal var registeredFaceIDs: Set<UInt64> = []
   internal var resolvedFamilyAliases: [String: [UInt64]] = [:]
@@ -286,6 +286,7 @@ package struct TextSystem: ~Copyable, Sendable {
   /// subsequent queries resolve the new face cleanly.
   package mutating func registerFont(_ face: SFNTFontFace) {
     fonts.append(face)
+    fallbackFonts.registered.append(face)
     facesByID[face.faceID] = face
     registeredFaceIDs.insert(face.faceID)
     if !face.variationAxes.isEmpty {
@@ -303,7 +304,7 @@ package struct TextSystem: ~Copyable, Sendable {
   /// Registers a high-priority fallback font face consulted per cluster whenever the primary face
   /// returns `.notdef` (glyph ID `0`) for a non-whitespace scalar.
   package mutating func registerFallbackFont(_ face: SFNTFontFace) {
-    fallbackFonts.append(face)
+    fallbackFonts.preferred.append(face)
     facesByID[face.faceID] = face
     registeredFaceIDs.insert(face.faceID)
     if !face.variationAxes.isEmpty {
@@ -457,9 +458,7 @@ extension TextSystem {
     }
 
     stats.shapeMisses += 1
-    let snapshotFonts = fonts
-    let snapshotFallbacks = fallbackFonts
-    let userStart = userFontStartIndex
+    var snapshotFallbacks = fallbackFonts
     let fallbackCtx = MissingScalarContext(
       policy: fontResolutionPolicy,
       catalog: systemFontCatalog,
@@ -486,20 +485,26 @@ extension TextSystem {
         {
           return face
         }
+        // A span can resolve a new family. Preserve script discoveries from earlier
+        // runs ahead of it, and expose both to the rest of this paragraph.
+        for pending in outcome.discoveredFallbacks {
+          registerResolvedFallbackFace(pending)
+        }
+        outcome.discoveredFallbacks.removeAll(keepingCapacity: true)
         var spanStyle = style
         spanStyle.fontFamily = family
         spanStyle.weight = weight
         spanStyle.style = fontStyle
         spanStyle.fontSize = size
-        return resolveFontCached(for: spanStyle)
+        let resolved = resolveFontCached(for: spanStyle)
+        snapshotFallbacks = fallbackFonts
+        return resolved
       },
       fallbackResolver: { weight, _, runFace in
         Self.fallbackChain(
           weight: weight,
           primary: runFace,
-          fallbackFonts: snapshotFallbacks,
-          fonts: snapshotFonts,
-          userFontStartIndex: userStart
+          fallbackFonts: snapshotFallbacks
         )
       },
       onMissingScalar: missingHandler,

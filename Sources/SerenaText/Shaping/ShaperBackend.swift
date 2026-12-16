@@ -453,7 +453,7 @@ extension TextShaper {
       resolved.glyphID(for: scalar) != 0
     {
       if !fallbacks.contains(where: { $0.faceID == resolved.faceID }) {
-        fallbacks.insert(resolved, at: 0)
+        fallbacks.append(resolved)
       }
       return resolved
     }
