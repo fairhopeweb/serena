@@ -5,6 +5,40 @@
   private import SerenaMacWindow
   private import Synchronization
 
+  /// A main menu can dispatch a key equivalent directly to a nested item or recurse
+  /// through its submenus. All levels share the scope of that synchronous dispatch.
+  private final class ShortcutMenu: NSMenu {
+    var dispatch: EditDispatch?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+      guard let dispatch else { return super.performKeyEquivalent(with: event) }
+      let outer = dispatch.modifiers
+      dispatch.modifiers = event.type == .keyDown ? event.modifierFlags : nil
+      defer { dispatch.modifiers = outer }
+      return super.performKeyEquivalent(with: event)
+    }
+  }
+
+  private final class EditDispatch {
+    var modifiers: NSEvent.ModifierFlags?
+
+    /// Match the active binding against the chords interpreted by Serena's text editor.
+    /// AppKit can represent Shift with an uppercase equivalent or an explicit modifier.
+    func routesToEditor(_ key: String, as role: NativeMenuRole) -> Bool {
+      guard let flags = modifiers, flags.contains(.command),
+        flags.isDisjoint(with: [.control, .option])
+      else { return false }
+      let shift = flags.contains(.shift)
+      switch (role, key.lowercased()) {
+      case (.paste, "v"): return true
+      case (.redo, "z"): return shift
+      case (.undo, "z"), (.redo, "y"), (.cut, "x"), (.copy, "c"), (.selectAll, "a"):
+        return !shift
+      default: return false
+      }
+    }
+  }
+
   /// Pure-Swift macOS `NSMenu` main application menu bar and context menu driver with ARC-safe
   /// off-main teardown and wake-outside-lock event delivery.
   @safe
@@ -38,7 +72,8 @@
     @MainActor
     private final class MenuTarget: NSObject, NSMenuItemValidation {
       private let state: SharedState?
-      private var editActions: [String: Selector] = [:]
+      private let dispatch = EditDispatch()
+      private var editRoles: [String: NativeMenuRole] = [:]
       private var disabled: Set<String> = []
       private var servicesItem: NSMenuItem?
       private var borrowedFrom: NSMenuItem?
@@ -65,10 +100,11 @@
           selectedID = id
           return
         }
-        if let selector = editActions[id],
-          NSApp.sendAction(selector, to: nil, from: item)
-        {
-          return
+        if let role = editRoles[id], let selector = role.editingAction {
+          if NSApp.sendAction(selector, to: nil, from: item) { return }
+          // SDL delivers matching editing keys. Direct menu actions and equivalents that
+          // do not invoke the same editor command still need the role's fallback.
+          if dispatch.routesToEditor(item.keyEquivalent, as: role) { return }
         }
         state.pushItemSelected(id)
       }
@@ -121,7 +157,7 @@
         servicesItem = nil
         windows = nil
         help = nil
-        editActions.removeAll()
+        editRoles.removeAll()
         disabled.removeAll()
       }
 
@@ -137,7 +173,8 @@
       }
 
       func buildMenu(from items: [NativeMenuItem], isMainMenu: Bool, depth: Int = 0) -> NSMenu {
-        let menu = NSMenu(title: "")
+        let menu = ShortcutMenu(title: "")
+        menu.dispatch = dispatch
         menu.autoenablesItems = items.contains { $0.role?.responderAction != nil }
         guard depth <= MacNativeMenuDriver.maxDepth else { return menu }
         for spec in items {
@@ -146,17 +183,19 @@
             continue
           }
           let keyEq = spec.shortcutCode?.menuCharacter ?? spec.keyEquivalent ?? ""
+          // AppKit matches shifted letters against their uppercase shortcut character.
+          let uppercase = spec.modifiers.contains(.shift) && keyEq.utf8.count == 1
           let mi = NSMenuItem(
             title: spec.title,
             action: #selector(handleMenuItem(_:)),
-            keyEquivalent: keyEq
+            keyEquivalent: uppercase ? keyEq.uppercased() : keyEq
           )
           if let action = spec.role?.responderAction {
             mi.action = action
             mi.target = nil
           } else {
             mi.target = self
-            editActions[spec.id] = spec.role?.editingAction
+            if let role = spec.role, role.editingAction != nil { editRoles[spec.id] = role }
             if !spec.isEnabled { disabled.insert(spec.id) }
           }
           mi.isEnabled = spec.isEnabled
