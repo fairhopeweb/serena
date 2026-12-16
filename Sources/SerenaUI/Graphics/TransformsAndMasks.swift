@@ -158,14 +158,14 @@ internal struct ClipShapeView<Content: View, ClipShape: Shape>: PrimitiveView, V
     )
     BackgroundLayerView<Content, EmptyView>.adoptForegroundBounds(from: &children, into: &merged)
 
-    var reportedRect: LayoutRect?
+    var sizeReport: GeometryReaderReport?
     if !isFastRect && roundedShape == nil {
       let resolved = ShapeLayoutHelper.resolveSize(
         merged: merged,
         nodeID: nodePath.nodeID,
         session: session
       )
-      reportedRect = resolved.reportedRect
+      sizeReport = resolved.report
       merged.visual.clipShapePrimitives = shape.canvasPrimitives(
         in: resolved.size,
         fill: .white,
@@ -180,12 +180,7 @@ internal struct ClipShapeView<Content: View, ClipShape: Shape>: PrimitiveView, V
       provenance: provenance,
       children: children
     )
-    if let reportedRect {
-      node.geometryReaderReport = GeometryReaderReport(
-        reportedRect: reportedRect,
-        coordinateSpaces: []
-      )
-    }
+    node.geometryReaderReport = sizeReport
     return [node]
   }
 

@@ -210,12 +210,7 @@ public struct StyledShapeView<Content: Shape>: PrimitiveView, ViewLowerable, Pai
       text: nil,
       provenance: provenance
     )
-    if let reported = resolved.reportedRect {
-      node.geometryReaderReport = GeometryReaderReport(
-        reportedRect: reported,
-        coordinateSpaces: []
-      )
-    }
+    node.geometryReaderReport = resolved.report
     return [node]
   }
 }
@@ -341,12 +336,27 @@ internal enum ShapeLayoutHelper {
     return base
   }
 
+  /// Paths and drawing closures consume local sizes. A scroll changes the visual origin
+  /// without changing the drawing, and a fixed dimension needs no layout feedback.
+  internal struct ResolvedSize {
+    let size: SIMD2<Float>
+    let measuredAxes: Axis.Set
+
+    var report: GeometryReaderReport? {
+      guard !measuredAxes.isEmpty else { return nil }
+      return GeometryReaderReport(
+        reportedRect: LayoutRect(x: 0, y: 0, width: size.x, height: size.y),
+        coordinateSpaces: [], checkedAxes: measuredAxes
+      )
+    }
+  }
+
   @AppActor
   internal static func resolveSize(
     merged: StylePatch,
     nodeID: NodeID,
     session: LoweringSession
-  ) -> (size: SIMD2<Float>, reportedRect: LayoutRect?) {
+  ) -> ResolvedSize {
     let prev = session.previousLayoutRect(for: nodeID)
     let (w, exactW) = resolveAxis(
       dim: merged.layout.width,
@@ -365,11 +375,10 @@ internal enum ShapeLayoutHelper {
       isRoot: session.containerDepth == 0
     )
     let size = SIMD2<Float>(max(w, 0), max(h, 0))
-    let reported =
-      (exactW && exactH)
-      ? nil
-      : LayoutRect(x: prev?.x ?? 0, y: prev?.y ?? 0, width: size.x, height: size.y)
-    return (size, reported)
+    var measuredAxes: Axis.Set = []
+    if !exactW { measuredAxes.insert(.horizontal) }
+    if !exactH { measuredAxes.insert(.vertical) }
+    return ResolvedSize(size: size, measuredAxes: measuredAxes)
   }
 
   private static func resolveAxis(

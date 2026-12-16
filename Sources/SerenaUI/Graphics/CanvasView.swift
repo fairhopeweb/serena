@@ -269,12 +269,7 @@ public struct Canvas: PrimitiveView, ViewLowerable, PaintedLeafView {
       text: nil,
       provenance: provenance
     )
-    if let reported = resolved.reportedRect {
-      node.geometryReaderReport = GeometryReaderReport(
-        reportedRect: reported,
-        coordinateSpaces: []
-      )
-    }
+    node.geometryReaderReport = resolved.report
     return [node]
   }
 }

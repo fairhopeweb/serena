@@ -274,12 +274,7 @@ internal struct GlassEffectView<Content: View, ClipShape: Shape>: PrimitiveView,
       provenance: provenance,
       children: children
     )
-    if let reported = resolvedSize.reportedRect, requiresMeasuredSize {
-      node.geometryReaderReport = GeometryReaderReport(
-        reportedRect: reported,
-        coordinateSpaces: []
-      )
-    }
+    if requiresMeasuredSize { node.geometryReaderReport = resolvedSize.report }
     return [node]
   }
 
